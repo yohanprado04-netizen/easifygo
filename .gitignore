@@ -1,0 +1,39 @@
+# Credenciales, llaves privadas y configuración local: NUNCA al repositorio
+config.php
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Volcados y respaldos de base de datos con datos reales (se conservan solo en local)
+base-de-datos/
+chocomarket.sql
+*backup*.sql
+*dump*.sql
+*respaldo*.sql
+
+# Fotos subidas, chats, documentos de verificación y logs: se ignora el contenido,
+# pero SÍ se versionan los .htaccess / index.html que protegen esas carpetas
+uploads/*
+!uploads/.htaccess
+!uploads/index.html
+storage/*
+!storage/.htaccess
+!storage/index.html
+
+# Herramientas y sistema
+.github/modernize/.runtime/
+.DS_Store
+Thumbs.db
+*.log
+*.bak
+node_modules/
+
+# Copias comprimidas del proyecto
+*.zip
+*.tar
+*.gz
+*.tgz
+*.rar
+*.7z
