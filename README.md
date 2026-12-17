@@ -1,16 +1,17 @@
-# ChocoMarket
+# Easify Go
 
-El mercado local del Chocó. Aquí se compra, se vende y se arrienda. Publicar es gratis, los anuncios los revisa un administrador y los vendedores pueden verificar su identidad para dar más confianza.
+Plataforma de clasificados para comprar, vender, arrendar y publicar servicios o eventos en toda Colombia. Publicar es gratis, los anuncios los revisa un administrador y los vendedores pueden verificar su identidad para dar más confianza.
 
-Funciona desde el navegador y se puede instalar en el celular como una app.
+Funciona desde el navegador y se puede instalar en el celular como una app (PWA).
 
 ## Qué incluye
 
 **Para las personas**
 
-- Anuncios en 9 categorías: Arriendos, Propiedades, Solares, Vehículos, Electro, Celulares, Ropa, Empleos y Servicios.
+- Anuncios en 10 categorías: Arriendos, Propiedades, Solares, Vehículos, Electro, Celulares, Ropa, Empleos, Servicios y Eventos (con promociones por tiempo limitado).
 - Servicios es para quien quiere mostrar su trabajo o su negocio. Admite hasta 12 fotos por anuncio; las demás categorías, 4.
-- Búsqueda por texto, categoría y municipio. Entiende tildes y palabras parecidas.
+- Búsqueda por texto, categoría, departamento y municipio (DIVIPOLA). Entiende tildes y palabras parecidas.
+- Tipos de cuenta (persona, empresa o usuario limitado) y verificación en dos pasos (2FA) opcional.
 - Chat entre comprador y vendedor, con fotos.
 - Favoritos, calificaciones, reportes y bloqueo de usuarios.
 - Verificación de vendedor con documento y selfie.
@@ -19,10 +20,10 @@ Funciona desde el navegador y se puede instalar en el celular como una app.
 
 **Para la administración**
 
-- Revisión y aprobación de anuncios.
+- Revisión y aprobación de cuentas y anuncios.
 - Atención de reportes y solicitudes de verificación.
 - Avisos, publicidad y encuestas de opinión sobre la app.
-- Gestión de usuarios, categorías y administradores.
+- Gestión de usuarios, categorías, administradores y super administrador.
 - Métricas de uso y bitácora de acciones.
 
 ## Tecnología
@@ -55,6 +56,7 @@ generar_vapid.php          Activa las notificaciones push
 conexion-test.php          Diagnóstico de la instalación (desactivar al terminar)
 
 bin/                       Herramientas de consola (no accesibles desde la web)
+  superadmin.php             Crea o repara el super administrador
   crear_admin.php            Crea un administrador
   cron_limpieza.php          Limpieza diaria y rotación del log
   migrar.php                 Aplica los cambios de base de datos
