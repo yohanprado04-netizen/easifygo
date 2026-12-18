@@ -262,7 +262,7 @@ function chatStart(){chatStop();if(S.me)CHS=DB.chat.subscribe(chatIn,chatRd)}
 function chatRd(list){let ch=0;(list||[]).forEach(x=>{const t=C.find(z=>z.id===String(x.id));if(t&&x.rd>(t.rd||0)){t.rd=x.rd;ch=1}});if(ch)chRdPaint()}
 function chRdPaint(){if(S.tab!=='chat')return;const e=$('#cll');if(e)e.innerHTML=chList();const ms=$('#msgs'),cur=C.find(t=>t.id===S.th);if(!ms||!cur||!S.me)return;const ou=U.find(u=>u.id===oth(cur)[0])||{name:oth(cur)[1]},y=ms.scrollTop,bot=ms.scrollHeight-ms.clientHeight-y<60;ms.innerHTML=cur.m.length?msgsHTML(cur,S.me.id,ou):'<div class="empty">Escribe el primer mensaje.</div>';ms.scrollTop=bot?ms.scrollHeight:y}
 setInterval(()=>{if(S.me&&S.tab==='chat'&&S.th&&!document.hidden)chRdPaint()},30000);   /* "Visto hace X min" se mantiene al día */
-function admB(u){return u&&u.role==='admin'?'<span class="admb" title="Administrador de Easify Go" aria-label="Administrador">A</span>':''}
+function admB(u){return u&&u.role==='admin'?'<span class="admb" title="Administrador de Easify Go"><span class="admb-l"><img src="'+(typeof APP_BASE==='string'?APP_BASE:'')+'logo-gold.png" alt="" width="11" height="11"></span>Administrador</span>':''}
 function tkH(m,cur){if(m.p)return '';const sn=m.ts<=(cur.rd||0);return `<span class="rt${sn?' sn':''}" aria-label="${sn?'Visto':'Enviado'}">${ic('check',12)}${sn?ic('check',12):''}</span>`}
 function chatBadge(){const n=unr();document.querySelectorAll('#nav button').forEach(b=>{if((b.getAttribute('onclick')||'').indexOf("go('chat')")<0)return;let d=b.querySelector('i.dot');if(n){if(!d){d=document.createElement('i');d.className='dot';b.appendChild(d)}d.textContent=n}else if(d)d.remove()});nfBadge()}
 function chatIn(m){if(!S.me)return;const cid=String(m.conversation_id),t=C.find(x=>x.id===cid);if(!t){chatPull(cid);return}if(t.m.some(x=>x.id===m.id))return;t.m.push(mmap(m));C.splice(C.indexOf(t),1);C.unshift(t);if(S.tab==='chat')rr();else chatBadge()}
@@ -876,15 +876,19 @@ addEventListener('offline',netBar);addEventListener('online',netBar);if(navigato
 $('#ov').addEventListener('click',e=>{if(e.target.id==='ov')ov()});
 document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#lb')||$('#imgq')||$('#ob')||$('#pwam'))return;const md=$('#md');if(md){if(!md.dataset.lock)md.remove();return}if($('#ov').firstChild)ov()});
 
-/* Teclado en el celular: el navegador desplaza la página y el chat "desaparece".
- * Se ajusta la app al área realmente visible (arriba el nombre, abajo el campo de mensaje). */
-(function(){const vv=window.visualViewport;if(!vv)return;const de=document.documentElement;let t=0;
-function fit(){t=0;const open=window.innerHeight-vv.height>120;
-if(open){de.style.setProperty('--vvh',Math.round(vv.height)+'px');de.style.setProperty('--vvt',Math.round(vv.offsetTop)+'px');de.classList.add('kbd');const ms=document.getElementById('msgs');if(ms&&!ms._kb){ms._kb=1;ms.scrollTop=ms.scrollHeight}}
-else if(de.classList.contains('kbd')){de.classList.remove('kbd');de.style.removeProperty('--vvh');de.style.removeProperty('--vvt');window.scrollTo(0,0)}}
-const q=()=>{if(!t)t=requestAnimationFrame(fit)};
-vv.addEventListener('resize',q);vv.addEventListener('scroll',q);
-addEventListener('focusin',()=>setTimeout(fit,350));addEventListener('focusout',()=>setTimeout(fit,150))})();
+/* Teclado en el celular: en iPhone el navegador desplaza o achica la página y el chat "desaparece".
+ * Mientras se escribe, la app se ajusta al área realmente visible: arriba el nombre, abajo el campo de mensaje. */
+(function(){const vv=window.visualViewport;if(!vv)return;const de=document.documentElement;let H0=Math.max(innerHeight,vv.height),on=0,iv=0,lh=0;
+const typing=()=>{const a=document.activeElement;return !!(a&&(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&!/^(file|checkbox|radio|range|button|submit)$/.test(a.type))))};
+function fit(){
+if(!typing()){if(on){on=0;lh=0;clearInterval(iv);de.classList.remove('vvf','kbd','pan');de.style.removeProperty('--vvh');de.style.removeProperty('--vvt');window.scrollTo(0,0)}H0=Math.max(innerHeight,vv.height);return}
+if(!on){on=1;H0=Math.max(H0,innerHeight);de.classList.add('vvf');iv=setInterval(fit,200)}
+const h=Math.round(vv.height),t=Math.round(vv.offsetTop);
+de.style.setProperty('--vvh',h+'px');de.style.setProperty('--vvt',t+'px');
+de.classList.toggle('pan',t>1);de.classList.toggle('kbd',h<H0-80);
+if(h!==lh){lh=h;const ms=document.getElementById('msgs');if(ms)ms.scrollTop=ms.scrollHeight}}
+vv.addEventListener('resize',fit);vv.addEventListener('scroll',fit);
+addEventListener('focusin',()=>{fit();setTimeout(fit,120);setTimeout(fit,400)});addEventListener('focusout',()=>setTimeout(fit,150))})();
 
 /* Foto de perfil: se puede mover y acercar antes de guardar, y se guarda en alta calidad (hasta 720 px, sin agrandar fotos pequeñas). */
 function avCrop(f,done){
