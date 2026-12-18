@@ -712,7 +712,7 @@ const isIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platfo
 let _ip=null,pwaFb=false;
 if('serviceWorker' in navigator&&(window.isSecureContext||location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1')){
 /* app.js se carga después del arranque (store.js), casi siempre con la página ya cargada: en ese caso el evento load ya pasó y hay que registrar de una vez */
-const swReg=()=>navigator.serviceWorker.register(APP_BASE+'sw.js',{scope:APP_BASE||'./'}).catch(()=>{});if(document.readyState==='complete')swReg();else addEventListener('load',swReg);
+const swReg=()=>navigator.serviceWorker.register(APP_BASE+'sw.js?v='+encodeURIComponent(window.APP_VER||''),{scope:APP_BASE||'./'}).catch(()=>{});if(document.readyState==='complete')swReg();else addEventListener('load',swReg);
 navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.type==='nf-push')nfPush(e.data.n);if(e.data&&e.data.type==='nf-click')nfRoute(e.data.data)})}
 function nfReg(){if(!('serviceWorker' in navigator))return Promise.resolve(null);return Promise.race([navigator.serviceWorker.ready,new Promise(r=>setTimeout(()=>r(null),2000))]).catch(()=>null)}
 /* --- crear avisos --- */
@@ -764,12 +764,12 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();_ip=e;pwaBtn();if(
 addEventListener('appinstalled',()=>{ST.set('cm_inst',1);_ip=null;pwaFb=false;pwaBtn();const m=$('#pwam');if(m)m.remove();pwaNoteClose(0);toast('App Easify Go instalada')});
 setTimeout(()=>{if(!_ip&&!isSA()&&!isIOS()&&/android|mobile/i.test(navigator.userAgent)){pwaFb=true;pwaBtn()}},3000);
 function pwaBtn(){let b=$('#pwabtn');if(!b){b=document.createElement('button');b.id='pwabtn';b.type='button';b.setAttribute('aria-label','Instalar la app');b.innerHTML=ic('dl',18)+'<span>Instalar app</span>';b.onclick=pwaInstall;document.body.appendChild(b)}
-const can=_ip||((isIOS()||pwaFb)&&!ST.get('cm_inst',0)),busy=document.body.classList.contains('auth')||(S.me&&S.tab==='chat')||$('#ov').innerHTML.trim()||$('#md')||$('#pwam')||$('#pwan');
+const can=_ip||((isIOS()||pwaFb)&&!ST.get('cm_inst',0)&&!(isIOS()&&ST.get('cm_inst_no',0)>Date.now())),busy=document.body.classList.contains('auth')||(S.me&&S.tab==='chat')||$('#ov').innerHTML.trim()||$('#md')||$('#pwam')||$('#pwan');
 b.classList.toggle('on',!!(!isSA()&&can&&!busy))}
 async function pwaInstall(){const m=$('#md');if(m)m.remove();if(_ip){const p=_ip;_ip=null;p.prompt();try{const r=await p.userChoice;if(!r||r.outcome!=='accepted'){pwaFb=true;pwaLater()}}catch(e){pwaFb=true}pwaBtn();return}pwaHelp()}
 function pwaHelp(){let o=$('#md');if(o)o.remove();o=document.createElement('div');o.id='md';o.className='md';document.body.appendChild(o);o.onclick=e=>{if(e.target===o)o.remove()};
 const st=isIOS()?['Abre Easify Go en <b>Safari</b>.','Toca el botón <b>Compartir</b> (el cuadrado con la flecha hacia arriba).','Elige <b>«Añadir a pantalla de inicio»</b> y confirma.','Abre Easify Go desde el ícono nuevo y activa las notificaciones.']:['Abre el menú del navegador (⋮).','Toca <b>«Instalar aplicación»</b> o <b>«Añadir a pantalla de inicio»</b>.','Abre Easify Go desde el ícono nuevo y activa las notificaciones.'];
-o.innerHTML=`<div class="mdc"><h3 style="margin:0 0 6px">Instala Easify Go</h3><p style="color:var(--mut);font-size:13.5px;margin:0 0 10px">Úsala como app, sin ocupar espacio, y recibe avisos de tus mensajes.</p><ol class="pwas">${st.map(s=>`<li>${s}</li>`).join('')}</ol><button class="btn b3" onclick="this.closest('.md').remove()">Entendido</button></div>`}
+o.innerHTML=`<div class="mdc"><h3 style="margin:0 0 6px">Instala Easify Go</h3><p style="color:var(--mut);font-size:13.5px;margin:0 0 10px">Úsala como app, sin ocupar espacio, y recibe avisos de tus mensajes.</p><ol class="pwas">${st.map(s=>`<li>${s}</li>`).join('')}</ol><button class="btn b3" onclick="this.closest('.md').remove()">Entendido</button><button class="btn b4" style="margin-top:8px" onclick="pwaDone()">Ya la tengo instalada</button></div>`}
 /* --- invitación a instalar al entrar (solo celular o tablet) ---
    devKind() decide el dispositivo: primero por lo que declara el navegador y, si no lo dice (tabletas Android que piden «sitio de escritorio»),
    por pantalla táctil sin puntero fino. En PC no se muestra el modal; queda el botón flotante.
@@ -785,6 +785,10 @@ if(navigator.maxTouchPoints>0&&mm('(pointer:coarse)')&&!mm('(any-pointer:fine)')
 return 'desktop'}
 /* Navegadores internos de otras apps (Facebook, Instagram, TikTok...): no pueden instalar, hay que abrir el enlace en el navegador del equipo */
 const inApp=()=>/FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|TikTok|musical_ly|Snapchat|; wv\)/i.test(navigator.userAgent||'');
+/* «Ya la tengo instalada»: en iPhone Safari no puede saber si la app ya está en la pantalla de inicio (cada una guarda sus datos aparte),
+   así que se lo dice la persona y no se vuelve a ofrecer en este navegador. Dentro de la app instalada nunca se ofrece. */
+if(isSA())ST.set('cm_inst',1);
+function pwaDone(){ST.set('cm_inst',1);_ip=null;pwaFb=false;const a=$('#pwam');if(a)a.remove();const b=$('#md');if(b)b.remove();pwaNoteClose(0);pwaBtn();toast('Listo, no volveremos a ofrecerte instalarla')}
 function pwaLater(){ST.set('cm_inst_no',Date.now()+PWA_PAUSA_DIAS*864e5)}
 function pwaAskClose(later){const o=$('#pwam');if(o)o.remove();if(later)pwaLater();pwaBtn()}
 function pwaAskGo(){const o=$('#pwam');if(o)o.remove();pwaInstall()}
@@ -794,7 +798,7 @@ const k=devKind(),ios=isIOS(),eq=k==='tablet'?'esta tablet':'este celular',dn=k=
 if(inApp()){body=`<p>Estás viendo Easify Go dentro de otra aplicación, y desde aquí no se puede instalar. Ábrela en ${ios?'Safari':'Chrome'} y te lo ofrecemos de nuevo.</p>`;btn=`<button class="btn b3" onclick="pwaCopy()">Copiar el enlace</button><button class="btn b4" onclick="pwaAskClose(1)">Ahora no</button>`}
 else if(_ip){body=`<p>Queda en la pantalla de inicio de ${dn}, abre a pantalla completa y te avisa cuando te escriben. No ocupa espacio como una app de tienda.</p>`;btn=`<button class="btn b3" id="pwago" onclick="pwaAskGo()">${ic('dl',18)} Instalar</button><button class="btn b4" onclick="pwaAskClose(1)">Ahora no</button>`}
 else{const st=ios?[`Toca <b>Compartir</b> ${ic('share',16)} en la barra del navegador.`,'Elige <b>«Añadir a pantalla de inicio»</b>.','Toca <b>Añadir</b> y abre Easify Go desde el ícono nuevo.']:['Abre el menú del navegador <b>(⋮)</b>.','Toca <b>«Instalar aplicación»</b> o <b>«Añadir a pantalla de inicio»</b>.','Confirma y abre Easify Go desde el ícono nuevo.'];
-body=`<p>Queda en la pantalla de inicio de ${dn} y abre a pantalla completa. En ${eq} se instala en tres pasos:</p><ol class="pwas">${st.map(s=>`<li>${s}</li>`).join('')}</ol>`;btn=`<button class="btn b3" id="pwago" onclick="pwaAskClose(1)">Entendido</button>`}
+body=`<p>Queda en la pantalla de inicio de ${dn} y abre a pantalla completa. En ${eq} se instala en tres pasos:</p><ol class="pwas">${st.map(s=>`<li>${s}</li>`).join('')}</ol>`;btn=`<button class="btn b3" id="pwago" onclick="pwaAskClose(1)">Entendido</button><button class="btn b4" onclick="pwaDone()">Ya la tengo instalada</button>`}
 o.innerHTML=`<div class="mdc pwm"><button class="pwx" type="button" aria-label="Cerrar" onclick="pwaAskClose(1)">${ic('x',18)}</button><img class="pwi" src="${APP_BASE}icon-192.png" width="64" height="64" alt=""><h3 id="pwamt">Instala Easify Go en ${dn}</h3>${body}<div class="pwb">${btn}</div></div>`;
 const f=o.querySelector('.btn');if(f)try{f.focus({preventScroll:true})}catch(e){}pwaBtn()}
 /* Se revisa en cada latido hasta que se muestra una vez por visita. En Android se espera un momento a que el navegador ofrezca la instalación directa. */
@@ -815,6 +819,24 @@ _pa=true;pwaAsk()}
 /* --- arranque --- */
 function nfTick(){pwaBtn();pwaAskCheck();nfFlush();nfAskCheck();if(S.me&&nfOK()&&Notification.permission==='granted'&&pushKey()&&S.nfS!==S.me.id){S.nfS=S.me.id;nfSub()}}
 setInterval(nfTick,1500);
+/* --- versión: compara la versión con la que se abrió la app con la publicada y ofrece actualizar (se puede cerrar) ---
+   Sirve para la web, la app de la pantalla de inicio (iPhone/Android) y la de escritorio. «Ahora no» la oculta VER_PAUSA_H horas;
+   si sale otra versión más nueva, vuelve a avisar. Actualizar = vaciar la caché de la app y recargar (la sesión y los avisos se conservan). */
+const VER_PAUSA_H=24;let _vl=0;
+function verHide(){const o=$('#vern');if(o)o.remove()}
+function verLater(v){ST.set('cm_ver_no',{v:String(v),t:Date.now()+VER_PAUSA_H*36e5});verHide()}
+async function verNow(){const b=$('#vern .btn');if(b){b.disabled=true;b.textContent='Actualizando…'}
+try{if(window.caches){const k=await caches.keys();await Promise.all(k.map(n=>caches.delete(n)))}}catch(e){}
+try{const r=await navigator.serviceWorker.getRegistration();if(r)await r.update()}catch(e){}
+location.reload()}
+function verShow(j){let o=$('#vern');if(o&&o.dataset.v===j.v)return;if(o)o.remove();o=document.createElement('aside');o.id='vern';o.dataset.v=j.v;o.setAttribute('role','region');o.setAttribute('aria-label','Nueva versión de Easify Go');document.body.appendChild(o);o.onkeydown=e=>{if(e.key==='Escape')verLater(j.v)};
+o.innerHTML=`<img class="pwi" src="${APP_BASE}icon-192.png" width="44" height="44" alt=""><div class="pwt"><b>Hay una versión nueva de Easify Go</b><p>${j.notas?esc(j.notas):'Actualiza para tener lo último. Tarda un segundo y no pierdes tu sesión.'}</p><div class="pwb"><button class="btn b3" onclick="verNow()">Actualizar</button><button class="btn b4" onclick="verLater('${esc(j.v)}')">Ahora no</button></div></div><button class="pwx" type="button" aria-label="Cerrar" onclick="verLater('${esc(j.v)}')">${ic('x',16)}</button>`}
+async function verCheck(force){if(!window.APP_VER||(document.hidden&&!force)||(!force&&Date.now()-_vl<3e5))return;_vl=Date.now();
+try{const r=await fetch(APP_BASE+'version.php?t='+Date.now(),{cache:'no-store',credentials:'same-origin'});if(!r.ok)return;const j=await r.json();
+if(!j||!/^[\w.-]{3,40}$/.test(j.v||'')||j.v===window.APP_VER){verHide();return}
+const no=ST.get('cm_ver_no',null);if(no&&no.v===j.v&&no.t>Date.now())return;verShow(j)}catch(e){}}
+setTimeout(()=>verCheck(true),4000);setInterval(()=>verCheck(),6e4);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)verCheck()});addEventListener('online',()=>verCheck(true));
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){S.nfAt=0;nfTick()}});
 
 (function(){try{const e=new URLSearchParams(location.search).get('gerr');if(e){history.replaceState(null,'',location.pathname+location.hash);const M={cancel:'Cancelaste el ingreso con Google',off:'El acceso con Google aún no está activado',blocked:'Tu cuenta está bloqueada. Contacta a un administrador.',state:'La verificación venció. Inténtalo de nuevo',net:'No pudimos conectar con Google. Inténtalo de nuevo',link:'Ese correo ya tiene una cuenta con contraseña. Ingresa con tu correo y tu contraseña.'};if(e==='2fa'){tfAsk();return}setTimeout(()=>toast(M[e]||'No se pudo verificar tu cuenta de Google'),400)}}catch(x){}})();

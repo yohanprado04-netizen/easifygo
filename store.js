@@ -187,7 +187,7 @@
     let loaded = true;
     await new Promise((ok, no) => {
       const s = document.createElement('script');
-      s.src = BASE + 'app.js?v=18'; s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar app.js'));
+      s.src = BASE + 'app.js?v=' + encodeURIComponent(window.APP_VER || '18'); s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar app.js'));
       document.body.appendChild(s);
     }).catch(e => {
       loaded = false;

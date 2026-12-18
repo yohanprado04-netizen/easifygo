@@ -11,6 +11,8 @@ $base = seo_base();                      // "/" en easifygo.com, "/easifygo/" en
 $origin = seo_canonical_origin();        // "https://easifygo.com" en producción
 $originSlash = rtrim($origin, '/') . '/';
 $pdo = seo_pdo();
+require_once __DIR__ . '/version.php';
+$appVer = eg_version()['v'];            // versión publicada: sirve para que el navegador baje los archivos nuevos y para avisar de actualizaciones
 
 // Parámetros de ruta limpia (vía .htaccess o query string)
 $lid = isset($_GET['anuncio']) && ctype_digit((string)$_GET['anuncio']) ? (int)$_GET['anuncio'] : 0;
@@ -423,7 +425,7 @@ $jsonLd = json_encode(['@context' => 'https://schema.org', '@graph' => $jsonGrap
 <meta name="apple-mobile-web-app-title" content="Easify Go">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="icon" type="image/png" sizes="64x64" href="<?= $e($base) ?>favicon.png?v=3">
-<link rel="stylesheet" href="<?= $e($base) ?>style.css?v=18">
+<link rel="stylesheet" href="<?= $e($base) ?>style.css?v=<?= $e($appVer) ?>">
 </head>
 <body>
 <div id="app">
@@ -497,9 +499,9 @@ $jsonLd = json_encode(['@context' => 'https://schema.org', '@graph' => $jsonGrap
   <div id="ov"></div>
 </div>
 <noscript><div style="padding:16px 20px;background:#fff3cd;color:#1f2937;text-align:center;font-family:sans-serif">Activa JavaScript en tu navegador para publicar anuncios, chatear con vendedores y filtrar en tiempo real en Easify Go.</div></noscript>
-<script>window.CM_BASE=<?= json_encode($base, JSON_UNESCAPED_SLASHES) ?>;window.__SEO_ROUTE=<?= json_encode($route, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;</script>
-<script src="<?= $e($base) ?>db.js?v=10"></script>
-<script src="<?= $e($base) ?>store.js?v=18"></script>
+<script>window.CM_BASE=<?= json_encode($base, JSON_UNESCAPED_SLASHES) ?>;window.APP_VER=<?= json_encode($appVer) ?>;window.__SEO_ROUTE=<?= json_encode($route, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;</script>
+<script src="<?= $e($base) ?>db.js?v=<?= $e($appVer) ?>"></script>
+<script src="<?= $e($base) ?>store.js?v=<?= $e($appVer) ?>"></script>
 <script>Store.start();</script>
 </body>
 </html>

@@ -1,6 +1,8 @@
 /* Easify Go · service worker: instalación (PWA), modo sin conexión básico y notificaciones push */
-const V = 'eg-v19';
-const SHELL = ['./', 'style.css?v=18', 'app.js?v=18', 'db.js?v=10', 'store.js?v=18', 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
+/* La app lo registra como sw.js?v=<versión>: cada versión nueva usa su propia caché y borra la anterior */
+const VER = new URL(self.location.href).searchParams.get('v') || '0';
+const V = 'eg-' + VER;
+const SHELL = ['./', 'style.css?v=' + VER, 'app.js?v=' + VER, 'db.js?v=' + VER, 'store.js?v=' + VER, 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -25,7 +27,7 @@ self.addEventListener('fetch', e => {
   const u = new URL(r.url);
   if (u.origin !== location.origin) return;
   // La API, el sitemap y los archivos privados (chat, cédulas) NUNCA se guardan en caché.
-  if (u.pathname.endsWith('/api.php') || u.pathname.endsWith('/conexion-test.php') || u.pathname.endsWith('/google.php') || u.pathname.endsWith('/sitemap.xml') || u.pathname.endsWith('/sitemap.php')) return;
+  if (u.pathname.endsWith('/api.php') || u.pathname.endsWith('/conexion-test.php') || u.pathname.endsWith('/google.php') || u.pathname.endsWith('/sitemap.xml') || u.pathname.endsWith('/sitemap.php') || u.pathname.endsWith('/version.php')) return;
   e.respondWith(
     fetch(r)
       .then(res => {
