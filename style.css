@@ -1303,3 +1303,34 @@ body.auth .ar .fm{margin:auto}
 #vern .pwx{top:10px;right:10px;width:32px;height:32px;border:0;background:transparent;color:var(--mut)}
 body:has(#pwan) #vern{bottom:190px}
 @media(max-width:899px){#vern{left:16px;bottom:calc(86px + env(safe-area-inset-bottom,0px))}}
+
+/* ---- Chat: el campo de mensaje crece con el texto y la app sigue al teclado del celular ---- */
+.cin{align-items:flex-end}
+.cin textarea.in{flex:1;min-width:0;width:auto;display:block;resize:none;overflow-y:auto;min-height:48px;max-height:135px;line-height:1.35;-webkit-appearance:none;appearance:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.cin .btn{height:48px}
+@media(max-width:899px){
+html.kbd,html.kbd body{height:var(--vvh)!important;overflow:hidden}
+html.kbd{padding-bottom:0}
+html.kbd body{position:fixed;top:0;left:0;right:0;transform:translateY(var(--vvt,0px));padding-top:env(safe-area-inset-top,0px);box-sizing:border-box}
+html.kbd #nav{display:none}
+}
+
+/* ---- Chat: "visto", insignia de administrador y recortador de foto de perfil ---- */
+.rt{display:inline-flex;align-items:center;vertical-align:-2px;margin-left:4px;font-style:normal;color:rgba(255,255,255,.6)}
+.rt svg{width:12px;height:12px;stroke-width:2.6}
+.rt svg+svg{margin-left:-7px}
+.rt.sn{color:#b6f2ff}
+.cm span .rt{color:var(--mut);margin:0 4px 0 0;vertical-align:-1px}
+.cm span .rt.sn{color:#0a7d3c}
+.seenl{align-self:flex-end;font-size:11px;color:var(--mut);margin:-2px 44px 2px 0;font-weight:600}
+.admb{display:inline-grid;place-items:center;flex:none;width:17px;height:17px;margin-left:6px;border-radius:50%;background:linear-gradient(145deg,#fff3b8 0%,#f6c744 40%,#b07d08 100%);color:#5a3a00;font:800 10px/1 "Inter",system-ui,sans-serif;box-shadow:0 0 0 1px rgba(122,84,0,.5),0 1px 3px rgba(0,0,0,.28);vertical-align:1px;letter-spacing:0;user-select:none}
+#avc{position:fixed;top:0;right:0;bottom:0;left:0;z-index:300;background:rgba(0,0,0,.72);display:grid;place-items:center;padding:16px;-webkit-user-select:none;user-select:none}
+.avcb{background:var(--card);color:var(--tx);border-radius:22px;padding:18px;width:min(100%,400px);text-align:center}
+.avcb h3{margin:0 0 4px}
+.avcb p{margin:0 0 12px;font-size:13px;color:var(--mut)}
+.avcv{position:relative;width:min(76vw,320px);aspect-ratio:1/1;margin:0 auto 14px;overflow:hidden;border-radius:16px;background:#111;touch-action:none;cursor:grab}
+#avci{position:absolute;left:0;top:0;max-width:none!important;max-height:none!important;transform-origin:0 0;pointer-events:none;will-change:transform}
+.avcm{position:absolute;top:0;right:0;bottom:0;left:0;border-radius:50%;box-shadow:0 0 0 999px rgba(0,0,0,.55);border:2px solid rgba(255,255,255,.9);pointer-events:none}
+#avcz{width:min(76vw,320px);accent-color:var(--g)}
+.avcr{display:flex;gap:10px}
+.avcr .btn{margin-top:14px}

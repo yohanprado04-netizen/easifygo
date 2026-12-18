@@ -177,12 +177,13 @@
     async sendImage(id, file) { return call('chat.sendImage', { id, file: await toDataUrl(file) }); },
     markRead: id => call('chat.markRead', { id }),
     /** cb(mensaje) por cada mensaje nuevo (con conversation_id). Devuelve cancelar(). */
-    subscribe(cb) {
+    subscribe(cb, cbReads) {
       let last = null;
       return poller(async () => {
         const r = await call('chat.poll', last === null ? {} : { since: last });
         last = r.last;
         (r.items || []).forEach(cb);
+        if (cbReads && r.reads) cbReads(r.reads);   // cuándo abrió cada chat la otra persona ("visto")
       });
     }
   };

@@ -77,7 +77,7 @@ function h_app_boot(array $in) {
   if ($u) {
     $list = h_chat_list([]);
     $msgs = boot_messages(array_map(fn($c) => (int)$c['id'], $list));
-    foreach ($list as $c) $chats[] = ['id' => $c['id'], 'lid' => $c['lid'], 'listingTitle' => $c['listingTitle'], 'other' => $c['other'], 'unread' => $c['unread'], 'm' => $msgs[$c['id']] ?? []];
+    foreach ($list as $c) $chats[] = ['id' => $c['id'], 'lid' => $c['lid'], 'listingTitle' => $c['listingTitle'], 'other' => $c['other'], 'unread' => $c['unread'], 'rd' => $c['rd'] ?? 0, 'm' => $msgs[$c['id']] ?? []];
   }
 
   /* personas: dueños de anuncios, contactos del chat y yo. El administrador recibe todas las cuentas. */

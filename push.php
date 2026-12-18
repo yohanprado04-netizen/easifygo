@@ -161,7 +161,7 @@ function push_deliver(array $jobs): void {
     $jwt = push_jwt($aud); if ($jwt === null) continue;
     $i = count($reqs);
     $reqs[$i] = ['url' => $sub['endpoint'], 'body' => $body, 'headers' => ['Authorization: vapid t=' . $jwt . ', k=' . $pub, 'Content-Encoding: aes128gcm',
-                 'Content-Type: application/octet-stream', 'TTL: 86400', 'Urgency: normal']];
+                 'Content-Type: application/octet-stream', 'TTL: 259200', 'Urgency: high']];
     $meta[$i] = [$nid, (int)$r['sid']];
   }
   $ok = [];   // nid => llegó a algún dispositivo

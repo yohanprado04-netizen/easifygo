@@ -269,7 +269,7 @@ function save_image(string $dataUrl, string $bucket, string $folder = ''): strin
     $bg = imagecreatetruecolor(imagesx($im), imagesy($im));       // fondo blanco por si trae transparencia
     imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255));
     imagecopy($bg, $im, 0, 0, 0, 0, imagesx($im), imagesy($im));
-    ob_start(); imagejpeg($bg, null, 82); $out = (string)ob_get_clean();
+    ob_start(); imagejpeg($bg, null, $bucket === 'avatar' ? 92 : 82); $out = (string)ob_get_clean();   // las fotos de perfil se ven grandes: más calidad
     imagedestroy($im); imagedestroy($bg); $ext = 'jpg';
   }
   [$base] = bucket($bucket);

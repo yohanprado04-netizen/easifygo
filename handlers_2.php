@@ -47,11 +47,19 @@ function h_chat_list(array $in) {
       WHERE m.conversation_id IN ($inC) AND m.sender_id <> ? AND m.created_at > IF(c.user_a = ?, c.a_read_at, c.b_read_at) GROUP BY m.conversation_id", array_merge($ids, [$me, $me])) as $x) $unread[(int)$x['conversation_id']] = (int)$x['n'];
   return array_map(function ($c) use ($u, $pm, $lt, $last, $unread) {
     $o = conv_other($c, $u); $id = (int)$c['id']; $m = $last[$id] ?? null;
+    $rdAt = (int)$c['user_a'] === $o ? $c['a_read_at'] : $c['b_read_at'];   // cuándo abrió el chat la otra persona (para el "visto")
     return ['id' => $id, 'lid' => $c['listing_id'] ? (int)$c['listing_id'] : null, 'listingTitle' => $c['listing_id'] ? ($lt[(int)$c['listing_id']] ?? '') : '',
             'other' => $pm[$o] ?? ['id' => $o, 'name' => 'Usuario'],
             'last' => $m ? ['u' => (int)$m['sender_id'], 't' => $m['body'] ?? '', 'img' => (bool)$m['image'], 'ts' => ms($m['created_at'])] : null,
-            'unread' => $unread[$id] ?? 0];
+            'unread' => $unread[$id] ?? 0, 'rd' => ms($rdAt)];
   }, $cs);
+}
+/** Para el "visto": por cada conversación mía, cuándo la abrió por última vez la otra persona (ms). */
+function chat_reads(int $me): array {
+  $o = [];
+  foreach (rows('SELECT id, user_a, a_read_at, b_read_at FROM conversations WHERE user_a = ? OR user_b = ?', [$me, $me]) as $c)
+    $o[] = ['id' => (int)$c['id'], 'rd' => ms((int)$c['user_a'] === $me ? $c['b_read_at'] : $c['a_read_at'])];
+  return $o;
 }
 function h_chat_messages(array $in) {
   $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u);
@@ -71,7 +79,7 @@ function can_talk(array $u, int $other): void {
 function after_message(array $c, array $u, int $mid, string $preview): void {
   $col = (int)$c['user_a'] === (int)$u['id'] ? 'a_read_at' : 'b_read_at';
   q("UPDATE conversations SET last_message_at = CURRENT_TIMESTAMP(3), $col = CURRENT_TIMESTAMP(3) WHERE id = ?", [$c['id']]);
-  notify(conv_other($c, $u), $u['name'], $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);
+  notify(conv_other($c, $u), $u['role'] === 'admin' ? $u['name'] . ' · Administrador' : $u['name'], $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);
 }
 function h_chat_send(array $in) {
   $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u); can_post($c, $u);
@@ -99,11 +107,11 @@ function h_chat_markRead(array $in) {
  *  Sin "since" (primera vez) solo devuelve el último id como punto de partida. */
 function h_chat_poll(array $in) {
   $u = need_user(); $me = (int)$u['id']; $since = (int)($in['since'] ?? 0);
-  if (!array_key_exists('since', $in) || $in['since'] === null) return ['last' => (int)val('SELECT COALESCE(MAX(m.id),0) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_a = ? OR c.user_b = ?', [$me, $me]), 'items' => []];
+  if (!array_key_exists('since', $in) || $in['since'] === null) return ['last' => (int)val('SELECT COALESCE(MAX(m.id),0) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_a = ? OR c.user_b = ?', [$me, $me]), 'items' => [], 'reads' => chat_reads($me)];
   $rs = rows('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE (c.user_a = ? OR c.user_b = ?) AND m.id > ? ORDER BY m.id LIMIT 100', [$me, $me, $since]);
   $last = $since; $items = [];
   foreach ($rs as $m) { $last = max($last, (int)$m['id']); $items[] = map_msg($m) + ['conversation_id' => (int)$m['conversation_id']]; }
-  return ['last' => $last, 'items' => $items];
+  return ['last' => $last, 'items' => $items, 'reads' => chat_reads($me)];
 }
 
 /* =============================================================== CALIFICACIONES (anónimas) */
