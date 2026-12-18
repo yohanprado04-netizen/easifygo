@@ -1420,13 +1420,14 @@ html.vvf.kbd #nav{display:none}
 .mdelt{display:inline-flex;align-items:center;gap:5px;font-style:italic;font-size:13px}
 
 /* Cita de respuesta dentro de la burbuja */
-.mrq{display:block;width:100%;text-align:left;background:rgba(0,0,0,.055);border:0;border-left:3px solid var(--g);border-radius:6px 9px 9px 6px;padding:6px 9px;margin:0 0 6px;color:inherit;cursor:pointer;font:inherit}
-:root[data-theme="dark"] .mrq{background:rgba(255,255,255,.07)}
-:root[data-theme="dark"] .bub.me .mrq{background:#fff;color:#1f2a24}
-.bub.me .mrq{background:#fff;border-left-color:var(--g);color:#1f2a24;box-shadow:0 1px 2px rgba(0,0,0,.12)}
-.mrq b{display:block;font-size:11.5px;font-weight:700;color:var(--ga);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bub.me .mrq b{color:#0a7d3c}
-.mrq span{display:block;font-size:12px;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrq{display:flex;align-items:stretch;gap:8px;width:100%;text-align:left;background:#0a5c2e;border:0;border-left:4px solid #86efac;border-radius:8px;padding:6px 8px 6px 9px;margin:0 0 6px;color:#fff;cursor:pointer;font:inherit;overflow:hidden}
+.bub.me .mrq{background:rgba(0,0,0,.24);border-left-color:#fff}
+.mrqt{flex:1;min-width:0;display:block}
+.mrq b{display:block;font-size:11.5px;font-weight:700;color:#bbf7d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bub.me .mrq b{color:#fff}
+.mrq .mrqt>span{display:block;font-size:12px;opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrq .mrqt>span svg{vertical-align:-2px}
+.mrqi{flex:none;width:42px;height:42px;margin:-2px -2px -2px 0;border-radius:6px;object-fit:cover;display:block;background:rgba(255,255,255,.15)}
 
 /* Píldoras de reacciones debajo de la burbuja */
 .mrx{display:flex;flex-wrap:wrap;gap:4px;margin-top:-4px;z-index:2;padding:0 4px}
