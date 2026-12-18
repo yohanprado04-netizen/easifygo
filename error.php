@@ -1,13 +1,13 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · error.php — páginas de error propias (404, 403, 500…).
+/* Easify Go · error.php — páginas de error propias (404, 403, 500…).
  * Apache llega aquí por las reglas de .htaccess (ErrorDocument y la regla de «no existe»).
  * No usa la base de datos ni config.php: debe poder mostrarse aunque lo demás esté fallando.
  * Nunca muestra rutas del servidor, versiones ni el detalle técnico del fallo. */
 
 $known = [
   400 => ['La solicitud no se pudo leer', 'La dirección llegó incompleta o con datos que no entendimos. Vuelve al inicio e inténtalo de nuevo.'],
-  401 => ['Necesitas iniciar sesión', 'Esta parte de ChocoMarket es solo para tu cuenta. Ingresa y vuelve a intentarlo.'],
+  401 => ['Necesitas iniciar sesión', 'Esta parte de Easify Go es solo para tu cuenta. Ingresa y vuelve a intentarlo.'],
   403 => ['Esta dirección es privada', 'No tienes permiso para abrirla. Si llegaste aquí desde un enlace, es probable que ya no esté disponible.'],
   404 => ['Esta página no existe', 'Puede que el enlace esté mal escrito o que el anuncio ya no esté publicado.'],
   405 => ['Esa acción no está permitida aquí', 'La dirección existe, pero no se abre de esta forma. Vuelve al inicio.'],
@@ -17,7 +17,7 @@ $known = [
   429 => ['Vas muy rápido', 'Recibimos demasiadas solicitudes seguidas desde tu conexión. Espera un minuto e inténtalo de nuevo.'],
   500 => ['Algo falló de nuestro lado', 'No es por algo que hayas hecho. El fallo quedó registrado; inténtalo de nuevo en unos minutos.'],
   502 => ['El servidor no respondió', 'Estamos teniendo un problema de conexión interna. Inténtalo de nuevo en unos minutos.'],
-  503 => ['Volvemos en unos minutos', 'ChocoMarket está en mantenimiento o con mucha demanda. Tus anuncios y mensajes están a salvo.'],
+  503 => ['Volvemos en unos minutos', 'Easify Go está en mantenimiento o con mucha demanda. Tus anuncios y mensajes están a salvo.'],
   504 => ['El servidor tardó demasiado', 'Inténtalo de nuevo en unos minutos.'],
 ];
 
@@ -55,11 +55,11 @@ header('Content-Type: text/html; charset=utf-8');
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<title><?= $e($title) ?> · ChocoMarket</title>
+<title><?= $e($title) ?> · Easify Go</title>
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#eceeed">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d8540'/%3E%3Cpath d='M22.2 11.5A7.6 7.6 0 1 0 22.2 20.5' fill='none' stroke='%23fff' stroke-width='3.6' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" href="<?= $e($base) ?>favicon.png?v=3">
 <style>
 @font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url(<?= $e($base) ?>fonts/inter-latin-wght-normal.woff2) format("woff2")}
 *{box-sizing:border-box}
@@ -70,7 +70,7 @@ body{margin:0;background:#eceeed;color:#0a0a0a;font-family:Inter,system-ui,-appl
 .num{position:absolute;left:50%;top:50%;transform:translate(-50%,-64%);margin:0;font-size:clamp(190px,44vw,560px);font-weight:800;letter-spacing:-.06em;line-height:.8;color:#0a0a0a;opacity:.085;white-space:nowrap;user-select:none;pointer-events:none}
 .card{position:relative;width:100%;max-width:520px;padding:30px 30px 26px;border-radius:26px;background:rgba(255,255,255,.66);-webkit-backdrop-filter:blur(22px) saturate(1.3);backdrop-filter:blur(22px) saturate(1.3);border:1px solid rgba(255,255,255,.78);box-shadow:0 28px 70px rgba(16,24,20,.14),0 2px 6px rgba(16,24,20,.05)}
 .brand{display:inline-flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-weight:800;font-size:17px;letter-spacing:-.02em;border-radius:10px}
-.brand svg{width:34px;height:34px;flex:none}
+.brand svg,.brand img{width:34px;height:34px;object-fit:contain;flex:none}
 h1{margin:26px 0 10px;font-size:clamp(28px,6.4vw,40px);line-height:1.04;letter-spacing:-.035em;font-weight:800;text-wrap:balance}
 p{margin:0;font-size:16.5px;line-height:1.5;color:#3d4742;max-width:42ch}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
@@ -92,9 +92,9 @@ p{margin:0;font-size:16.5px;line-height:1.5;color:#3d4742;max-width:42ch}
 <div class="pg">
   <p class="num" aria-hidden="true"><?= $code ?></p>
   <main class="card">
-    <a class="brand" href="<?= $e($base) ?>" aria-label="ChocoMarket, ir al inicio">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0d8540"/><path d="M22.2 11.5A7.6 7.6 0 1 0 22.2 20.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/></svg>
-      ChocoMarket
+    <a class="brand" href="<?= $e($base) ?>" aria-label="Easify Go, ir al inicio">
+      <img src="<?= $e($base) ?>logo.png?v=3" width="34" height="34" alt="">
+      Easify Go
     </a>
     <h1><?= $e($title) ?></h1>
     <p><?= $e($text) ?></p>
@@ -107,7 +107,7 @@ p{margin:0;font-size:16.5px;line-height:1.5;color:#3d4742;max-width:42ch}
       <button class="btn b2" type="button" id="bk" hidden onclick="history.back()">Volver atrás</button>
 <?php endif; ?>
     </div>
-    <div class="foot">Código <?= $code ?> · ChocoMarket, clasificados para toda Colombia.</div>
+    <div class="foot">Código <?= $code ?> · Easify Go, clasificados para toda Colombia.</div>
   </main>
 </div>
 <script>

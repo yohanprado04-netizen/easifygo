@@ -1,4 +1,4 @@
-# Plan de conexión Frontend ↔ Backend · ChocoMarket
+# Plan de conexión Frontend ↔ Backend · Easify Go
 
 Estado a diciembre de 2026 · Backend PHP + MySQL probado (181 pruebas) · Frontend aún en localStorage
 

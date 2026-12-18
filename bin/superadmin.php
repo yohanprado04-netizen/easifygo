@@ -31,7 +31,7 @@ if (!valid_uname($uname)) $fail('SUPERADMIN_USER: 3 a 20 letras, números, punto
 $pass_ok = function () use ($pass, $fail): string {
   if ($pass === '') $fail("Falta la contraseña: escríbela en SUPERADMIN_PASS (config.php) y vuelve a ejecutar este comando.");
   if (strlen($pass) < 10) $fail('SUPERADMIN_PASS debe tener al menos 10 caracteres.');
-  if (in_array(mb_strtolower($pass), ['1234567890', 'contraseña1', 'password123', 'admin12345', 'chocomarket'], true)) $fail('SUPERADMIN_PASS es demasiado fácil de adivinar.');
+  if (in_array(mb_strtolower($pass), ['1234567890', 'contraseña1', 'password123', 'admin12345', 'easifygo'], true)) $fail('SUPERADMIN_PASS es demasiado fácil de adivinar.');
   return password_hash($pass, PASSWORD_DEFAULT);
 };
 

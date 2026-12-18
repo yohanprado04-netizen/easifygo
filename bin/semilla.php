@@ -1,13 +1,13 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · bin/semilla.php — datos de prueba con volumen (para ensayar rendimiento y la interfaz).
+/* Easify Go · bin/semilla.php — datos de prueba con volumen (para ensayar rendimiento y la interfaz).
  * SOLO por consola y NUNCA en producción (se niega si APP_ENV es 'production' o no está definido).
  *   php bin/semilla.php                                   200 usuarios, 2000 anuncios, 500 chats, 5000 mensajes
  *   php bin/semilla.php --usuarios=1000 --anuncios=10000 --conversaciones=3000 --mensajes=100000
- *   php bin/semilla.php --con-admin                       además crea semilla+admin@choco.test (administrador)
+ *   php bin/semilla.php --con-admin                       además crea semilla+admin@easifygo.test (administrador)
  *   php bin/semilla.php --clave=MiClave123                contraseña de las cuentas (si no, se genera una y se muestra)
  *   php bin/semilla.php --borrar                          elimina todo lo creado por este script
- * Todas las cuentas son semilla+N@choco.test (los anuncios, chats y mensajes se borran con ellas). */
+ * Todas las cuentas son semilla+N@easifygo.test (los anuncios, chats y mensajes se borran con ellas). */
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit("Solo por consola.\n"); }
 require dirname(__DIR__) . '/config.php';
 $env = defined('APP_ENV') ? APP_ENV : 'production';
@@ -24,7 +24,7 @@ $pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb
 ]);
 $pdo->exec("SET time_zone = '+00:00'");
 echo "Base: " . DB_NAME . "  ·  entorno: $env\n";
-const LIKE_SEED = 'semilla+%@choco.test';
+const LIKE_SEED = 'semilla+%@easifygo.test';
 
 if (isset($o['borrar'])) {
   $n = $pdo->prepare('DELETE FROM users WHERE email LIKE ?'); $n->execute([LIKE_SEED]);
@@ -54,12 +54,12 @@ $start = (int)$pdo->query("SELECT COALESCE(MAX(CAST(SUBSTRING_INDEX(SUBSTRING_IN
 $rows = [];
 for ($i = 1; $i <= $nU; $i++) {
   $k = $start + $i;
-  $rows[] = [$mail = "semilla+$k@choco.test", $hash, "Usuario $k", "seed_$k", ($m = $lugar())[0], $m[1], random_int(1, 100) <= 15 ? 'ok' : 'none', gmdate('Y-m-d H:i:s'), 1, $ago(120 * 86400), 'ok'];
+  $rows[] = [$mail = "semilla+$k@easifygo.test", $hash, "Usuario $k", "seed_$k", ($m = $lugar())[0], $m[1], random_int(1, 100) <= 15 ? 'ok' : 'none', gmdate('Y-m-d H:i:s'), 1, $ago(120 * 86400), 'ok'];
 }
 // las cuentas de prueba nacen aprobadas (acc_status = 'ok') para que puedan publicar y conversar
 if ($rows) $bulk('users', ['email', 'pass_hash', 'name', 'uname', 'mun', 'mun_code', 'vf', 'terms_at', 'onboarding', 'created_at', 'acc_status'], $rows);
 if (isset($o['con-admin'])) {
-  $pdo->prepare("INSERT IGNORE INTO users (email, pass_hash, name, uname, role, acc_status, terms_at, onboarding) VALUES ('semilla+admin@choco.test', ?, 'Admin Semilla', 'seed_admin', 'admin', 'ok', UTC_TIMESTAMP(), 1)")->execute([$hash]);
+  $pdo->prepare("INSERT IGNORE INTO users (email, pass_hash, name, uname, role, acc_status, terms_at, onboarding) VALUES ('semilla+admin@easifygo.test', ?, 'Admin Semilla', 'seed_admin', 'admin', 'ok', UTC_TIMESTAMP(), 1)")->execute([$hash]);
 }
 $uids = array_map('intval', $pdo->query("SELECT id FROM users WHERE role = 'user' AND email LIKE '" . LIKE_SEED . "'")->fetchAll(PDO::FETCH_COLUMN));
 if (!$uids) { fwrite(STDERR, "No hay usuarios de semilla; usa --usuarios=N.\n"); exit(1); }
@@ -127,6 +127,6 @@ if ($convs && $nM) {
   $pdo->exec("UPDATE conversations c JOIN (SELECT conversation_id, MAX(created_at) m FROM messages GROUP BY conversation_id) x ON x.conversation_id = c.id SET c.last_message_at = x.m WHERE c.id > $maxC");
 }
 echo "Mensajes nuevos: $sent\n";
-printf("Listo en %.1f s.\n\nCuentas de prueba:\n  semilla+%d@choco.test ... semilla+%d@choco.test   (usuarios nuevos, contraseña: %s)\n", microtime(true) - $t0, $start + 1, $start + $nU, $clave);
-if (isset($o['con-admin'])) echo "  semilla+admin@choco.test   (administrador, misma contraseña)\n";
+printf("Listo en %.1f s.\n\nCuentas de prueba:\n  semilla+%d@easifygo.test ... semilla+%d@easifygo.test   (usuarios nuevos, contraseña: %s)\n", microtime(true) - $t0, $start + 1, $start + $nU, $clave);
+if (isset($o['con-admin'])) echo "  semilla+admin@easifygo.test   (administrador, misma contraseña)\n";
 echo "Para borrarlo todo:  php bin/semilla.php --borrar\n";

@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "ChocoMarket",
-  "short_name": "ChocoMarket",
+  "name": "Easify Go",
+  "short_name": "Easify Go",
   "description": "Compra, vende y arrienda en toda Colombia. Publica gratis y recibe avisos de tus mensajes y anuncios.",
   "lang": "es-CO",
   "start_url": "./",

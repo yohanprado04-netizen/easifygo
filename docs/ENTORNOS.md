@@ -1,4 +1,4 @@
-# ChocoMarket · Entornos, registros, migraciones y datos de prueba
+# Easify Go · Entornos, registros, migraciones y datos de prueba
 
 ## 1. Entornos
 
@@ -19,7 +19,7 @@ Si `APP_ENV` no está en `config.php`, se asume `production` (lo más seguro).
 
 - Los errores de PHP **no se muestran en pantalla** en la web (romperían las respuestas y revelarían rutas); se guardan en un archivo.
 - Por defecto: `storage/logs/php-errors.log` (esa carpeta está protegida por `storage/.htaccess`).
-- Mejor aún, fuera de la carpeta pública: en `config.php` define `const LOG_DIR = '/home/TU_USUARIO/logs/chocomarket';` (la carpeta debe poder escribirse).
+- Mejor aún, fuera de la carpeta pública: en `config.php` define `const LOG_DIR = '/home/TU_USUARIO/logs/easifygo';` (la carpeta debe poder escribirse).
 - Ver el log en vivo: `tail -f storage/logs/php-errors.log`.
 - `bin/cron_limpieza.php` (diario) archiva el log cuando pasa de 5 MB y conserva 3 copias.
 
@@ -42,8 +42,8 @@ php bin/semilla.php --borrar                          # elimina todo lo que cre�
 
 | Cuenta | Rol |
 |---|---|
-| `semilla+1@choco.test`, `semilla+2@choco.test`, … | usuarios (compradores y vendedores) |
-| `semilla+admin@choco.test` (solo con `--con-admin`) | administrador |
+| `semilla+1@easifygo.test`, `semilla+2@easifygo.test`, … | usuarios (compradores y vendedores) |
+| `semilla+admin@easifygo.test` (solo con `--con-admin`) | administrador |
 
 En un staging público no uses `--con-admin` con una contraseña simple. Los anuncios de semilla no tienen fotos.
 

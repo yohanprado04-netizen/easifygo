@@ -1,5 +1,5 @@
 <?php
-/* ChocoMarket · Configuración de EJEMPLO.
+/* Easify Go · Configuración de EJEMPLO.
  * Copia este archivo como "config.php" en cada servidor (tu PC, staging, producción) y
  * edita los valores. config.php NUNCA se sube al repositorio (está en .gitignore).
  * Más detalles en docs/ENTORNOS.md */
@@ -15,14 +15,14 @@ const DB_USER = 'TU_USUARIO';
 const DB_PASS = 'TU_CONTRASENA_FUERTE';
 
 // --- General ---
-const APP_NAME  = 'ChocoMarket';
-const MAIL_FROM = 'no-reply@tudominio.com';   // remitente de los códigos de recuperación
+const APP_NAME  = 'Easify Go';
+const MAIL_FROM = 'no-reply@easifygo.com';    // remitente de los códigos de recuperación
 const TIMEZONE  = 'America/Bogota';
 
 // --- Registro de errores (opcional) ---
-// Mejor fuera de la carpeta pública, por ejemplo: '/home/TU_USUARIO/logs/chocomarket'
+// Mejor fuera de la carpeta pública, por ejemplo: '/home/TU_USUARIO/logs/easifygo'
 // Si lo omites se usa storage/logs (protegido por .htaccess).
-// const LOG_DIR = '/home/TU_USUARIO/logs/chocomarket';
+// const LOG_DIR = '/home/TU_USUARIO/logs/easifygo';
 
 // --- Iniciar sesión con Google (opcional). Deja '' para desactivarlo.
 const GOOGLE_CLIENT_ID = '';

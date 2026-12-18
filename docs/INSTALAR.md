@@ -1,4 +1,4 @@
-# ChocoMarket · Instalación con PHP + MySQL
+# Easify Go · Instalación con PHP + MySQL
 
 Funciona en cualquier hosting con **cPanel** (Apache, PHP 8.1+, MySQL/MariaDB). No necesita Node, Composer ni servicios externos.
 

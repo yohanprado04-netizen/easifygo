@@ -1,5 +1,5 @@
 -- =====================================================================
--- ChocoMarket · database.sql   (MySQL 8 / MariaDB 10.4+)
+-- Easify Go · database.sql   (MySQL 8 / MariaDB 10.4+)
 -- Importar en phpMyAdmin (pestaña "Importar") sobre una base ya creada,
 -- o:  mysql -u USUARIO -p NOMBRE_BASE < database.sql
 -- Se puede ejecutar de nuevo sin borrar datos (CREATE IF NOT EXISTS / INSERT IGNORE).
@@ -340,7 +340,7 @@ INSERT IGNORE INTO categories (id, name, icon, is_base, sort) VALUES
 INSERT IGNORE INTO metrics (k, v) VALUES ('v',0),('g',0),('a',0),('c',0),('f',0),('w',0),('p',0),('r',0),('ao',0),('co',0);
 
 INSERT INTO announcements (title, message)
-SELECT 'Bienvenido a ChocoMarket', 'Publica gratis y compra con seguridad. Un administrador revisa cada anuncio.'
+SELECT 'Bienvenido a Easify Go', 'Publica gratis y compra con seguridad. Un administrador revisa cada anuncio.'
 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM announcements);
 
 INSERT INTO ads (title, short_text, description, address, fallback_idx, photos)

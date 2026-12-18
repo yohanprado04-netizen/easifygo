@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · api.php — punto de entrada único de la API.
+/* Easify Go · api.php — punto de entrada único de la API.
  * POST api.php?a=grupo.accion   (cuerpo JSON, cabecera X-CM: 1)  ->  { ok:true, data } | { ok:false, error }
  * GET  api.php?a=file&b=chat|vf&p=ruta   (archivos privados, con permiso)
  * GET  api.php?a=ping */
@@ -81,9 +81,9 @@ if (!function_exists($fn)) jerr('Acción no encontrada', 404);
 try {
   jok($fn($in));
 } catch (PDOException $e) {
-  error_log('[choco] ' . $a . ' SQL: ' . $e->getMessage());
+  error_log('[easifygo] ' . $a . ' SQL: ' . $e->getMessage());
   jerr(($e->getCode() === '23000') ? 'Ese dato ya existe o está en uso' : 'Error del servidor', ($e->getCode() === '23000') ? 409 : 500);
 } catch (Throwable $e) {
-  error_log('[choco] ' . $a . ': ' . $e->getMessage());
+  error_log('[easifygo] ' . $a . ': ' . $e->getMessage());
   jerr('Error del servidor', 500);
 }

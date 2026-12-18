@@ -326,7 +326,7 @@ function h_accounts_decide(array $in) {
   if ($u['role'] === 'admin') jerr('Las cuentas de administrador no pasan por revisión');
   if ($u['acc_status'] === $st) return true;
   q('UPDATE users SET acc_status = ?, acc_why = ?, acc_by = ?, acc_at = ? WHERE id = ?', [$st, $st === 'ok' ? null : $why, $a['id'], now(), $u['id']]);
-  if ($st === 'ok') notify((int)$u['id'], '¡Cuenta aprobada!', $u['acc_type'] === 'limitado' ? 'Ya puedes escribir a los vendedores y guardar tus favoritos.' : 'Ya puedes publicar y conversar en ChocoMarket.', ['tab' => 'profile']);
+  if ($st === 'ok') notify((int)$u['id'], '¡Cuenta aprobada!', $u['acc_type'] === 'limitado' ? 'Ya puedes escribir a los vendedores y guardar tus favoritos.' : 'Ya puedes publicar y conversar en Easify Go.', ['tab' => 'profile']);
   else notify((int)$u['id'], 'Cuenta no aprobada', $why . '. Corrige tus datos en tu perfil y envíala otra vez.', ['tab' => 'profile']);
   log_act($st === 'ok' ? 'aok' : 'arej', ($st === 'ok' ? 'Aprobó la cuenta de ' : 'Rechazó la cuenta de ') . $u['name']);
   return true;
@@ -539,8 +539,8 @@ function h_listings_decide(array $in) {
   if ($r['status'] === $st) return true;
   q('UPDATE listings SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?', [$st, $a['id'], now(), $r['id']]);
   $ret = $st === 'rej' && !empty($in['retired']);   // retirado por un reporte (no por la revisión inicial)
-  if ($st === 'ok') notify((int)$r['user_id'], 'Anuncio aprobado', '«' . $r['title'] . '» ya está publicado en ChocoMarket.', ['tab' => 'profile']);
-  elseif ($ret) notify((int)$r['user_id'], 'Anuncio retirado', '«' . $r['title'] . '» fue retirado por el equipo de ChocoMarket.', ['tab' => 'profile']);
+  if ($st === 'ok') notify((int)$r['user_id'], 'Anuncio aprobado', '«' . $r['title'] . '» ya está publicado en Easify Go.', ['tab' => 'profile']);
+  elseif ($ret) notify((int)$r['user_id'], 'Anuncio retirado', '«' . $r['title'] . '» fue retirado por el equipo de Easify Go.', ['tab' => 'profile']);
   else notify((int)$r['user_id'], 'Anuncio rechazado', '«' . $r['title'] . '» no fue aprobado. Revisa tu anuncio y vuelve a enviarlo.', ['tab' => 'profile']);
   log_act($st, ($ret ? 'Retiró' : ($st === 'ok' ? 'Aprobó' : 'Rechazó')) . ' el anuncio «' . $r['title'] . '»');
   return true;

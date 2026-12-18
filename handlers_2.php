@@ -64,7 +64,7 @@ function can_post(array $c, array $u): void {
   can_talk($u, conv_other($c, $u));
   if (blocked_pair((int)$u['id'], conv_other($c, $u))) jerr('No puedes escribir a esta persona', 403);
 }
-/** Una cuenta sin aprobar solo puede conversar con el equipo de ChocoMarket (por si le piden datos para aprobarla). */
+/** Una cuenta sin aprobar solo puede conversar con el equipo de Easify Go (por si le piden datos para aprobarla). */
 function can_talk(array $u, int $other): void {
   if (!acc_ok($u) && !is_admin_id($other)) need_active();
 }
@@ -157,7 +157,7 @@ function h_reports_setDone(array $in) {
   if (!$r) jerr('Reporte no encontrado', 404);
   if (($r['status'] === 'done') === $done) return true;
   q('UPDATE reports SET status = ?, resolved_by = ?, resolved_at = ? WHERE id = ?', [$done ? 'done' : 'open', $done ? me()['id'] : null, $done ? now() : null, $id]);
-  if ($done) notify($r['reporter_id'] ? (int)$r['reporter_id'] : null, 'Reporte revisado', 'Un administrador revisó tu reporte. Gracias por ayudar a mantener ChocoMarket seguro.', ['tab' => 'profile']);
+  if ($done) notify($r['reporter_id'] ? (int)$r['reporter_id'] : null, 'Reporte revisado', 'Un administrador revisó tu reporte. Gracias por ayudar a mantener Easify Go seguro.', ['tab' => 'profile']);
   log_act('rep', ($done ? 'Resolvió' : 'Reabrió') . ' un reporte');
   return true;
 }

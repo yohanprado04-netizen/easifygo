@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · push.php — Web Push en PHP puro, sin Composer.
+/* Easify Go · push.php — Web Push en PHP puro, sin Composer.
  *   RFC 8030 (envío) · RFC 8292 (VAPID) · RFC 8291 (cifrado aes128gcm). Requiere la extensión openssl.
  * Se carga desde lib.php. Si falta storage/vapid_private.pem, el push queda apagado y todo lo demás sigue igual
  * (la app consulta las notificaciones cada pocos segundos). Para activarlo: php generar_vapid.php */
@@ -132,7 +132,7 @@ function push_flush(): void {
   ignore_user_abort(true); @set_time_limit(120);
   if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
   elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
-  try { push_deliver($jobs); } catch (Throwable $e) { error_log('[choco] push: ' . $e->getMessage()); }
+  try { push_deliver($jobs); } catch (Throwable $e) { error_log('[easifygo] push: ' . $e->getMessage()); }
 }
 /** Reclama cada notificación (delivered=1) antes de enviarla, para que nadie la envíe dos veces; si no llegó a ningún dispositivo la devuelve a pendiente. */
 function push_deliver(array $jobs): void {

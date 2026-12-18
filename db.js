@@ -1,4 +1,4 @@
-/* ChocoMarket · db.js  (versión PHP)
+/* Easify Go · db.js  (versión PHP)
  * Cliente de la API api.php. Expone window.DB.
  * Los datos llegan con la MISMA forma que usa app.js:
  *   anuncio  -> { id, t, c, p, loc, mun, d, o, uid, ph[], s, paused, sold, vw, ch, fv, ts, seller, rating }
@@ -61,7 +61,7 @@
       return { ok: true, ms: Date.now() - t0, categories: j.data.categories, municipalities: j.data.municipalities };
     } catch (e) { return { ok: false, ms: Date.now() - t0, error: 'No se pudo llegar a ' + API }; }
   };
-  DB.ready = DB.ping().then(p => { DB.enabled = p.ok; if (!p.ok) console.warn('[ChocoMarket] API no disponible:', p.error); else console.info('[ChocoMarket] Conectado al servidor PHP (' + p.ms + ' ms)'); return p; });
+  DB.ready = DB.ping().then(p => { DB.enabled = p.ok; if (!p.ok) console.warn('[Easify Go] API no disponible:', p.error); else console.info('[Easify Go] Conectado al servidor PHP (' + p.ms + ' ms)'); return p; });
 
   /* ------------------------------------------------------------------ autenticación */
   const authListeners = [];

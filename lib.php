@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · lib.php — base de datos, sesión, seguridad, archivos y notificaciones. */
+/* Easify Go · lib.php — base de datos, sesión, seguridad, archivos y notificaciones. */
 if (PHP_SAPI !== 'cli') ini_set('display_errors', '0');
 if (!is_file(__DIR__ . '/config.php')) {
-  error_log('[choco] Falta config.php');
+  error_log('[easifygo] Falta config.php');
   if (defined('CM_API')) {
     http_response_code(500); header('Content-Type: application/json; charset=utf-8');
     exit(json_encode(['ok' => false, 'error' => 'Configuración del servidor incompleta'], JSON_UNESCAPED_UNICODE));
@@ -27,7 +27,7 @@ if (PHP_SAPI !== 'cli') header_remove('X-Powered-By');   // no anunciar la versi
 // Con esto en true cualquiera podría leer el código de recuperación de otra cuenta: solo se admite en desarrollo
 // (ni en pruebas ni en producción); en cualquier otro entorno el sitio no arranca.
 if (APP_ENV !== 'development' && defined('DEBUG_RETURN_CODE') && DEBUG_RETURN_CODE) {
-  error_log('[choco] CONFIGURACIÓN INSEGURA: DEBUG_RETURN_CODE=true fuera de desarrollo. Cámbialo a false en config.php.');
+  error_log('[easifygo] CONFIGURACIÓN INSEGURA: DEBUG_RETURN_CODE=true fuera de desarrollo. Cámbialo a false en config.php.');
   http_response_code(500); header('Content-Type: application/json; charset=utf-8');
   exit(json_encode(['ok' => false, 'error' => 'Configuración del servidor incompleta'], JSON_UNESCAPED_UNICODE));
 }
@@ -71,7 +71,7 @@ function db(): PDO {
     ]);
     $pdo->exec("SET time_zone = '+00:00'");   // la base guarda UTC; PHP convierte al mostrar
   } catch (Throwable $e) {
-    error_log('[choco] DB: ' . $e->getMessage());
+    error_log('[easifygo] DB: ' . $e->getMessage());
     jerr('No se pudo conectar con la base de datos', 500);
   }
   return $pdo;
@@ -97,7 +97,7 @@ const ADMIN_IDLE   = 60 * 60 * 24 * 3;    // administradores: se cierra tras 3 d
 function is_https(): bool {
   return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 }
-/** Carpeta de la app dentro del dominio, con / al final ("/" en la raíz, "/chocomarket/" en una subcarpeta). */
+/** Carpeta de la app dentro del dominio, con / al final ("/" en la raíz, "/easifygo/" en una subcarpeta). */
 function app_base(): string {
   return rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/'))), '/') . '/';
 }
@@ -188,7 +188,7 @@ function pass_rule(string $p, string $what = 'La contraseña'): void {
   if (strlen($p) < 8) jerr($what . ' debe tener al menos 8 caracteres');
   if (strlen($p) > 200) jerr($what . ' es demasiado larga');
   $l = mb_strtolower($p);
-  if (preg_match('/^(.)\1+$/u', $p) || in_array($l, ['12345678', '123456789', '1234567890', '87654321', 'password', 'contraseña', 'contrasena', 'admin123', 'qwertyui', 'qwerty123', 'abc12345', 'chocomarket', '11223344', 'iloveyou'], true))
+  if (preg_match('/^(.)\1+$/u', $p) || in_array($l, ['12345678', '123456789', '1234567890', '87654321', 'password', 'contraseña', 'contrasena', 'admin123', 'qwertyui', 'qwerty123', 'abc12345', 'easifygo', 'easify', '11223344', 'iloveyou'], true))
     jerr('Esa contraseña es demasiado fácil de adivinar. Elige otra.');
 }
 
@@ -403,6 +403,6 @@ function m_listings(array $rs): array {
 
 /* ------------------------------------------------------------ correo */
 function send_mail(string $to, string $subject, string $body): bool {
-  $h = "From: " . APP_NAME . " <" . MAIL_FROM . ">\r\nContent-Type: text/plain; charset=UTF-8\r\nX-Mailer: ChocoMarket";
+  $h = "From: " . APP_NAME . " <" . MAIL_FROM . ">\r\nContent-Type: text/plain; charset=UTF-8\r\nX-Mailer: Easify Go";
   return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $h);
 }

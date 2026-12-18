@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · google.php — entrar con Google redirigiendo a la página de Google (OAuth 2.0 + OpenID Connect).
+/* Easify Go · google.php — entrar con Google redirigiendo a la página de Google (OAuth 2.0 + OpenID Connect).
  *
  *   google.php                     -> lleva a la persona a accounts.google.com (selector de cuenta)
  *   google.php?code=…&state=…      -> vuelta de Google: valida, crea la cuenta o entra, y regresa a la app
@@ -51,14 +51,14 @@ function g_post(string $url, array $data): ?array {
       CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
     ]);
     $res = curl_exec($ch);
-    if ($res === false) error_log('[choco] google curl: ' . curl_error($ch));
+    if ($res === false) error_log('[easifygo] google curl: ' . curl_error($ch));
   } else {
     $ctx = stream_context_create(['http' => [
       'method' => 'POST', 'content' => $body, 'timeout' => 10, 'ignore_errors' => true,
       'header' => "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n",
     ]]);
     $res = @file_get_contents($url, false, $ctx);
-    if ($res === false) error_log('[choco] google: no se pudo conectar con ' . $url);
+    if ($res === false) error_log('[easifygo] google: no se pudo conectar con ' . $url);
   }
   $j = is_string($res) ? json_decode($res, true) : null;
   return is_array($j) ? $j : null;
@@ -89,7 +89,7 @@ if (g_get('code') !== '' || g_get('error') !== '') {
     'grant_type' => 'authorization_code', 'code_verifier' => (string)$g['verifier'],
   ]);
   if ($t === null) g_back('net');
-  if (empty($t['id_token'])) { error_log('[choco] google token: ' . ($t['error'] ?? '?') . ' ' . ($t['error_description'] ?? '')); g_back('verify'); }
+  if (empty($t['id_token'])) { error_log('[easifygo] google token: ' . ($t['error'] ?? '?') . ' ' . ($t['error_description'] ?? '')); g_back('verify'); }
 
   $c = g_jwt_claims((string)$t['id_token']);
   if (!$c

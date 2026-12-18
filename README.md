@@ -43,6 +43,7 @@ index.html, style.css      Pantalla principal y estilos
 app.js                     Interfaz de la app
 store.js, db.js            Conexión entre la interfaz y el servidor
 sw.js, manifest.webmanifest  App instalable y notificaciones
+logo.png, favicon.png, og-image.png  Logo oficial, ícono de pestaña y vista previa social
 icon-*.png, apple-touch-icon.png, badge-96.png, robots.txt, sitemap.xml
 
 api.php                    Punto de entrada de la API

@@ -1,6 +1,6 @@
-# ChocoMarket — Plan de seguridad y escalabilidad
+# Easify Go — Plan de seguridad y escalabilidad
 
-Plan por fases para endurecer y preparar ChocoMarket **antes** de salir a producción. Se basa en la revisión del código actual (PHP puro + MySQL, PWA en JavaScript, chat y notificaciones por polling, fotos en disco). Como todavía no hay usuarios reales, ahora es el mejor momento para cambiar la arquitectura sin migrar datos.
+Plan por fases para endurecer y preparar Easify Go **antes** de salir a producción. Se basa en la revisión del código actual (PHP puro + MySQL, PWA en JavaScript, chat y notificaciones por polling, fotos en disco). Como todavía no hay usuarios reales, ahora es el mejor momento para cambiar la arquitectura sin migrar datos.
 
 ## 1. Principios
 
@@ -34,7 +34,7 @@ No bloquea el desarrollo, pero evita deuda desde el inicio.
 
 ### 4.1 Accesos y configuración
 
-- [ ] Crear un usuario de MySQL propio con permisos solo sobre la base de ChocoMarket; dejar de usar `root` sin contraseña.
+- [ ] Crear un usuario de MySQL propio con permisos solo sobre la base de Easify Go; dejar de usar `root` sin contraseña.
 - [ ] Contraseñas fuertes y distintas por entorno; rotarlas si alguna vez se compartieron.
 - [ ] Desactivar `ALLOW_TEST_PAGE` y **eliminar** `conexion-test.php` del servidor.
 - [ ] Bloquear en `.htaccess` los PHP internos que no deben ser públicos: `conexion-test.php`, `push.php`, `generar_vapid.php`, `crear_admin.php` y cualquier script de mantenimiento.

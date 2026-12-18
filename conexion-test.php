@@ -51,12 +51,12 @@ if ($body !== false) $add('config.php protegido contra lectura web', !str_contai
 
 $bad = count(array_filter($checks, fn($c) => $c[0] === 'no'));
 ?><!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>ChocoMarket · Diagnóstico</title>
-<style>body{font-family:system-ui,sans-serif;background:#0a0a0a;color:#eee;max-width:680px;margin:28px auto;padding:0 16px}h1{font-size:22px}h1 b{color:#4ade80}
+<title>Easify Go · Diagnóstico</title>
+<style>body{font-family:system-ui,sans-serif;background:#0a0a0a;color:#eee;max-width:680px;margin:28px auto;padding:0 16px}h1{font-size:22px;display:flex;align-items:center;gap:10px}h1 b{color:#4ade80}h1 img{width:32px;height:32px;object-fit:contain}
 .r{display:flex;gap:10px;padding:10px 12px;border:1px solid #262626;border-radius:10px;margin:7px 0;background:#111}.i{width:22px;flex:none;font-weight:700}
 .ok .i{color:#4ade80}.no .i{color:#f87171}.warn .i{color:#fbbf24}small{display:block;color:#9ca3af;margin-top:3px;line-height:1.4}
 .s{padding:12px;border-radius:10px;margin:14px 0;font-weight:600}.g{background:#052e16;color:#4ade80}.b{background:#450a0a;color:#fca5a5}</style></head><body>
-<h1>Choco<b>Market</b> · Diagnóstico de instalación</h1>
+<h1><img src="logo.png?v=3" width="32" height="32" alt=""><span>Easify <b>Go</b> · Diagnóstico de instalación</span></h1>
 <div class="s <?= $bad ? 'b' : 'g' ?>"><?= $bad ? "Hay $bad problema(s) por resolver." : 'Todo en orden. Ya puedes borrar este archivo.' ?></div>
 <?php foreach ($checks as [$st, $t, $h]): ?>
 <div class="r <?= $st ?>"><span class="i"><?= ['ok' => '✓', 'no' => '✗', 'warn' => '!'][$st] ?></span><div><?= htmlspecialchars($t) ?><?php if ($st !== 'ok' && $h): ?><small><?= htmlspecialchars($h) ?></small><?php endif; ?></div></div>

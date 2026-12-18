@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-/* ChocoMarket · bin/migrar.php — aplica en orden los cambios de base de datos de /migrations.
+/* Easify Go · bin/migrar.php — aplica en orden los cambios de base de datos de /migrations.
  * SOLO por consola (desde la carpeta del proyecto):
  *   php bin/migrar.php                  aplica las migraciones pendientes
  *   php bin/migrar.php --estado         muestra cuáles están aplicadas y cuáles pendientes

@@ -1,6 +1,6 @@
-/* ChocoMarket · service worker: instalación (PWA), modo sin conexión básico y notificaciones push */
-const V = 'cm-v17';
-const SHELL = ['./', 'index.html', 'style.css?v=16', 'app.js?v=16', 'db.js?v=8', 'store.js?v=16', 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
+/* Easify Go · service worker: instalación (PWA), modo sin conexión básico y notificaciones push */
+const V = 'eg-v18';
+const SHELL = ['./', 'index.html', 'style.css?v=17', 'app.js?v=17', 'db.js?v=9', 'store.js?v=17', 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -52,7 +52,7 @@ self.addEventListener('push', e => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
       const vis = list.filter(c => c.visibilityState === 'visible');
       if (vis.length) { vis.forEach(c => c.postMessage({ type: 'nf-push', n: { id: d.id, t: d.title, m: d.body, ts: d.ts, data } })); return; }
-      return self.registration.showNotification(d.title || 'ChocoMarket', {
+      return self.registration.showNotification(d.title || 'Easify Go', {
         body: d.body || '',
         icon: 'icon-192.png',
         badge: 'badge-96.png',

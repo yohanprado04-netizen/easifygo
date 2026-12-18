@@ -1,4 +1,4 @@
-/* ChocoMarket · store.js — capa entre db.js (servidor) y app.js (pantallas).
+/* Easify Go · store.js — capa entre db.js (servidor) y app.js (pantallas).
  *
  * Al arrancar pide TODO al servidor en una sola petición (app.boot) y lo traduce a la misma forma
  * que ya usaba app.js (los arreglos U, L, C, R, RP, AV, ADS, RC, RQ, CUST, AL...). app.js los lee a
@@ -155,10 +155,10 @@
 
   /** Mensaje claro según el tipo de fallo. */
   Store.explain = function (e) {
-    if (e && e.code === 'network') return { t: 'No hay conexión', m: 'No pudimos conectar con ChocoMarket. Revisa tu internet e inténtalo de nuevo.', n: '' };
+    if (e && e.code === 'network') return { t: 'No hay conexión', m: 'No pudimos conectar con Easify Go. Revisa tu internet e inténtalo de nuevo.', n: '' };
     if (e && e.status === 429) return { t: 'Vas muy rápido', m: 'Recibimos demasiadas solicitudes seguidas. Espera un minuto e inténtalo de nuevo.', n: '429' };
     if (e && e.status >= 500) return { t: 'Algo falló de nuestro lado', m: 'No es por algo que hayas hecho. Inténtalo de nuevo en unos minutos.', n: String(e.status) };
-    return { t: 'No pudimos abrir ChocoMarket', m: (e && e.message) || 'Inténtalo de nuevo.', n: '' };
+    return { t: 'No pudimos abrir Easify Go', m: (e && e.message) || 'Inténtalo de nuevo.', n: '' };
   };
 
   function bootScreen(html) {
@@ -172,26 +172,26 @@
   /** index.html llama a Store.start(): carga datos y SOLO entonces carga app.js.
    *  Si el servidor no responde, muestra un aviso con "Reintentar" (nunca una pantalla vacía). */
   Store.start = async function () {
-    bootScreen('<div class="bt-in"><span class="bt-mk">C</span><p>Cargando ChocoMarket…</p></div>');
+    bootScreen('<div class="bt-in"><img class="bt-logo" src="logo.png?v=3" width="60" height="60" alt="Easify Go"><p>Cargando Easify Go…</p></div>');
     try {
       await Store.boot();
     } catch (e) {
       const x = Store.explain(e);
-      const b = bootScreen((x.n ? '<p class="bt-num" aria-hidden="true">' + esc(x.n) + '</p>' : '') + '<div class="bt-in bt-err"><span class="bt-mk">C</span><h1>' + esc(x.t) + '</h1><p>' + esc(x.m) + '</p><button type="button" id="bt-retry">Reintentar</button></div>');
+      const b = bootScreen((x.n ? '<p class="bt-num" aria-hidden="true">' + esc(x.n) + '</p>' : '') + '<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>' + esc(x.t) + '</h1><p>' + esc(x.m) + '</p><button type="button" id="bt-retry">Reintentar</button></div>');
       b.querySelector('#bt-retry').onclick = Store.start;
-      console.warn('[ChocoMarket] no se pudo cargar:', e);
+      console.warn('[Easify Go] no se pudo cargar:', e);
       return false;
     }
     let loaded = true;
     await new Promise((ok, no) => {
       const s = document.createElement('script');
-      s.src = 'app.js?v=16'; s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar app.js'));
+      s.src = 'app.js?v=17'; s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar app.js'));
       document.body.appendChild(s);
     }).catch(e => {
       loaded = false;
-      const b = bootScreen('<div class="bt-in bt-err"><span class="bt-mk">C</span><h1>No pudimos abrir la app</h1><p>Revisa tu conexión e inténtalo de nuevo.</p><button type="button" id="bt-retry">Reintentar</button></div>');
+      const b = bootScreen('<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>No pudimos abrir la app</h1><p>Revisa tu conexión e inténtalo de nuevo.</p><button type="button" id="bt-retry">Reintentar</button></div>');
       b.querySelector('#bt-retry').onclick = () => location.reload();
-      console.warn('[ChocoMarket]', e);
+      console.warn('[Easify Go]', e);
     });
     if (!loaded) return false;
     const b = document.getElementById('boot'); if (b) b.remove();
