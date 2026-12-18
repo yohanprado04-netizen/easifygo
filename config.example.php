@@ -9,15 +9,16 @@
 const APP_ENV = 'production';
 
 // --- Base de datos: un usuario propio con permisos solo sobre esta base (no uses root) ---
-const DB_HOST = '127.0.0.1';
+const DB_HOST = 'localhost';
 const DB_NAME = 'TU_BASE_DE_DATOS';
 const DB_USER = 'TU_USUARIO';
 const DB_PASS = 'TU_CONTRASENA_FUERTE';
 
 // --- General ---
-const APP_NAME  = 'Easify Go';
-const MAIL_FROM = 'no-reply@easifygo.com';    // remitente de los códigos de recuperación
-const TIMEZONE  = 'America/Bogota';
+const APP_NAME      = 'Easify Go';
+const MAIL_FROM     = 'no-reply@easifygo.com';     // remitente de los códigos de recuperación
+const VAPID_SUBJECT = 'mailto:soporte@easifygo.com';
+const TIMEZONE      = 'America/Bogota';
 
 // --- Registro de errores (opcional) ---
 // Mejor fuera de la carpeta pública, por ejemplo: '/home/TU_USUARIO/logs/easifygo'
@@ -25,7 +26,8 @@ const TIMEZONE  = 'America/Bogota';
 // const LOG_DIR = '/home/TU_USUARIO/logs/easifygo';
 
 // --- Iniciar sesión con Google (opcional). Deja '' para desactivarlo.
-const GOOGLE_CLIENT_ID = '';
+const GOOGLE_CLIENT_ID     = '';
+const GOOGLE_CLIENT_SECRET = '';
 
 // --- Límites de archivos ---
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;   // por imagen, ya decodificada

@@ -1,23 +1,21 @@
-# Easify Go · Instalación con PHP + MySQL
+# Easify Go · Instalación con PHP + MySQL (Hostinger / cPanel)
 
-Funciona en cualquier hosting con **cPanel** (Apache, PHP 8.1+, MySQL/MariaDB). No necesita Node, Composer ni servicios externos.
+Funciona en **Hostinger**, **cPanel** o cualquier hosting con Apache / LiteSpeed, PHP 8.1+ y MySQL/MariaDB. No necesita Node, Composer ni servicios externos.
 
-## Archivos y dónde van
-
-Todos van en la **misma carpeta** donde ya tienes `app.js`, `style.css`, los íconos, etc. (normalmente `public_html`). Reemplaza `index.html` y `sw.js` por los nuevos.
+## Archivos principales en `public_html`
 
 | Archivo | Para qué sirve |
 |---|---|
-| `database.sql` | Crea las 21 tablas y los datos iniciales (**no se sube**, se importa) |
-| `config.php` | **Tus datos**: clave de MySQL, correo, Google |
-| `api.php` | Puerta de entrada de la API |
-| `lib.php`, `handlers_1.php`, `handlers_2.php` | Lógica del servidor |
-| `db.js` | Conexión desde la app (`window.DB`) |
-| `htaccess.txt` | **Renómbralo a `.htaccess`** (protege archivos internos) |
-| `bin/crear_admin.php` | Crea el primer administrador (solo consola) |
-| `bin/cron_limpieza.php` | Limpieza diaria (solo consola) |
-| `conexion-test.php` | Diagnóstico de instalación (**bórralo al terminar**) |
-| `index.html`, `sw.js` | Los de siempre, ya con `db.js` y sin caché de la API |
+| `index.php`, `seo.php`, `sitemap.php` | Entrada principal con SSR SEO dinámico, Open Graph, Schema.org y `/sitemap.xml` |
+| `config.php` | **Tus datos en el servidor**: clave de MySQL, correo, Google (se crea a partir de `config.example.php`, no se sube a Git) |
+| `api.php`, `lib.php`, `handlers_*.php` | API y lógica del servidor |
+| `app.js`, `store.js`, `db.js`, `style.css` | Interfaz de usuario, estado y conexión con `api.php` |
+| `.htaccess` | Seguridad, redirecciones 301 (`chocomarket.com` → `easifygo.com`), rutas limpias SEO y compresión Web Vitals |
+| `sw.js`, `manifest.webmanifest` | PWA instalable y notificaciones push |
+| `database.sql`, `migrations/` | Esquema inicial y migraciones numeradas (001 a 014) |
+| `bin/superadmin.php`, `bin/crear_admin.php` | Creación del super administrador o administradores por consola |
+| `bin/cron_limpieza.php` | Limpieza diaria y rotación de logs (solo consola / Cron) |
+| `conexion-test.php` | Diagnóstico de instalación (mantener `ALLOW_TEST_PAGE = false` al terminar) |
 
 ## Pasos
 
