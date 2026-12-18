@@ -1343,3 +1343,9 @@ html.vvf.kbd #nav{display:none}
 .pvh h1 .admb{width:26px;height:26px;vertical-align:-4px}.pvh h1 .vfs svg{width:24px;height:24px}
 .pvh .vfs svg path:first-child{stroke:#fff;stroke-width:1.1}
 #vern{z-index:200}
+/* El sello y el logo siempre pegados al nombre */
+.cm .vfs{display:inline-flex;overflow:visible;font-size:inherit;margin-left:5px;vertical-align:-3px}
+.cm .vfs svg,.trust .vfs svg{margin:0;vertical-align:baseline}
+.cm .admb{margin-left:5px}
+.card .trust .sn{display:block;flex:0 1 auto}
+.card .trust .sn+.vfs,.card .trust .sn+.admb{margin-left:-4px;flex:none}
