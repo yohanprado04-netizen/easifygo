@@ -76,7 +76,7 @@ const secLbl=s=>({all:'Todo',prod:'Productos',srv:'Servicios y empleos',emp:'Emp
 const secCats=()=>S.sec==='all'?catsOn():S.sec==='emp'?catsOn().filter(c=>c[0]!=='evt'):catsOn().filter(c=>secOf(c[0])===S.sec);
 const secsOn=()=>SECS.filter(s=>(s[0]!=='srv'||catsOn().some(c=>SRVC.includes(c[0])))&&(s[0]!=='evt'||catsOn().some(c=>c[0]==='evt')));
 const pTypes=()=>[['prod','Productos'],['srv','Servicios'],['emp','Empresas']].concat(secsOn().some(s=>s[0]==='evt')?[['evt','Eventos']]:[]);
-const secTabs=()=>secsOn().map(s=>{const on=S.tab==='home'&&S.sec===s[0];const sh=SECSH[s[0]]||s[1];return `<button class="${on?'on':''}" data-t="${s[1]}" data-s="${sh}" aria-label="${s[1]}" ${on?'aria-current="page" ':''}onclick="setSec('${s[0]}')"><i class="mti" aria-hidden="true">${ic(s[2],17)}</i><span class="tl">${s[1]}</span><span class="ts" aria-hidden="true">${sh}</span></button>`}).join('');
+const secTabs=()=>secsOn().map(s=>{const on=S.tab==='home'&&S.sec===s[0];const sh=SECSH[s[0]]||s[1];return `<button class="${on?'on':''}" data-t="${s[1]}" data-s="${sh}" aria-label="${s[1]}" ${on?'aria-current="page" ':''}onclick="setSec('${s[0]}')"><span class="tl">${s[1]}</span><span class="ts" aria-hidden="true">${sh}</span></button>`}).join('');
 /* Al cambiar de sección se sueltan los filtros propios de la anterior (la ubicación y lo escrito se conservan) */
 function secReset(s){if(s===S.sec)return;const o=(S.f&&S.f.ord)||'rec';S.f={min:'',max:'',barrio:'',foto:false,vf:false,ord:s==='promo'?'desc':s==='evt'?'prox':(['desc','fin','prox'].includes(o)?'rec':o)};S.pT=[];S.pD=0;S.pH=false;S.eT=[];S.eW='';S.eG=false}
 function setSec(s){secReset(s);S.sec=s;S.cs=[];S.lim=48;if(S.tab!=='home')return go('home');render();$('#m').scrollTop=0}

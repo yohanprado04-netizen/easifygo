@@ -1529,51 +1529,12 @@ html,body{overscroll-behavior-x:none}
 /* =====================================================================
    PORTADA UNIFICADA («TODO»), PESTAÑAS SIEMPRE A LA VISTA Y SELECTOR DE SECCIÓN AL PUBLICAR
    ===================================================================== */
-/* Íconos dentro de las pestañas de sección */
-.mti{display:none;line-height:0;font-style:normal}
-.ntabs .mti{display:none!important}
-
-/* En celular (<600px): las 6 secciones visibles de un solo vistazo (sin deslizar horizontalmente) */
+/* Pestañas de sección: solo letras, sin íconos (como antes). En PC la cabecera las muestra en una sola fila; en pantallas medianas pasan a la barra de debajo. */
+.mti{display:none!important}
 @media(max-width:599px){
-  .mtabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;padding:2px 6px 6px;overflow:visible;border-bottom:1px solid var(--line)}
-  .mtabs button{flex:none;min-width:0;padding:6px 2px 5px;border-radius:10px;gap:3px;font-size:10.5px;line-height:1.15;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .mtabs button:before{display:none}
-  .mtabs .mti{display:grid;place-items:center;width:28px;height:24px;border-radius:8px;color:var(--mut);transition:background .15s,color .15s}
-  .mtabs .mti svg{width:16px;height:16px}
-  .mtabs button.on{background:var(--gt);color:var(--ga);font-weight:700}
-  .mtabs button.on .mti{color:var(--ga)}
-  .mtabs button.on:after{left:12px;right:12px;bottom:0;height:2.5px}
   /* En tarjetas angostas, si hay insignia de sección/categoría junto a -% descuento, conservar la etiqueta principal y ocultar solo «Nuevo hoy» extra */
   .tags .tag:not(:only-child){display:block}
   .tags .nw:not(:only-child){display:none}
-}
-@media(max-width:349px){
-  .mtabs{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px 8px 8px}
-  .mtabs button{font-size:11.5px;padding:7px 4px}
-}
-
-/* En tablet (600–899px): todas las secciones visibles en una sola franja centrada */
-@media(min-width:600px) and (max-width:899px){
-  .mtabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:0 16px;overflow:visible}
-  .mtabs button{flex:none;min-width:0;flex-direction:row;gap:6px;padding:11px 6px 13px;font-size:13.5px}
-  .mtabs .tl{display:none}
-  .mtabs .ts{display:inline}
-  .mtabs button:before{content:attr(data-s)}
-  .mtabs .mti{display:inline-flex}
-  .mtabs .mti svg{width:15px;height:15px}
-}
-
-/* En PC mediano (900–1439px): barra propia bajo la cabecera con las 6 secciones completas a la vista */
-@media(min-width:900px) and (max-width:1439px){
-  .ntabs{display:none}
-  .mtabs{display:flex;justify-content:center;flex-wrap:wrap;gap:4px;padding:0 24px;overflow:visible}
-  .mtabs button{flex:0 1 auto;flex-direction:row;gap:7px;padding:12px 14px 14px;font-size:14.5px}
-  .mtabs .mti{display:inline-flex}
-  .mtabs .mti svg{width:16px;height:16px}
-}
-@media(min-width:1440px){
-  .ntabs{margin-left:20px}
-  .ntabs button{padding:0 13px;font-size:15px}
 }
 
 /* Insignias de sección en tarjetas de la portada «Todo» y en Empresas */
