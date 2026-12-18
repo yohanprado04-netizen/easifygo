@@ -1,5 +1,12 @@
 User-agent: *
 Allow: /
+Allow: /anuncio/
+Allow: /categoria/
+Allow: /colombia/
+Allow: /promociones
+Allow: /uploads/
 Disallow: /admin
+Disallow: /conexion-test.php
+Disallow: /generar_vapid.php
 
 Sitemap: https://easifygo.com/sitemap.xml

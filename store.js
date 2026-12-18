@@ -169,15 +169,17 @@
   }
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-  /** index.html llama a Store.start(): carga datos y SOLO entonces carga app.js.
+  const BASE = g.CM_BASE || '';
+
+  /** index.html / index.php llama a Store.start(): carga datos y SOLO entonces carga app.js.
    *  Si el servidor no responde, muestra un aviso con "Reintentar" (nunca una pantalla vacía). */
   Store.start = async function () {
-    bootScreen('<div class="bt-in"><img class="bt-logo" src="logo.png?v=3" width="60" height="60" alt="Easify Go"><p>Cargando Easify Go…</p></div>');
+    bootScreen('<div class="bt-in"><img class="bt-logo" src="' + BASE + 'logo.png?v=3" width="60" height="60" alt="Easify Go"><p>Cargando Easify Go…</p></div>');
     try {
       await Store.boot();
     } catch (e) {
       const x = Store.explain(e);
-      const b = bootScreen((x.n ? '<p class="bt-num" aria-hidden="true">' + esc(x.n) + '</p>' : '') + '<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>' + esc(x.t) + '</h1><p>' + esc(x.m) + '</p><button type="button" id="bt-retry">Reintentar</button></div>');
+      const b = bootScreen((x.n ? '<p class="bt-num" aria-hidden="true">' + esc(x.n) + '</p>' : '') + '<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="' + BASE + 'logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>' + esc(x.t) + '</h1><p>' + esc(x.m) + '</p><button type="button" id="bt-retry">Reintentar</button></div>');
       b.querySelector('#bt-retry').onclick = Store.start;
       console.warn('[Easify Go] no se pudo cargar:', e);
       return false;
@@ -185,11 +187,11 @@
     let loaded = true;
     await new Promise((ok, no) => {
       const s = document.createElement('script');
-      s.src = 'app.js?v=17'; s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar app.js'));
+      s.src = BASE + 'app.js?v=18'; s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar app.js'));
       document.body.appendChild(s);
     }).catch(e => {
       loaded = false;
-      const b = bootScreen('<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>No pudimos abrir la app</h1><p>Revisa tu conexión e inténtalo de nuevo.</p><button type="button" id="bt-retry">Reintentar</button></div>');
+      const b = bootScreen('<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="' + BASE + 'logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>No pudimos abrir la app</h1><p>Revisa tu conexión e inténtalo de nuevo.</p><button type="button" id="bt-retry">Reintentar</button></div>');
       b.querySelector('#bt-retry').onclick = () => location.reload();
       console.warn('[Easify Go]', e);
     });

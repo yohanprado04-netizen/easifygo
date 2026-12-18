@@ -9,7 +9,7 @@
 (function (global) {
   'use strict';
 
-  const API = 'api.php';
+  const API = (global.CM_BASE || '') + 'api.php';
   const DB = { enabled: false, api: API };
   global.DB = DB;
 

@@ -1,11 +1,12 @@
-# Easify Go · Apache (Hostinger / cPanel / hosting compartido)
+# Easify Go · Apache / LiteSpeed (Hostinger / cPanel / hosting compartido)
+DirectoryIndex index.php index.html
 Options -Indexes
 ServerSignature Off
 
 # ---------------------------------------------------------------------------
 # Código interno, respaldos y archivos ocultos: nunca se abren desde el navegador
 # ---------------------------------------------------------------------------
-<FilesMatch "^(config|config\.example|lib|handlers_1|handlers_2|handlers_3|push)\.php$">
+<FilesMatch "^(config|config\.example|lib|seo|handlers_1|handlers_2|handlers_3|push)\.php$">
   Require all denied
 </FilesMatch>
 <FilesMatch "\.(sql|md|log|env|ini|bak|old|orig|swp|dist|lock|sh|py|yml|yaml|zip|tar|gz|tgz|rar|7z|pem|key)$">
@@ -46,7 +47,7 @@ ServerSignature Off
 # ---------------------------------------------------------------------------
 <IfModule mod_setenvif.c>
   SetEnvIf Request_URI "^(.*/)[^/]*$" CM_BASE=$1
-  SetEnvIf Request_URI "^(.*/)(?:storage|bin|migrations|uploads|docs|fonts)(?:/|$)" CM_BASE=$1
+  SetEnvIf Request_URI "^(.*/)(?:storage|bin|migrations|uploads|docs|fonts|anuncio|categoria|colombia|promociones)(?:/|$)" CM_BASE=$1
   SetEnvIf Request_URI "^(.*/)\.[^/]*(?:/|$)" CM_BASE=$1
 </IfModule>
 # Errores que responde Apache sin pasar por PHP (acceso negado, servidor caído): página completa escrita aquí mismo,
@@ -63,14 +64,58 @@ ServerSignature Off
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
-  # Forzar HTTPS (descomenta las dos líneas cuando tu dominio ya tenga certificado SSL)
-  # RewriteCond %{HTTPS} off
-  # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # 1) Redirección permanente 301 desde chocomarket.com / .co (con o sin www) hacia https://easifygo.com
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?chocomarket\.(?:com|co|net|org)(?::\d+)?$ [NC]
+  RewriteRule ^ https://easifygo.com%{REQUEST_URI} [L,R=301]
 
-  # Lo que no existe (ni archivo ni carpeta) muestra la página 404 propia, también si termina en .php
+  # 2) Dominio canónico único (www.easifygo.com -> easifygo.com) y HTTPS forzado en producción
+  RewriteCond %{HTTP_HOST} ^www\.easifygo\.com(?::\d+)?$ [NC]
+  RewriteRule ^ https://easifygo.com%{REQUEST_URI} [L,R=301]
+
+  RewriteCond %{HTTP_HOST} ^easifygo\.com$ [NC]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^ https://easifygo.com%{REQUEST_URI} [L,R=301]
+
+  # 3) Sitemap XML dinámico (incluye anuncios activos, imágenes, categorías y ciudades de Colombia)
+  RewriteRule ^sitemap\.xml$ sitemap.php [L,QSA]
+
+  # 4) Rutas limpias SEO para anuncios, categorías, ciudades y promociones
+  RewriteRule ^anuncio/([0-9]+)(?:-[A-Za-z0-9\-]+)?/?$ index.php?anuncio=$1 [L,QSA]
+  RewriteRule ^categoria/([A-Za-z0-9_\-]+)/?$ index.php?cat=$1 [L,QSA]
+  RewriteRule ^colombia/([0-9]{5})(?:-[A-Za-z0-9\-]+)?/?$ index.php?mun=$1 [L,QSA]
+  RewriteRule ^promociones/?$ index.php?sec=promo [L,QSA]
+
+  # 5) Lo que no existe (ni archivo ni carpeta) muestra la página 404 propia, también si termina en .php
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^ error.php [L,E=CM_ERR:404]
+</IfModule>
+
+# ---------------------------------------------------------------------------
+# Velocidad y Core Web Vitals (compresión Gzip/Deflate y caché de navegador)
+# ---------------------------------------------------------------------------
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css text/javascript application/javascript application/json application/ld+json application/manifest+json application/xml image/svg+xml
+</IfModule>
+
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresDefault "access plus 1 month"
+  ExpiresByType text/html "access plus 0 seconds"
+  ExpiresByType application/json "access plus 0 seconds"
+  ExpiresByType application/ld+json "access plus 0 seconds"
+  ExpiresByType application/xml "access plus 0 seconds"
+  ExpiresByType text/xml "access plus 0 seconds"
+  ExpiresByType application/manifest+json "access plus 0 seconds"
+  ExpiresByType font/woff2 "access plus 1 year"
+  ExpiresByType image/png "access plus 1 year"
+  ExpiresByType image/jpeg "access plus 1 year"
+  ExpiresByType image/webp "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 year"
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType text/javascript "access plus 1 year"
 </IfModule>
 
 # El service worker y el manifiesto no deben quedarse viejos en caché

@@ -1,6 +1,6 @@
 /* Easify Go · service worker: instalación (PWA), modo sin conexión básico y notificaciones push */
-const V = 'eg-v18';
-const SHELL = ['./', 'index.html', 'style.css?v=17', 'app.js?v=17', 'db.js?v=9', 'store.js?v=17', 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
+const V = 'eg-v19';
+const SHELL = ['./', 'style.css?v=18', 'app.js?v=18', 'db.js?v=10', 'store.js?v=18', 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
@@ -24,8 +24,8 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return;
   const u = new URL(r.url);
   if (u.origin !== location.origin) return;
-  // La API y los archivos privados (chat, cédulas) NUNCA se guardan en caché: son datos personales y cambian en cada visita.
-  if (u.pathname.endsWith('/api.php') || u.pathname.endsWith('/conexion-test.php') || u.pathname.endsWith('/google.php')) return;
+  // La API, el sitemap y los archivos privados (chat, cédulas) NUNCA se guardan en caché.
+  if (u.pathname.endsWith('/api.php') || u.pathname.endsWith('/conexion-test.php') || u.pathname.endsWith('/google.php') || u.pathname.endsWith('/sitemap.xml') || u.pathname.endsWith('/sitemap.php')) return;
   e.respondWith(
     fetch(r)
       .then(res => {
@@ -34,7 +34,7 @@ self.addEventListener('fetch', e => {
       })
       .catch(() =>
         caches.match(r, { ignoreSearch: true })
-          .then(m => m || (r.mode === 'navigate' ? caches.match('index.html') : null))
+          .then(m => m || (r.mode === 'navigate' ? caches.match('./') : null))
           .then(m => m || Response.error())
       )
   );

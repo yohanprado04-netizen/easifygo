@@ -292,14 +292,16 @@ function rm_file(string $bucket, ?string $rel): void {
 function rm_files(string $bucket, array $rels): void { foreach ($rels as $r) rm_file($bucket, is_string($r) ? $r : null); }
 function img_url(string $bucket, ?string $rel): string {
   if (!$rel) return '';
-  if (preg_match('#^(https?:|data:)#', $rel)) return $rel;
+  if (preg_match('#^(https?:|data:|/)#', $rel)) return $rel;
   [, $public] = bucket($bucket);
-  return $public ? 'uploads/' . $bucket . '/' . $rel : 'api.php?a=file&b=' . $bucket . '&p=' . rawurlencode($rel);
+  $b = PHP_SAPI === 'cli' ? '' : app_base();
+  return $b . ($public ? 'uploads/' . $bucket . '/' . $rel : 'api.php?a=file&b=' . $bucket . '&p=' . rawurlencode($rel));
 }
 /** Si el cliente devuelve una URL (de img_url), recupera la ruta relativa. */
 function rel_of(string $bucket, string $v): string {
   $pre = 'uploads/' . $bucket . '/';
-  return str_starts_with($v, $pre) ? substr($v, strlen($pre)) : $v;
+  $p = strpos($v, $pre);
+  return $p !== false ? substr($v, $p + strlen($pre)) : $v;
 }
 function json_arr(?string $j): array { $a = json_decode((string)$j, true); return is_array($a) ? array_values($a) : []; }
 

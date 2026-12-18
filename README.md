@@ -39,12 +39,13 @@ Funciona desde el navegador y se puede instalar en el celular como una app (PWA)
 ## Estructura
 
 ```
-index.html, style.css      Pantalla principal y estilos
+index.php, style.css       Entrada principal (SSR SEO dinámico) y estilos
+seo.php, sitemap.php       Metadatos Open Graph, Schema.org JSON-LD y sitemap XML dinámico
 app.js                     Interfaz de la app
 store.js, db.js            Conexión entre la interfaz y el servidor
 sw.js, manifest.webmanifest  App instalable y notificaciones
 logo.png, favicon.png, og-image.png  Logo oficial, ícono de pestaña y vista previa social
-icon-*.png, apple-touch-icon.png, badge-96.png, robots.txt, sitemap.xml
+icon-*.png, apple-touch-icon.png, badge-96.png, robots.txt
 
 api.php                    Punto de entrada de la API
 lib.php, handlers_*.php    Lógica del servidor
