@@ -16,7 +16,7 @@ declare(strict_types=1);
  * En Google Cloud > Credenciales > ID de cliente OAuth (Web) > "URI de redireccionamiento autorizados" agrega esa misma dirección. */
 define('CM_API', 1);
 require __DIR__ . '/lib.php';
-require __DIR__ . '/handlers_1.php';   // free_uname(), google_block_reason() y twofa_pending()
+require_once __DIR__ . '/handlers_1.php';   // free_uname(), google_block_reason() y twofa_pending()
 
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');

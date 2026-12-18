@@ -74,9 +74,9 @@ if (strlen($raw) > 40 * 1024 * 1024) jerr('La solicitud es demasiado grande', 41
 $in = $raw !== '' ? json_decode($raw, true, 12) : [];
 if (!is_array($in)) $in = [];
 
-require __DIR__ . '/handlers_1.php';
-require __DIR__ . '/handlers_2.php';
-require __DIR__ . '/handlers_3.php';
+require_once __DIR__ . '/handlers_1.php';
+require_once __DIR__ . '/handlers_2.php';
+require_once __DIR__ . '/handlers_3.php';
 
 $fn = 'h_' . str_replace('.', '_', $a);
 if (!function_exists($fn)) jerr('Acción no encontrada', 404);

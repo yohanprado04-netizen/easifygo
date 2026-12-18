@@ -1,787 +1,947 @@
 <?php
 declare(strict_types=1);
 defined('CM_API') or exit;
-/* handlers_2.php — chat, calificaciones, reportes, avisos/publicidad, reseñas, notificaciones, verificación, administración */
+/* handlers_1.php — ping, autenticación, catálogos, perfiles, anuncios, favoritos */
 
-/* =============================================================== CHAT */
-const CHAT_REACT_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '👏'];
+function h_ping(array $in) {
+  $t = microtime(true);
+  $c = (int)val('SELECT COUNT(*) FROM categories'); $m = (int)val('SELECT COUNT(*) FROM divipola');
+  return ['ok' => true, 'ms' => (int)round((microtime(true) - $t) * 1000), 'categories' => $c, 'municipalities' => $m, 'user' => (bool)me()];
+}
 
-/** Garantiza que las columnas y tablas de funciones avanzadas del chat existan aunque las migraciones 016–020 no se hayan corrido aún. */
-function ensure_chat_schema(): void {
+/* =============================================================== AUTENTICACIÓN */
+function free_uname(string $base): string {
+  $base = preg_replace('/[^a-z0-9_.]/', '', mb_strtolower($base)) ?? '';
+  if (strlen($base) < 3) $base = 'usuario';
+  $base = substr($base, 0, 16); $u = $base; $i = 0;
+  while (val('SELECT 1 FROM users WHERE uname = ?', [$u])) { $i++; $u = substr($base, 0, 20 - strlen((string)$i)) . $i; }
+  return $u;
+}
+function h_auth_usernameAvailable(array $in) { $u = s($in, 'uname', 20); return valid_uname($u) && !val('SELECT 1 FROM users WHERE uname = ?', [$u]); }
+
+/** Valida el tipo de cuenta y los datos propios de una empresa. Devuelve [tipo, nit, responsable]. */
+function acc_fields(array $in): array {
+  $tipo = s($in, 'tipo', 10) ?: 'persona';
+  if (!in_array($tipo, ACC_TYPES, true)) jerr('Elige el tipo de cuenta');
+  if ($tipo !== 'empresa') return [$tipo, null, null];
+  $nit = preg_replace('/[\s.]/', '', s($in, 'nit', 30)); $contact = s($in, 'contact', 60);
+  if (!preg_match('/^\d{6,10}(-\d)?$/', (string)$nit)) jerr('NIT no válido. Escríbelo así: 900123456-7');
+  if (mb_strlen($contact) < 3) jerr('Escribe el nombre de la persona responsable de la empresa');
+  return [$tipo, $nit, $contact];
+}
+function acc_label(string $tipo): string { return ['persona' => 'persona', 'empresa' => 'empresa', 'limitado' => 'usuario limitado'][$tipo] ?? $tipo; }
+
+function h_auth_signUp(array $in) {
+  rate_check('reg|' . client_ip(), 10, 60); rate_hit('reg|' . client_ip());
+  $email = norm_email(s($in, 'email')); $pass = (string)($in['password'] ?? '');
+  $name = s($in, 'name', 40); $uname = s($in, 'uname', 20); $tel = s($in, 'tel', 30);
+  $dv = divipola_find(s($in, 'mun', 60), '27') ?? divipola_find('27001');   // código DIVIPOLA del municipio; sin dato válido, Quibdó
+  if (!valid_email($email)) jerr('Correo no válido');
+  pass_rule($pass);
+  [$tipo, $nit, $contact] = acc_fields($in);
+  if ($name === '') jerr($tipo === 'empresa' ? 'Escribe el nombre de la empresa' : 'Escribe tu nombre');
+  if ($uname !== '' && !valid_uname($uname)) jerr('Usuario: 3 a 20 letras, números, punto o guion bajo');
+  if ($tel !== '' && strlen(digits($tel)) < 7) jerr('Teléfono no válido');
+  if (empty($in['terms'])) jerr('Debes aceptar los términos y condiciones');
+  if (val('SELECT 1 FROM users WHERE email = ?', [$email])) jerr('Ese correo ya existe');
+  if ($uname === '') $uname = free_uname(explode('@', $email)[0]);
+  elseif (val('SELECT 1 FROM users WHERE uname = ?', [$uname])) jerr('Ese nombre de usuario ya está en uso');
+  // toda cuenta nueva nace pendiente (acc_status = 'pend' por defecto): un administrador la revisa, igual que a los anuncios
+  q('INSERT INTO users (email, pass_hash, name, uname, tel, mun, mun_code, terms_at, acc_type, nit, contact) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [$email, password_hash($pass, PASSWORD_DEFAULT), $name, $uname, $tel ?: null, $dv['municipio'], $dv['cod_mpio'], now(), $tipo, $nit, $contact]);
+  $id = (int)db()->lastInsertId();
+  notify_admins('Nueva cuenta por revisar', $name . ' se registró como ' . acc_label($tipo), ['tab' => 'admin']);
+  login_as($id);
+  return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
+}
+
+/** Ingreso con correo O nombre de usuario (un mismo campo) y contraseña. Si la cuenta tiene verificación en dos pasos,
+ *  la sesión NO se abre todavía: responde { twofa:true } y espera el código en auth.twofaVerify. */
+function h_auth_signIn(array $in) {
+  $who = mb_strtolower(s($in, 'email', 190)); $pass = (string)($in['password'] ?? '');
+  $ip = client_ip(); $key = 'in|' . $ip . '|' . $who; $kip = 'inip|' . $ip;
+  rate_check($kip, 40, 15);                                                   // muchas cuentas probadas desde una misma dirección
+  rate_check($key, 8, 15);                                                    // muchos intentos sobre una misma cuenta
+  $u = strlen($pass) <= 200 ? find_account($who) : null;
+  $hash = $u['pass_hash'] ?? password_hash('x', PASSWORD_DEFAULT);          // mismo costo exista o no la cuenta
+  $ok = password_verify($pass, (string)$hash) && $u && $u['pass_hash'];
+  if (!$ok) { rate_hit($key); rate_hit($kip); jerr('Correo, usuario o contraseña incorrectos', 401); }
+  if ($u['blocked'] && $u['role'] !== 'admin') jerr('Tu cuenta está bloqueada. Contacta a un administrador.', 403);
+  if (password_needs_rehash($u['pass_hash'], PASSWORD_DEFAULT)) q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($pass, PASSWORD_DEFAULT), $u['id']]);
+  rate_clear($key);
+  if ($u['totp_on']) { twofa_pending((int)$u['id']); return ['twofa' => true]; }
+  login_as((int)$u['id']);
+  return m_user(row('SELECT * FROM users WHERE id = ?', [$u['id']]), true);
+}
+
+function h_auth_signOut(array $in) {
+  start_session(); sess_revoke_current(); $_SESSION = [];
+  if (ini_get('session.use_cookies')) { $p = session_get_cookie_params(); setcookie(session_name(), '', ['expires' => time() - 3600, 'path' => $p['path'], 'secure' => $p['secure'], 'httponly' => true, 'samesite' => 'Lax']); }
+  @session_destroy(); return true;
+}
+
+/* --------------------------------------------------------------- verificación en dos pasos (2FA) */
+/** Deja anotado que esta persona ya pasó la contraseña (o Google) y falta el código. Vale 5 minutos. */
+function twofa_pending(int $uid): void { start_session(); session_regenerate_id(true); $_SESSION = ['tf' => ['uid' => $uid, 't' => time(), 'n' => 0]]; }
+/** Código de respaldo de un solo uso: si coincide, se gasta. */
+function twofa_use_backup(array $u, string $code): bool {
+  $c = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $code) ?? ''); if (strlen($c) !== 10) return false;
+  $list = json_arr($u['totp_codes']); $h = hash('sha256', $c); $hit = false;
+  foreach ($list as $i => $x) if (is_string($x) && hash_equals($x, $h)) { unset($list[$i]); $hit = true; break; }
+  if ($hit) q('UPDATE users SET totp_codes = ? WHERE id = ?', [json_encode(array_values($list)), $u['id']]);
+  return $hit;
+}
+function h_auth_twofaVerify(array $in) {
+  start_session(); $p = $_SESSION['tf'] ?? null;
+  if (!is_array($p) || time() - (int)($p['t'] ?? 0) > 300) { unset($_SESSION['tf']); jerr('El ingreso venció. Escribe de nuevo tu contraseña.', 401); }
+  $u = row('SELECT * FROM users WHERE id = ?', [(int)$p['uid']]);
+  if (!$u || !$u['totp_on'] || ($u['blocked'] && $u['role'] !== 'admin')) { unset($_SESSION['tf']); jerr('El ingreso venció. Escribe de nuevo tu contraseña.', 401); }
+  $key = 'tf|' . $u['id'];
+  if ((int)$p['n'] >= 5) { unset($_SESSION['tf']); jerr('Demasiados intentos. Ingresa de nuevo con tu contraseña.', 401); }
+  rate_check($key, 10, 15);                                                   // por cuenta, aunque se empiece el ingreso muchas veces
+  $code = s($in, 'code', 24); $ok = false;
+  $st = totp_match((string)$u['totp_secret'], $code, (int)$u['totp_last']);
+  if ($st) { q('UPDATE users SET totp_last = ? WHERE id = ?', [$st, $u['id']]); $ok = true; }
+  elseif (twofa_use_backup($u, $code)) $ok = true;
+  if (!$ok) { $_SESSION['tf']['n'] = (int)$p['n'] + 1; rate_hit($key); jerr('El código no es correcto'); }
+  login_as((int)$u['id']);
+  return m_user(row('SELECT * FROM users WHERE id = ?', [$u['id']]), true);
+}
+/** Genera 8 códigos de respaldo nuevos de 10 caracteres ([códigos_legibles, huellas_sha256]). */
+function twofa_make_codes(): array {
+  $codes = []; $hashes = [];
+  for ($i = 0; $i < 8; $i++) {
+    $c = substr(b32_encode(random_bytes(8)), 0, 10);
+    $codes[] = substr($c, 0, 5) . '-' . substr($c, 5);
+    $hashes[] = hash('sha256', $c);
+  }
+  return [$codes, $hashes];
+}
+/** Paso 1 para activarla: confirma la contraseña y entrega la llave + código QR local para la app de autenticación (aún no queda activa). */
+function h_auth_twofaSetup(array $in) {
+  $u = need_user();
+  if ($u['totp_on']) jerr('La verificación en dos pasos ya está activa');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  $secret = b32_encode(random_bytes(20));
+  $_SESSION['tfs'] = ['s' => $secret, 't' => time()];
+  $uri = 'otpauth://totp/' . rawurlencode(APP_NAME . ':' . $u['email']) . '?secret=' . $secret . '&issuer=' . rawurlencode(APP_NAME) . '&digits=6&period=30';
+  return ['secret' => $secret, 'uri' => $uri, 'qr' => qr_data_uri($uri)];
+}
+/** Paso 2: con un código válido de la app queda activa y se entregan los códigos de respaldo (se muestran una sola vez). */
+function h_auth_twofaEnable(array $in) {
+  $u = need_user(); $p = $_SESSION['tfs'] ?? null;
+  if ($u['totp_on']) jerr('La verificación en dos pasos ya está activa');
+  if (!is_array($p) || time() - (int)($p['t'] ?? 0) > 900) { unset($_SESSION['tfs']); jerr('La activación venció. Empieza de nuevo.'); }
+  rate_limit('tfe|' . $u['id'], 12, 15);
+  $st = totp_match((string)$p['s'], s($in, 'code', 12));
+  if (!$st) jerr('El código no coincide. Revisa que la hora de tu teléfono sea la correcta e inténtalo otra vez.');
+  [$codes, $hashes] = twofa_make_codes();
+  q('UPDATE users SET totp_secret = ?, totp_on = 1, totp_last = ?, totp_codes = ? WHERE id = ?', [(string)$p['s'], $st, json_encode($hashes), $u['id']]);
+  unset($_SESSION['tfs']);
+  notify((int)$u['id'], 'Verificación en dos pasos activada', 'Desde ahora te pediremos un código al ingresar.', ['tab' => 'profile']);
+  if ($u['role'] === 'admin') log_act('tfa', 'Activó su verificación en dos pasos');
+  return ['codes' => $codes, 'left' => count($codes)];
+}
+/** Genera 8 códigos de respaldo nuevos e invalida los anteriores (exige confirmar la contraseña). */
+function h_auth_twofaBackupCodes(array $in) {
+  $u = need_user();
+  if (!$u['totp_on']) jerr('Primero activa la verificación en dos pasos');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  rate_limit('tfb|' . $u['id'], 6, 60);
+  [$codes, $hashes] = twofa_make_codes();
+  q('UPDATE users SET totp_codes = ? WHERE id = ?', [json_encode($hashes), $u['id']]);
+  notify((int)$u['id'], 'Nuevos códigos de respaldo', 'Generaste códigos de respaldo nuevos para tu verificación en dos pasos. Los anteriores dejaron de funcionar.', ['tab' => 'profile']);
+  if ($u['role'] === 'admin') log_act('tfa', 'Regeneró sus códigos de respaldo 2FA');
+  return ['codes' => $codes, 'left' => count($codes)];
+}
+function h_auth_twofaDisable(array $in) {
+  $u = need_user(); if (!$u['totp_on']) return true;
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  q('UPDATE users SET totp_secret = NULL, totp_on = 0, totp_last = 0, totp_codes = NULL WHERE id = ?', [$u['id']]);
+  notify((int)$u['id'], 'Verificación en dos pasos desactivada', 'Si no fuiste tú, cambia tu contraseña ahora.', ['tab' => 'profile']);
+  if ($u['role'] === 'admin') log_act('tfx', 'Desactivó su verificación en dos pasos');
+  return true;
+}
+function h_auth_me(array $in) { $u = me(); return $u ? m_user($u, true) : null; }
+
+/** Entrar con Google: el navegador manda el "credential" (id_token) de Google Identity Services. */
+function h_auth_google(array $in) {
+  if (GOOGLE_CLIENT_ID === '') jerr('El acceso con Google no está activado', 501);
+  $tok = s($in, 'credential', 4000);
+  if ($tok === '') jerr('Falta la credencial de Google');
+  $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true]]);
+  $res = @file_get_contents('https://oauth2.googleapis.com/tokeninfo?id_token=' . rawurlencode($tok), false, $ctx);
+  $g = $res ? json_decode($res, true) : null;
+  if (!is_array($g) || ($g['aud'] ?? '') !== GOOGLE_CLIENT_ID || !in_array($g['iss'] ?? '', ['accounts.google.com', 'https://accounts.google.com'], true)
+      || ($g['email_verified'] ?? '') !== 'true' || (int)($g['exp'] ?? 0) < time()) jerr('No se pudo verificar tu cuenta de Google', 401);
+  $sub = (string)$g['sub']; $email = norm_email((string)$g['email']);
+  $u = row('SELECT * FROM users WHERE google_sub = ?', [$sub]) ?: row('SELECT * FROM users WHERE email = ?', [$email]);
+  if ($u) {
+    $why = google_block_reason($u, $sub);
+    if ($why === 'blocked') jerr('Tu cuenta está bloqueada. Contacta a un administrador.', 403);
+    if ($why === 'link') jerr('Ese correo ya tiene una cuenta con contraseña. Ingresa con tu contraseña y conéctala con Google en Mi perfil › Seguridad.', 409);
+    if ($why) jerr('No se pudo verificar tu cuenta de Google', 401);
+  } else {
+    q("INSERT INTO users (email, google_sub, name, uname, provider, onboarding, terms_at) VALUES (?,?,?,?, 'google', 1, ?)",
+      [$email, $sub, mb_substr((string)($g['name'] ?? explode('@', $email)[0]), 0, 40), free_uname(explode('@', $email)[0]), now()]);
+    $u = row('SELECT * FROM users WHERE id = ?', [(int)db()->lastInsertId()]);
+  }
+  if ($u['totp_on']) { twofa_pending((int)$u['id']); return ['twofa' => true]; }
+  login_as((int)$u['id']);
+  return m_user($u, true);
+}
+/** ¿Por qué esta cuenta existente NO puede entrar con esta cuenta de Google? ('' = sí puede).
+ *  - verify:  el correo ya está unido a OTRA cuenta de Google.
+ *  - link:    la cuenta se creó con correo y contraseña y nunca entró con Google. Como el registro no comprueba que el correo
+ *             sea de quien lo escribe, unirla sola dejaría entrar a quien la registró antes con el correo de otra persona. */
+function google_block_reason(array $u, string $sub): string {
+  if ($u['blocked'] && $u['role'] !== 'admin') return 'blocked';
+  if ($u['google_sub']) return hash_equals((string)$u['google_sub'], $sub) ? '' : 'verify';
+  return 'link';
+}
+
+/** Autoriza durante 5 minutos conectar la cuenta actual con Google (google.php?mode=link) tras confirmar la contraseña. */
+function h_auth_googleLinkStart(array $in) {
+  $u = need_user();
+  if (GOOGLE_CLIENT_ID === '' || !defined('GOOGLE_CLIENT_SECRET') || GOOGLE_CLIENT_SECRET === '') jerr('El acceso con Google no está activado', 501);
+  if (!empty($u['google_sub'])) jerr('Tu cuenta ya está conectada con Google');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  $_SESSION['glink'] = ['uid' => (int)$u['id'], 't' => time()];
+  return ['url' => app_base() . 'google.php?mode=link'];
+}
+
+/** Conecta Google directamente con una credencial (id_token) de Google Identity Services tras confirmar la contraseña. */
+function h_auth_googleLink(array $in) {
+  $u = need_user();
+  if (GOOGLE_CLIENT_ID === '') jerr('El acceso con Google no está activado', 501);
+  if (!empty($u['google_sub'])) jerr('Tu cuenta ya está conectada con Google');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  $tok = s($in, 'credential', 4000);
+  if ($tok === '') jerr('Falta la credencial de Google');
+  $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true]]);
+  $res = @file_get_contents('https://oauth2.googleapis.com/tokeninfo?id_token=' . rawurlencode($tok), false, $ctx);
+  $g = $res ? json_decode($res, true) : null;
+  if (!is_array($g) || ($g['aud'] ?? '') !== GOOGLE_CLIENT_ID || !in_array($g['iss'] ?? '', ['accounts.google.com', 'https://accounts.google.com'], true)
+      || ($g['email_verified'] ?? '') !== 'true' || (int)($g['exp'] ?? 0) < time() || empty($g['sub']) || empty($g['email'])) jerr('No se pudo verificar tu cuenta de Google', 401);
+  $sub = (string)$g['sub']; $email = norm_email((string)$g['email']);
+  if (val('SELECT 1 FROM users WHERE (google_sub = ? OR email = ?) AND id <> ?', [$sub, $email, $u['id']])) jerr('Esa cuenta de Google ya está asociada a otro usuario', 409);
+  q('UPDATE users SET google_sub = ? WHERE id = ?', [$sub, $u['id']]);
+  session_rebind((int)$u['id']);
+  notify((int)$u['id'], 'Cuenta de Google conectada', 'Ya puedes ingresar a Easify Go con Google o con tu contraseña.', ['tab' => 'profile']);
+  return true;
+}
+
+/** Desconecta Google de la cuenta (exige que la cuenta tenga contraseña propia y la confirme). */
+function h_auth_googleUnlink(array $in) {
+  $u = need_user();
+  if (empty($u['google_sub'])) return true;
+  if (!$u['pass_hash']) jerr('Primero crea una contraseña para tu cuenta antes de desconectar Google.');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  q('UPDATE users SET google_sub = NULL WHERE id = ?', [$u['id']]);
+  session_rebind((int)$u['id']);
+  notify((int)$u['id'], 'Cuenta de Google desconectada', 'Desde ahora ingresarás con tu correo o usuario y tu contraseña.', ['tab' => 'profile']);
+  return true;
+}
+
+function find_account(string $q): ?array {
+  $q = trim($q); if ($q === '') return null;
+  return str_contains($q, '@') ? row('SELECT * FROM users WHERE email = ?', [norm_email($q)]) : row('SELECT * FROM users WHERE uname = ?', [$q]);
+}
+/** Envía un código de 6 dígitos al correo. Siempre responde igual (no revela si la cuenta existe). */
+function h_auth_sendRecoveryCode(array $in) {
+  rate_check('rec|' . client_ip(), 5, 15); rate_hit('rec|' . client_ip());
+  $u = find_account(s($in, 'q', 190));
+  $out = ['sent' => true];
+  if ($u && !$u['blocked']) {
+    q('DELETE FROM password_resets WHERE user_id = ?', [$u['id']]);
+    $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    q('INSERT INTO password_resets (user_id, code_hash, expires_at) VALUES (?,?,?)', [$u['id'], password_hash($code, PASSWORD_DEFAULT), gmdate('Y-m-d H:i:s', time() + 900)]);
+    send_brand_mail($u['email'], 'Código para recuperar tu cuenta · ' . APP_NAME, [
+      'preheader' => 'Usa este código de 6 dígitos para crear una nueva contraseña en Easify Go. Vence en 15 minutos.',
+      'tag'       => 'Recuperación de acceso',
+      'title'     => 'Cambia tu contraseña',
+      'name'      => (string)($u['name'] ?? ''),
+      'intro'     => 'Recibimos una solicitud para restablecer la contraseña de tu cuenta en Easify Go. Ingresa este código en la pantalla de recuperación:',
+      'code'      => $code,
+      'codeLabel' => 'Código de recuperación',
+      'expires'   => 'Válido durante 15 minutos · un solo uso',
+      'note'      => 'Por tu seguridad, no compartas este código con nadie. El equipo de Easify Go nunca te lo pedirá por chat, llamada ni WhatsApp. Si no solicitaste este cambio, puedes ignorar este correo: tu cuenta sigue protegida.',
+    ]);
+    if (DEBUG_RETURN_CODE && APP_ENV === 'development' && in_array(client_ip(), ['127.0.0.1', '::1'], true)) $out['code'] = $code;   // solo en el equipo de desarrollo
+  }
+  return $out;
+}
+function h_auth_resetPassword(array $in) {
+  $pass = (string)($in['password'] ?? '');
+  rate_limit('rst|' . client_ip(), 15, 15);
+  pass_rule($pass);
+  $u = find_account(s($in, 'q', 190));
+  $r = $u ? row('SELECT * FROM password_resets WHERE user_id = ? AND expires_at > ? ORDER BY id DESC LIMIT 1', [$u['id'], now()]) : null;
+  if (!$r || $r['attempts'] >= 5) jerr('El código es incorrecto o venció');
+  if (!password_verify(trim((string)($in['code'] ?? '')), $r['code_hash'])) {
+    q('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ?', [$r['id']]);
+    jerr('El código es incorrecto o venció');
+  }
+  q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($pass, PASSWORD_DEFAULT), $u['id']]);   // al cambiar la huella de la contraseña se cierran todas las sesiones abiertas de esa cuenta
+  q('DELETE FROM password_resets WHERE user_id = ?', [$u['id']]);
+  sess_db_try(fn() => q('DELETE FROM user_sessions WHERE user_id = ?', [$u['id']]));
+  notify((int)$u['id'], 'Tu contraseña cambió', 'Se restableció con un código enviado a tu correo. Si no fuiste tú, contacta al equipo.', ['tab' => 'profile']);
+  return true;
+}
+function h_auth_changePassword(array $in) {
+  $u = need_user(); $new = (string)($in['next'] ?? '');
+  pass_rule($new, 'La nueva contraseña');
+  if ($u['pass_hash']) pass_confirm($u, (string)($in['current'] ?? ''));
+  q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+  session_rebind((int)$u['id'], true);                                       // este dispositivo sigue dentro; los demás deben ingresar otra vez
+  return true;
+}
+/** Paso 1 para cambiar el correo: valida la contraseña actual y envía un código de 6 dígitos al NUEVO correo antes de reemplazarlo. */
+function h_auth_requestEmailChange(array $in) {
+  $u = need_user(); $email = norm_email(s($in, 'email'));
+  if (!valid_email($email)) jerr('Correo no válido');
+  if ($email === norm_email((string)$u['email'])) jerr('Escribe un correo distinto al actual');
+  if ($u['pass_hash']) pass_confirm($u, (string)($in['password'] ?? ''));
+  rate_limit('emc|' . $u['id'], 5, 15);
+  rate_limit('emcip|' . client_ip(), 10, 15);
+  if (val('SELECT 1 FROM users WHERE email = ? AND id <> ?', [$email, $u['id']])) jerr('Ese correo ya existe');
+  $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+  $_SESSION['emc'] = ['uid' => (int)$u['id'], 'email' => $email, 'hash' => password_hash($code, PASSWORD_DEFAULT), 't' => time(), 'n' => 0];
+  send_brand_mail($email, 'Confirma tu nuevo correo · ' . APP_NAME, [
+    'preheader' => 'Ingresa este código de 6 dígitos en Easify Go para confirmar tu nueva dirección de correo.',
+    'tag'       => 'Confirmación de correo',
+    'title'     => 'Confirma tu nuevo correo',
+    'name'      => (string)($u['name'] ?? ''),
+    'intro'     => 'Solicitaste usar esta dirección como el nuevo correo de tu cuenta en Easify Go. Escribe este código en tu perfil para completar el cambio:',
+    'code'      => $code,
+    'codeLabel' => 'Código de verificación',
+    'expires'   => 'Válido durante 15 minutos',
+    'note'      => 'Nunca compartas este código con nadie. Si no pediste cambiar el correo de una cuenta en Easify Go, ignora este mensaje y no se hará ningún cambio.',
+  ]);
+  $out = ['sent' => true, 'email' => $email];
+  if (DEBUG_RETURN_CODE && APP_ENV === 'development' && in_array(client_ip(), ['127.0.0.1', '::1'], true)) $out['code'] = $code;
+  return $out;
+}
+/** Paso 2 para cambiar el correo: comprueba el código enviado al nuevo correo y solo entonces actualiza la cuenta. */
+function h_auth_confirmEmailChange(array $in) {
+  $u = need_user(); $p = $_SESSION['emc'] ?? null;
+  if (!is_array($p) || (int)($p['uid'] ?? 0) !== (int)$u['id'] || time() - (int)($p['t'] ?? 0) > 900) {
+    unset($_SESSION['emc']); jerr('El código venció. Solicita el cambio de nuevo.');
+  }
+  if ((int)($p['n'] ?? 0) >= 5) {
+    unset($_SESSION['emc']); jerr('Demasiados intentos. Solicita un código nuevo.');
+  }
+  rate_check('emcv|' . $u['id'], 12, 15);
+  $code = preg_replace('/\D/', '', (string)($in['code'] ?? '')) ?? '';
+  if (strlen($code) !== 6 || !password_verify($code, (string)($p['hash'] ?? ''))) {
+    $_SESSION['emc']['n'] = (int)$p['n'] + 1; rate_hit('emcv|' . $u['id']);
+    jerr('El código es incorrecto o venció');
+  }
+  $email = norm_email((string)($p['email'] ?? ''));
+  if (!valid_email($email)) { unset($_SESSION['emc']); jerr('Correo no válido'); }
+  if (val('SELECT 1 FROM users WHERE email = ? AND id <> ?', [$email, $u['id']])) {
+    unset($_SESSION['emc']); jerr('Ese correo ya existe');
+  }
+  $old = (string)$u['email'];
+  unset($_SESSION['emc']);
+  if ($email !== $old) {
+    q('UPDATE users SET email = ? WHERE id = ?', [$email, $u['id']]);
+    q('DELETE FROM password_resets WHERE user_id = ?', [$u['id']]);          // un código pedido para el correo anterior ya no sirve
+    if ($old !== '') send_brand_mail($old, 'Aviso de seguridad: cambió tu correo · ' . APP_NAME, [
+      'preheader' => 'El correo asociado a tu cuenta de Easify Go fue actualizado.',
+      'tag'       => 'Aviso de seguridad',
+      'title'     => 'Cambió el correo de tu cuenta',
+      'name'      => (string)($u['name'] ?? ''),
+      'intro'     => 'Te confirmamos que la dirección de correo electrónico de tu cuenta en Easify Go fue actualizada tras verificar el código de seguridad.',
+      'infoLabel' => 'Nuevo correo de la cuenta',
+      'infoValue' => $email . ' · ' . date('d/m/Y g:i a'),
+      'note'      => '¿No fuiste tú? Si no reconoces este cambio, escríbenos de inmediato a ' . SUPPORT_EMAIL . ' para proteger y recuperar tu cuenta.',
+      'alert'     => true,
+    ]);
+    notify((int)$u['id'], 'Tu correo cambió', 'El nuevo correo de tu cuenta es ' . $email . '.', ['tab' => 'profile']);
+  }
+  return ['email' => $email];
+}
+function h_auth_changeEmail(array $in) {
+  jerr('Para cambiar tu correo primero debes confirmar el código enviado a la nueva dirección.');
+}
+function h_auth_deleteAccount(array $in) {
+  $u = need_user(); $id = (int)$u['id'];
+  if ($u['pass_hash']) pass_confirm($u, (string)($in['password'] ?? ''));
+  if (!empty($u['is_super'])) jerr('La cuenta del super administrador no se elimina desde la app');
+  if ($u['role'] === 'admin' && (int)val("SELECT COUNT(*) FROM users WHERE role = 'admin' AND blocked = 0") <= 1) jerr('No puedes eliminar al único administrador');
+  $photos = []; foreach (rows('SELECT photos FROM listings WHERE user_id = ?', [$id]) as $l) $photos = array_merge($photos, json_arr($l['photos']));
+  $vf = rows('SELECT doc_path, selfie_path FROM verification_requests WHERE user_id = ?', [$id]);
+  $imgs = array_column(rows('SELECT image FROM messages WHERE sender_id = ? AND image IS NOT NULL', [$id]), 'image');
+  q('DELETE FROM users WHERE id = ?', [$id]);             // cascada: anuncios, chats, favoritos, calificaciones...
+  rm_files('listing', $photos); rm_file('avatar', $u['avatar']); rm_files('chat', $imgs);
+  foreach ($vf as $v) { rm_file('vf', $v['doc_path']); rm_file('vf', $v['selfie_path']); }
+  start_session(); $_SESSION = []; @session_destroy();
+  return true;
+}
+
+/* --------------------------------------------------------------- sesiones activas y portabilidad de datos (Ley 1581) */
+/** Dispositivos con sesión abierta en esta cuenta (el dispositivo actual sale primero con current = true). */
+function h_auth_sessions(array $in) {
+  $u = need_user(); $uid = (int)$u['id'];
+  $idle = $u['role'] === 'admin' ? ADMIN_IDLE : SESSION_IDLE;
+  $minSeen = gmdate('Y-m-d H:i:s', time() - $idle);
+  $cur = sess_token_hash();
+  $list = sess_db_try(fn() => rows('SELECT id, token_hash, device, ip, created_at, last_seen_at FROM user_sessions WHERE user_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC LIMIT 25', [$uid, $minSeen]));
+  $out = [];
+  foreach ($list as $s) {
+    $isCur = $cur !== '' && hash_equals((string)$s['token_hash'], $cur);
+    $out[] = [
+      'id'        => (int)$s['id'],
+      'device'    => (string)$s['device'],
+      'ip'        => (string)$s['ip'],
+      'createdTs' => ms($s['created_at']),
+      'lastTs'    => ms($s['last_seen_at']),
+      'current'   => $isCur,
+    ];
+  }
+  usort($out, fn($a, $b) => ($b['current'] <=> $a['current']) ?: ($b['lastTs'] <=> $a['lastTs']));
+  return $out;
+}
+/** Cierra una sesión remota específica por su id (nunca la sesión actual: para eso está auth.signOut). */
+function h_auth_revokeSession(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0); $cur = sess_token_hash();
+  if ($id <= 0) jerr('Sesión no válida');
+  $n = (int)sess_db_try(fn() => q('DELETE FROM user_sessions WHERE id = ? AND user_id = ? AND token_hash <> ?', [$id, $u['id'], $cur])->rowCount());
+  return ['closed' => $n];
+}
+/** Cierra sesión en todos los demás dispositivos conectados, manteniendo abierto el actual. */
+function h_auth_revokeOtherSessions(array $in) {
+  $u = need_user();
+  $n = sess_revoke_others((int)$u['id']);
+  if ($n > 0) notify((int)$u['id'], 'Cerraste otras sesiones', 'Se cerró la sesión en ' . $n . ($n === 1 ? ' dispositivo.' : ' dispositivos.'), ['tab' => 'profile']);
+  return ['closed' => $n];
+}
+/**
+ * Exporta una copia estructurada de los datos personales del titular (Ley 1581 de 2012, Colombia).
+ * Nunca incluye huellas de contraseñas, llaves 2FA ni identidades de quienes enviaron calificaciones anónimas.
+ */
+function h_auth_exportData(array $in) {
+  $u = need_user(); $uid = (int)$u['id'];
+  rate_limit('exp|' . $uid, 6, 60);
+  $idle = $u['role'] === 'admin' ? ADMIN_IDLE : SESSION_IDLE;
+  $sessions = sess_db_try(fn() => rows('SELECT device AS dispositivo, ip, created_at AS iniciada_en_utc, last_seen_at AS ultima_actividad_utc FROM user_sessions WHERE user_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC', [$uid, gmdate('Y-m-d H:i:s', time() - $idle)]));
+
+  $listings = array_map(fn($l) => [
+    'id'               => (int)$l['id'],
+    'titulo'           => (string)$l['title'],
+    'seccion'          => listing_sec_of($l),
+    'categoria_id'     => (string)$l['category_id'],
+    'precio_cop'       => (int)$l['price'],
+    'precio_promocion' => (int)($l['promo_price'] ?? 0),
+    'promocion_hasta'  => $l['promo_until'] ?? null,
+    'tipo_evento'      => $l['event_type'] ?: null,
+    'fecha_evento'     => $l['event_at'] ?? null,
+    'barrio_o_lugar'   => (string)$l['barrio'],
+    'municipio'        => (string)$l['mun'],
+    'codigo_municipio' => (string)($l['mun_code'] ?? ''),
+    'descripcion'      => (string)$l['description'],
+    'fotos'            => array_map(fn($p) => img_url('listing', $p), json_arr($l['photos'])),
+    'estado_revision'  => (string)$l['status'],
+    'pausado'          => (bool)$l['paused'],
+    'vendido'          => (bool)$l['sold'],
+    'vistas'           => (int)$l['view_count'],
+    'chats'            => (int)$l['chat_count'],
+    'favoritos'        => (int)$l['fav_count'],
+    'creado_en_utc'    => $l['created_at'],
+    'actualizado_utc'  => $l['updated_at'],
+  ], rows('SELECT * FROM listings WHERE user_id = ? ORDER BY created_at DESC', [$uid]));
+
+  $favorites = rows('SELECT f.listing_id AS anuncio_id, l.title AS titulo, f.created_at AS guardado_en_utc FROM favorites f LEFT JOIN listings l ON l.id = f.listing_id WHERE f.user_id = ? ORDER BY f.created_at DESC', [$uid]);
+
+  $convsRaw = rows('SELECT c.*, l.title AS listing_title, ua.name AS name_a, ub.name AS name_b FROM conversations c LEFT JOIN listings l ON l.id = c.listing_id LEFT JOIN users ua ON ua.id = c.user_a LEFT JOIN users ub ON ub.id = c.user_b WHERE c.user_a = ? OR c.user_b = ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC', [$uid, $uid]);
+  $cids = array_map(fn($c) => (int)$c['id'], $convsRaw);
+  $msgsByConv = [];
+  if ($cids) {
+    $hasAdvChat = (bool)val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME = 'deleted_at'");
+    $mCols = $hasAdvChat ? 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at, m.deleted_at, m.edited_at, m.forwarded, IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) AS del_me' : 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at';
+    $mParams = $hasAdvChat ? array_merge([$uid], $cids) : $cids;
+    foreach (rows("SELECT $mCols FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id IN (" . in_list($cids) . ') ORDER BY m.id', $mParams) as $m) {
+      if (!empty($m['del_me'])) continue;
+      $mDel = !empty($m['deleted_at']);
+      $msgsByConv[(int)$m['conversation_id']][] = [
+        'id'             => (int)$m['id'],
+        'enviado_por_mi' => (int)$m['sender_id'] === $uid,
+        'mensaje'        => $mDel ? '[eliminado]' : ($m['body'] ?? ''),
+        'tiene_imagen'   => !$mDel && !empty($m['image']),
+        'editado'        => !$mDel && !empty($m['edited_at']),
+        'reenviado'      => !$mDel && !empty($m['forwarded']),
+        'fecha_utc'      => $m['created_at'],
+      ];
+    }
+  }
+  $conversations = array_map(function ($c) use ($uid, $msgsByConv) {
+    $isA = (int)$c['user_a'] === $uid;
+    return [
+      'id'             => (int)$c['id'],
+      'anuncio_id'     => $c['listing_id'] ? (int)$c['listing_id'] : null,
+      'anuncio_titulo' => $c['listing_title'] ?? null,
+      'contacto_id'    => $isA ? (int)$c['user_b'] : (int)$c['user_a'],
+      'contacto'       => $isA ? ($c['name_b'] ?? 'Usuario') : ($c['name_a'] ?? 'Usuario'),
+      'creada_en_utc'  => $c['created_at'],
+      'mensajes'       => $msgsByConv[(int)$c['id']] ?? [],
+    ];
+  }, $convsRaw);
+
+  $ratingsGiven = rows('SELECT to_user AS usuario_calificado_id, stars AS estrellas, comment AS comentario, created_at AS fecha_utc FROM ratings WHERE from_user = ? ORDER BY id DESC', [$uid]);
+  $ratingsReceived = rows('SELECT stars AS estrellas, comment AS comentario, created_at AS fecha_utc FROM ratings WHERE to_user = ? ORDER BY id DESC', [$uid]);
+  $blockedUsers = rows('SELECT b.blocked_id AS usuario_id, u.name AS nombre, b.created_at AS fecha_utc FROM user_blocks b LEFT JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ? ORDER BY b.created_at DESC', [$uid]);
+  $reportsSent = rows('SELECT id, type AS tipo, target_listing_id AS anuncio_id, target_user_id AS usuario_id, reason AS motivo, detail AS detalle, status AS estado, created_at AS fecha_utc FROM reports WHERE reporter_id = ? ORDER BY id DESC', [$uid]);
+  $verifications = rows('SELECT id, status AS estado, reason AS motivo, created_at AS solicitada_en_utc, reviewed_at AS revisada_en_utc FROM verification_requests WHERE user_id = ? ORDER BY id DESC', [$uid]);
+  $notifications = rows('SELECT title AS titulo, body AS mensaje, created_at AS fecha_utc FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 200', [$uid]);
+
+  return [
+    'plataforma'   => APP_NAME,
+    'marco_legal'  => 'Ley 1581 de 2012 y Decreto 1377 de 2013 (Colombia) · Derecho de acceso y portabilidad de datos personales',
+    'exportado_en' => gmdate('c'),
+    'cuenta'       => [
+      'id'                        => $uid,
+      'nombre'                    => (string)$u['name'],
+      'usuario'                   => (string)($u['uname'] ?? ''),
+      'correo'                    => (string)$u['email'],
+      'telefono'                  => $u['tel'] ?? null,
+      'mostrar_whatsapp_publico'  => (bool)$u['show_tel'],
+      'biografia'                 => $u['bio'] ?? null,
+      'municipio'                 => (string)$u['mun'],
+      'codigo_municipio_divipola' => (string)($u['mun_code'] ?? ''),
+      'barrio'                    => $u['barrio'] ?? null,
+      'foto_perfil'               => $u['avatar'] ? img_url('avatar', $u['avatar']) : null,
+      'rol'                       => (string)$u['role'],
+      'tipo_cuenta'               => (string)($u['acc_type'] ?? 'persona'),
+      'nit'                       => $u['nit'] ?? null,
+      'persona_responsable'       => $u['contact'] ?? null,
+      'estado_cuenta'             => acc_ok($u) ? 'ok' : (string)($u['acc_status'] ?? 'pend'),
+      'motivo_estado_cuenta'      => $u['acc_why'] ?? null,
+      'vendedor_verificado'       => (string)$u['vf'],
+      'verificacion_dos_pasos'    => !empty($u['totp_on']),
+      'codigos_respaldo_restantes'=> !empty($u['totp_on']) ? count(json_arr($u['totp_codes'] ?? null)) : 0,
+      'google_conectado'          => !empty($u['google_sub']),
+      'terminos_aceptados_utc'    => $u['terms_at'],
+      'creada_en_utc'             => $u['created_at'],
+      'actualizada_en_utc'        => $u['updated_at'],
+    ],
+    'sesiones_activas'          => $sessions,
+    'anuncios'                  => $listings,
+    'favoritos'                 => $favorites,
+    'conversaciones'            => $conversations,
+    'calificaciones_enviadas'   => $ratingsGiven,
+    'calificaciones_recibidas'  => $ratingsReceived,
+    'usuarios_bloqueados'       => $blockedUsers,
+    'reportes_enviados'         => $reportsSent,
+    'solicitudes_verificacion'  => $verifications,
+    'notificaciones_recientes'  => $notifications,
+  ];
+}
+
+/* =============================================================== CATÁLOGOS */
+function h_catalog_categories(array $in) {
+  $u = me(); $all = !empty($in['all']) && $u && $u['role'] === 'admin';
+  $rs = rows('SELECT * FROM categories' . ($all ? '' : ' WHERE active = 1') . ' ORDER BY sort, created_at');
+  return array_map(fn($c) => [$c['id'], $c['name'], $c['icon'], ['active' => (bool)$c['active'], 'base' => (bool)$c['is_base']]], $rs);
+}
+function h_catalog_addCategory(array $in) {
+  need_admin(); $name = s($in, 'name', 22);
+  if (mb_strlen($name) < 2) jerr('Escribe un nombre (mín. 2 letras)');
+  if (val('SELECT 1 FROM categories WHERE name = ?', [$name])) jerr('Esa categoría ya existe');
+  $id = 'k' . time();
+  q('INSERT INTO categories (id, name, icon) VALUES (?,?,?)', [$id, $name, preg_replace('/[^a-z0-9_-]/i', '', s($in, 'icon', 20)) ?: 'tag']);
+  return [$id, $name];
+}
+function h_catalog_setCategoryActive(array $in) { need_admin(); q('UPDATE categories SET active = ? WHERE id = ?', [empty($in['active']) ? 0 : 1, s($in, 'id', 20)]); return true; }
+function h_catalog_removeCategory(array $in) {
+  need_admin(); $id = s($in, 'id', 20);
+  if (val('SELECT is_base FROM categories WHERE id = ?', [$id])) jerr('Las categorías base no se pueden eliminar');
+  if (val('SELECT 1 FROM listings WHERE category_id = ? LIMIT 1', [$id])) jerr('Tiene anuncios; mejor ocúltala');
+  q('DELETE FROM categories WHERE id = ?', [$id]); return true;
+}
+/** Municipios del país (DIVIPOLA): [[nombre, lat, lng, código], ...]. Los dos primeros dígitos del código son el departamento. */
+function h_catalog_municipalities(array $in) {
+  return array_map(fn($m) => [$m['municipio'], round((float)$m['latitud'], 4), round((float)$m['longitud'], 4), $m['cod_mpio']],
+    rows('SELECT cod_mpio, municipio, latitud, longitud FROM divipola ORDER BY municipio, cod_mpio'));
+}
+/** Departamentos: [[código, nombre], ...]. */
+function h_catalog_departments(array $in) {
+  return array_map(fn($d) => [$d['cod_dpto'], $d['departamento']], rows('SELECT DISTINCT cod_dpto, departamento FROM divipola ORDER BY departamento'));
+}
+function h_catalog_barrios(array $in) { return array_column(rows('SELECT name FROM barrios ORDER BY name'), 'name'); }
+
+/* =============================================================== PERFILES */
+function h_profiles_get(array $in) { $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['id'] ?? 0)]); return $u ? m_user($u) : null; }
+function h_profiles_me(array $in) { $u = me(); return $u ? m_user($u, true) : null; }
+function h_profiles_update(array $in) {
+  $u = need_user(); $id = (int)$u['id']; $set = []; $p = [];
+  if (array_key_exists('name', $in)) { $v = s($in, 'name', 40); if ($v === '') jerr('Escribe tu nombre'); $set[] = 'name = ?'; $p[] = $v; }
+  if (array_key_exists('uname', $in)) {
+    $v = s($in, 'uname', 20);
+    if ($v !== '') { if (!valid_uname($v)) jerr('Usuario: 3 a 20 letras, números, punto o guion bajo'); if (val('SELECT 1 FROM users WHERE uname = ? AND id <> ?', [$v, $id])) jerr('Ese nombre de usuario ya está en uso'); }
+    $set[] = 'uname = ?'; $p[] = $v ?: null;
+  }
+  if (array_key_exists('bio', $in)) { $set[] = 'bio = ?'; $p[] = s($in, 'bio', 240) ?: null; }
+  if (array_key_exists('mun', $in)) { $dv = divipola_find(s($in, 'mun', 60), substr((string)$u['mun_code'], 0, 2)); if (!$dv) jerr('Municipio no válido'); array_push($set, 'mun = ?', 'mun_code = ?'); array_push($p, $dv['municipio'], $dv['cod_mpio']); }
+  if (array_key_exists('barrio', $in)) { $set[] = 'barrio = ?'; $p[] = s($in, 'barrio', 80) ?: null; }
+  if (array_key_exists('showTel', $in)) { $set[] = 'show_tel = ?'; $p[] = empty($in['showTel']) ? 0 : 1; }
+  if (array_key_exists('tel', $in)) { $v = s($in, 'tel', 30); if ($v !== '' && strlen(digits($v)) < 7) jerr('Teléfono no válido'); $set[] = 'tel = ?'; $p[] = $v ?: null; }
+  if ($set) { $p[] = $id; q('UPDATE users SET ' . implode(', ', $set) . ' WHERE id = ?', $p); }   // solo columnas permitidas: nunca role/blocked/vf
+  return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
+}
+function h_profiles_setAvatar(array $in) {
+  $u = need_user(); $path = save_image((string)($in['file'] ?? ''), 'avatar', (string)$u['id']);
+  q('UPDATE users SET avatar = ? WHERE id = ?', [$path, $u['id']]); rm_file('avatar', $u['avatar']);
+  return img_url('avatar', $path);
+}
+function h_profiles_removeAvatar(array $in) { $u = need_user(); q('UPDATE users SET avatar = NULL WHERE id = ?', [$u['id']]); rm_file('avatar', $u['avatar']); return true; }
+function h_profiles_completeOnboarding(array $in) {
+  $u = need_user();
+  if (!empty($in['avatar'])) h_profiles_setAvatar(['file' => $in['avatar']]);
+  $acc = array_key_exists('tipo', $in) && $u['role'] !== 'admin' && !acc_ok($u) ? acc_fields($in) : null;   // quien entra con Google elige aquí su tipo de cuenta
+  h_profiles_update(['name' => $in['name'] ?? $u['name'], 'uname' => $in['uname'] ?? ($u['uname'] ?? '')]);
+  q('UPDATE users SET onboarding = 0 WHERE id = ?', [$u['id']]);
+  if ($acc) q('UPDATE users SET acc_type = ?, nit = ?, contact = ? WHERE id = ?', [$acc[0], $acc[1], $acc[2], $u['id']]);
+  if ($u['onboarding'] && !acc_ok($u)) notify_admins('Nueva cuenta por revisar', s($in, 'name', 40) ?: $u['name'], ['tab' => 'admin']);
+  return true;
+}
+
+/* =============================================================== REVISIÓN DE CUENTAS */
+/** El administrador aprueba o rechaza una cuenta (igual que un anuncio). Rechazar exige un motivo. */
+function h_accounts_decide(array $in) {
+  $a = need_admin(); $st = s($in, 'status', 3); $why = s($in, 'reason', 255);
+  if (!in_array($st, ['ok', 'rej'], true)) jerr('Estado no válido');
+  if ($st === 'rej' && $why === '') jerr('Elige un motivo de rechazo');
+  $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['id'] ?? 0)]);
+  if (!$u) jerr('Cuenta no encontrada', 404);
+  if ($u['role'] === 'admin') jerr('Las cuentas de administrador no pasan por revisión');
+  if ($u['acc_status'] === $st) return true;
+  q('UPDATE users SET acc_status = ?, acc_why = ?, acc_by = ?, acc_at = ? WHERE id = ?', [$st, $st === 'ok' ? null : $why, $a['id'], now(), $u['id']]);
+  if ($st === 'ok') notify((int)$u['id'], '¡Cuenta aprobada!', $u['acc_type'] === 'limitado' ? 'Ya puedes escribir a los vendedores y guardar tus favoritos.' : 'Ya puedes publicar y conversar en Easify Go.', ['tab' => 'profile']);
+  else notify((int)$u['id'], 'Cuenta no aprobada', $why . '. Corrige tus datos en tu perfil y envíala otra vez.', ['tab' => 'profile']);
+  log_act($st === 'ok' ? 'aok' : 'arej', ($st === 'ok' ? 'Aprobó la cuenta de ' : 'Rechazó la cuenta de ') . $u['name']);
+  return true;
+}
+/**
+ * La persona corrige los datos de su cuenta o cambia de tipo. La cuenta vuelve a revisión,
+ * salvo que ya estuviera aprobada y solo pase a usuario limitado (ese cambio le quita permisos, no se los da).
+ */
+function h_accounts_resubmit(array $in) {
+  $u = need_user(); $id = (int)$u['id'];
+  if ($u['role'] === 'admin') jerr('Las cuentas de administrador no pasan por revisión');
+  rate_check('acc|' . $id, 6, 60); rate_hit('acc|' . $id);
+  [$tipo, $nit, $contact] = acc_fields($in);
+  $same = $tipo === $u['acc_type'] && $nit === ($u['nit'] ?? null) && $contact === ($u['contact'] ?? null);
+  if ($same && $u['acc_status'] !== 'rej') return m_user($u, true);
+  $keep = $u['acc_status'] === 'ok' && $tipo === 'limitado';
+  q('UPDATE users SET acc_type = ?, nit = ?, contact = ?, acc_status = ?, acc_why = NULL, acc_by = NULL, acc_at = ? WHERE id = ?', [$tipo, $nit, $contact, $keep ? 'ok' : 'pend', $keep ? $u['acc_at'] : null, $id]);
+  if (!$keep && $u['acc_status'] !== 'pend') notify_admins('Cuenta por revisar de nuevo', $u['name'] . ' envió su cuenta como ' . acc_label($tipo), ['tab' => 'admin']);
+  return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
+}
+function h_profiles_blockedIds(array $in) {
+  $id = (int)need_user()['id']; $r = rows('SELECT blocker_id, blocked_id FROM user_blocks WHERE blocker_id = ? OR blocked_id = ?', [$id, $id]);
+  return ['iBlocked' => array_values(array_map(fn($x) => (int)$x['blocked_id'], array_filter($r, fn($x) => (int)$x['blocker_id'] === $id))),
+          'blockedMe' => array_values(array_map(fn($x) => (int)$x['blocker_id'], array_filter($r, fn($x) => (int)$x['blocked_id'] === $id)))];
+}
+function h_profiles_block(array $in) {
+  $id = (int)need_user()['id']; $o = (int)($in['id'] ?? 0);
+  if ($o === $id || !val('SELECT 1 FROM users WHERE id = ?', [$o])) jerr('Usuario no válido');
+  if (is_admin_id($o)) jerr('No puedes bloquear a un administrador');
+  q('INSERT IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?,?)', [$id, $o]); return true;
+}
+function h_profiles_unblock(array $in) { q('DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?', [need_user()['id'], (int)($in['id'] ?? 0)]); return true; }
+
+/* =============================================================== ANUNCIOS */
+/** Garantiza que listings.pub_sec exista aunque la migración 021 aún no se haya ejecutado por consola. */
+function ensure_listing_sec_schema(): void {
   static $done = false;
   if ($done) return;
   $done = true;
   try {
-    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME = 'reply_to_id'")) {
-      $alters = [
-        "ALTER TABLE messages ADD COLUMN reply_to_id BIGINT UNSIGNED NULL AFTER image",
-        "ALTER TABLE messages ADD COLUMN forwarded TINYINT(1) NOT NULL DEFAULT 0 AFTER reply_to_id",
-        "ALTER TABLE messages ADD COLUMN edited_at DATETIME(3) NULL AFTER forwarded",
-        "ALTER TABLE messages ADD COLUMN deleted_at DATETIME(3) NULL AFTER edited_at",
-        "ALTER TABLE messages ADD COLUMN deleted_for_a TINYINT(1) NOT NULL DEFAULT 0 AFTER deleted_at",
-        "ALTER TABLE messages ADD COLUMN deleted_for_b TINYINT(1) NOT NULL DEFAULT 0 AFTER deleted_for_a",
-        "ALTER TABLE messages ADD COLUMN updated_at DATETIME(3) NULL AFTER created_at",
-        "ALTER TABLE messages ADD KEY m_upd_idx (conversation_id, updated_at)",
-      ];
-      foreach ($alters as $sql) { try { db()->exec($sql); } catch (Throwable) {} }
-    }
-    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'conversations' AND COLUMN_NAME = 'pinned_message_id'")) {
-      foreach ([
-        "ALTER TABLE conversations ADD COLUMN pinned_message_id BIGINT UNSIGNED NULL AFTER last_message_at",
-        "ALTER TABLE conversations ADD COLUMN pinned_by BIGINT UNSIGNED NULL AFTER pinned_message_id",
-        "ALTER TABLE conversations ADD COLUMN pinned_at DATETIME(3) NULL AFTER pinned_by",
-      ] as $sql) { try { db()->exec($sql); } catch (Throwable) {} }
-    }
-    db()->exec("CREATE TABLE IF NOT EXISTS message_reactions (
-      message_id BIGINT UNSIGNED NOT NULL,
-      user_id BIGINT UNSIGNED NOT NULL,
-      emoji VARCHAR(16) NOT NULL,
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      PRIMARY KEY (message_id, user_id),
-      KEY mr_user_idx (user_id),
-      FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-    db()->exec("CREATE TABLE IF NOT EXISTS message_stars (
-      user_id BIGINT UNSIGNED NOT NULL,
-      message_id BIGINT UNSIGNED NOT NULL,
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      PRIMARY KEY (user_id, message_id),
-      KEY ms_msg_idx (message_id),
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'reports' AND COLUMN_NAME = 'target_message_id'")) {
-      foreach ([
-        "ALTER TABLE reports MODIFY COLUMN type ENUM('ad','user','app','msg') NOT NULL",
-        "ALTER TABLE reports ADD COLUMN target_message_id BIGINT UNSIGNED NULL AFTER target_user_id",
-      ] as $sql) { try { db()->exec($sql); } catch (Throwable) {} }
+    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'pub_sec'")) {
+      db()->exec("ALTER TABLE listings ADD COLUMN pub_sec ENUM('prod','srv','emp','evt') NOT NULL DEFAULT 'prod' AFTER category_id, ADD KEY l_sec_idx (pub_sec, status, paused, sold, created_at)");
+      db()->exec("UPDATE listings SET pub_sec = 'evt' WHERE category_id = 'evt'");
+      db()->exec("UPDATE listings SET pub_sec = 'srv' WHERE category_id IN ('srv', 'emp')");
     }
   } catch (Throwable $e) {
-    error_log('[easifygo] ensure_chat_schema: ' . $e->getMessage());
+    error_log('[easifygo] ensure_listing_sec_schema: ' . $e->getMessage());
   }
 }
 
-function conv_of(int $id, array $u): array {
-  ensure_chat_schema();
-  $c = row('SELECT * FROM conversations WHERE id = ? AND (user_a = ? OR user_b = ?)', [$id, $u['id'], $u['id']]);
-  if (!$c) jerr('Conversación no encontrada', 404);
-  return $c;
-}
-function conv_other(array $c, array $u): int { return (int)$c['user_a'] === (int)$u['id'] ? (int)$c['user_b'] : (int)$c['user_a']; }
-function conv_del_col(array $c, int $me): string { return (int)$c['user_a'] === $me ? 'deleted_for_a' : 'deleted_for_b'; }
-
-/** Copia física de una imagen de chat hacia la carpeta de la conversación destino (permite reenviar imágenes privadas con seguridad). */
-function copy_chat_image(string $srcRel, int $destConvId): string {
-  if (!safe_rel($srcRel)) jerr('No se pudo reenviar la imagen');
-  [$base] = bucket('chat');
-  $srcFile = $base . '/' . $srcRel;
-  if (!is_file($srcFile)) jerr('La imagen original ya no está disponible');
-  $ext = strtolower(pathinfo($srcFile, PATHINFO_EXTENSION));
-  if (!in_array($ext, ['jpg', 'png', 'webp'], true)) $ext = 'jpg';
-  $dir = $base . '/' . $destConvId;
-  if (!is_dir($dir) && !@mkdir($dir, 0755, true)) jerr('No se pudo preparar la imagen reenviada', 500);
-  $name = bin2hex(random_bytes(10)) . '.' . $ext;
-  if (!@copy($srcFile, $dir . '/' . $name)) jerr('No se pudo copiar la imagen reenviada', 500);
-  $rel = $destConvId . '/' . $name;
-  $GLOBALS['CM_NEW'][] = ['chat', $rel];
-  return $rel;
-}
-
-function map_msg(array $m, array $reacts = [], array $stars = [], array $replies = []): array {
-  $id = (int)$m['id'];
-  $del = !empty($m['deleted_at']);
-  $o = [
-    'id'  => $id,
-    'u'   => (int)$m['sender_id'],
-    't'   => $del ? '' : ($m['body'] ?? ''),
-    'img' => (!$del && !empty($m['image'])) ? img_url('chat', $m['image']) : '',
-    'ts'  => ms($m['created_at']),
+/** Búsqueda de anuncios activos. $max = tope por página (100 desde la API pública; boot usa más). */
+function search_listings(array $in, int $max = 100, bool $count = false): array {
+  ensure_listing_sec_schema();
+  $u = me(); $uid = $u ? (int)$u['id'] : 0;
+  $w = ["l.status = 'ok'", 'l.paused = 0', 'l.sold = 0', 'u.blocked = 0']; $p = [];
+  if (s($in, 'cat', 20) !== '') { $w[] = 'l.category_id = ?'; $p[] = s($in, 'cat', 20); }
+  if (is_array($in['cats'] ?? null)) {                                   // varias categorías a la vez
+    $cs = array_slice(array_values(array_filter(array_map(fn($c) => is_string($c) ? mb_substr(trim($c), 0, 20) : '', $in['cats']), 'strlen')), 0, 30);
+    if ($cs) { $w[] = 'l.category_id IN (' . in_list($cs) . ')'; array_push($p, ...$cs); }
+  }
+  /* promociones: precio de oferta vigente hoy; $eff es el precio que realmente se cobra */
+  $hoy = date('Y-m-d');
+  $pon = "(l.promo_price > 0 AND l.promo_price < l.price AND l.promo_until >= '$hoy')";
+  $eff = "(CASE WHEN $pon THEN l.promo_price ELSE l.price END)";
+  $pct = "(CAST(l.price AS SIGNED) - CAST(l.promo_price AS SIGNED)) * 100";
+  $sec = s($in, 'sec', 5);
+  /* eventos: los que ya pasaron no salen en las pestañas del inicio (un evento de hoy vale todo el día) */
+  $evOn = "l.event_at >= '$hoy 00:00:00'";
+  $secSql = [
+    'prod' => "l.pub_sec = 'prod'",
+    'srv'  => "l.pub_sec = 'srv'",
+    'emp'  => "l.pub_sec = 'emp'",
+    'evt'  => "l.pub_sec = 'evt'",
   ];
-  if ($del) {
-    $o['del'] = 1;
-  } else {
-    if (!empty($m['forwarded'])) $o['fw'] = 1;
-    if (!empty($m['edited_at'])) $o['ed'] = ms($m['edited_at']);
-    $rid = !empty($m['reply_to_id']) ? (int)$m['reply_to_id'] : 0;
-    if ($rid > 0) {
-      $o['rp'] = $rid;
-      if (isset($replies[$rid])) $o['rpo'] = $replies[$rid];
-    }
-    if (!empty($reacts[$id])) $o['rx'] = $reacts[$id];
-    if (!empty($stars[$id])) $o['st'] = 1;
+  if ($sec === '' || $sec === 'all') {
+    $w[] = "(l.pub_sec <> 'evt' OR $evOn)";                              // portada «Todo»: muestra productos, servicios, empresas y eventos vigentes
   }
+  elseif ($sec === 'prod' || $sec === 'srv' || $sec === 'emp') {
+    $w[] = $secSql[$sec];
+  }
+  elseif ($sec === 'evt') {
+    $w[] = $secSql['evt']; $w[] = $evOn;
+    $et = is_array($in['etipos'] ?? null) ? array_values(array_unique(array_intersect($in['etipos'], EVENT_TYPES))) : [];
+    if ($et) { $w[] = 'l.event_type IN (' . in_list($et) . ')'; array_push($p, ...$et); }
+    /* cuándo: hoy, este fin de semana (viernes a domingo), próximos 7 o 30 días */
+    $dow = (int)date('w'); $dia = fn(int $n) => date('Y-m-d', strtotime("+$n days"));
+    $rango = match (s($in, 'cuando', 4)) {
+      'hoy' => [$hoy, $hoy], 'sem' => [$hoy, $dia(7)], 'mes' => [$hoy, $dia(30)],
+      'fin' => $dow === 0 ? [$hoy, $hoy] : [$dia(max(0, 5 - $dow)), $dia(7 - $dow)],
+      default => null };
+    if ($rango) $w[] = "l.event_at BETWEEN '{$rango[0]} 00:00:00' AND '{$rango[1]} 23:59:59'";
+    if (!empty($in['gratis'])) $w[] = 'l.price = 0';
+  }
+  elseif ($sec === 'promo') {
+    $w[] = $pon; $w[] = "(l.pub_sec <> 'evt' OR $evOn)";
+    $tp = is_array($in['tipos'] ?? null) ? array_values(array_unique(array_intersect($in['tipos'], ['prod', 'srv', 'emp', 'evt']))) : [];
+    if ($tp && count($tp) < 4) $w[] = '(' . implode(' OR ', array_map(fn($t) => $secSql[$t], $tp)) . ')';
+    $disc = max(0, min(99, (int)($in['disc'] ?? 0)));
+    if ($disc > 0) { $w[] = "$pct >= ? * CAST(l.price AS SIGNED)"; $p[] = $disc; }
+    if (!empty($in['hoy'])) $w[] = "l.promo_until = '$hoy'";
+  }
+  /* ubicación en cascada (DIVIPOLA): municipio = código de 5 dígitos; departamento = sus 2 primeros dígitos */
+  $mun = s($in, 'mun', 60); $dep = s($in, 'dep', 2);
+  if (preg_match('/^\d{5}$/', $mun)) { $w[] = 'l.mun_code = ?'; $p[] = $mun; }
+  elseif ($mun !== '') { $w[] = 'l.mun = ?'; $p[] = $mun; }
+  elseif (preg_match('/^\d{2}$/', $dep)) { $w[] = 'l.mun_code LIKE ?'; $p[] = $dep . '%'; }
+  if (!empty($in['vf'])) $w[] = "u.vf = 'ok'";
+  if ((int)($in['min'] ?? 0) > 0) { $w[] = "$eff > 0 AND $eff >= ?"; $p[] = (int)$in['min']; }
+  if ((int)($in['max'] ?? 0) > 0) { $w[] = "$eff > 0 AND $eff <= ?"; $p[] = (int)$in['max']; }
+  if (s($in, 'barrio', 80) !== '') { $w[] = 'l.barrio LIKE ?'; $p[] = '%' . addcslashes(s($in, 'barrio', 80), '%_\\') . '%'; }
+  if (!empty($in['foto'])) $w[] = "l.photos <> '[]'";
+  if ((int)($in['before'] ?? 0) > 0) { $w[] = 'l.id < ?'; $p[] = (int)$in['before']; }   // cursor para paginar el feed (orden reciente)
+  if ($uid) { $w[] = 'NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = l.user_id) OR (b.blocker_id = l.user_id AND b.blocked_id = ?))'; array_push($p, $uid, $uid); }
+  $stop = ['de', 'el', 'la', 'los', 'las', 'en', 'un', 'una', 'con', 'para', 'por', 'del', 'al', 'que', 'se', 'mi', 'busco', 'quiero', 'necesito'];
+  $words = array_slice(array_values(array_filter(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower(s($in, 'q', 100))) ?: [], fn($x) => mb_strlen($x) > 1 && !in_array($x, $stop, true))), 0, 6);
+  foreach ($words as $wd) {      // la colación utf8mb4_unicode_ci ignora tildes y mayúsculas: "malecon" encuentra "malecón"
+    $w[] = '(l.title LIKE ? OR l.description LIKE ? OR l.barrio LIKE ? OR l.mun LIKE ? OR d.departamento LIKE ? OR c.name LIKE ?)';
+    $like = '%' . addcslashes($wd, '%_\\') . '%'; array_push($p, $like, $like, $like, $like, $like, $like);
+  }
+  $ord = match (s($in, 'ord', 10)) { 'menor' => "CASE WHEN l.price = 0 THEN 9223372036854775807 ELSE $eff END ASC, l.id DESC", 'mayor' => "$eff DESC, l.id DESC",
+    'desc' => "CASE WHEN $pon THEN $pct / l.price ELSE 0 END DESC, l.id DESC", 'fin' => "CASE WHEN $pon THEN l.promo_until ELSE '9999-12-31' END ASC, l.id DESC",
+    'prox' => "CASE WHEN l.event_at IS NULL THEN '9999-12-31' ELSE l.event_at END ASC, l.id DESC", default => 'l.created_at DESC, l.id DESC' };
+  $lim = max(1, min($max, (int)($in['limit'] ?? 24))); $off = max(0, (int)($in['offset'] ?? 0));
+  $from = "FROM listings l JOIN users u ON u.id = l.user_id JOIN categories c ON c.id = l.category_id JOIN divipola d ON d.cod_mpio = l.mun_code WHERE " . implode(' AND ', $w);
+  $items = m_listings(rows("SELECT l.* $from ORDER BY $ord LIMIT $lim OFFSET $off", $p));
+  return $count ? ['items' => $items, 'total' => (int)val("SELECT COUNT(*) $from", $p)] : $items;
+}
+function h_listings_search(array $in) { return search_listings($in, 100); }
+/** Búsqueda del inicio: { items, total } — total es cuántos anuncios cumplen los filtros en todo el país, no solo los de esta página. */
+function h_listings_page(array $in) { return search_listings($in, 100, true); }
+/** Feed paginado por cursor: { items, next } — next es el id para pedir la página siguiente (o null si no hay más). */
+function h_listings_feed(array $in) {
+  $lim = max(1, min(100, (int)($in['limit'] ?? 24)));
+  $in['limit'] = $lim; $in['ord'] = 'rec';
+  $items = search_listings($in, 100);
+  return ['items' => $items, 'next' => count($items) === $lim ? $items[count($items) - 1]['id'] : null];
+}
+function listing_visible(array $r): bool {
+  if ($r['status'] === 'ok' && !$r['paused'] && !$r['sold'] && !val('SELECT blocked FROM users WHERE id = ?', [$r['user_id']])) return true;
+  $u = me(); if (!$u) return false;
+  return $u['role'] === 'admin' || (int)$u['id'] === (int)$r['user_id']
+    || (bool)val('SELECT 1 FROM conversations WHERE listing_id = ? AND (user_a = ? OR user_b = ?)', [$r['id'], $u['id'], $u['id']]);
+}
+function h_listings_get(array $in) {
+  $r = row('SELECT * FROM listings WHERE id = ?', [(int)($in['id'] ?? 0)]);
+  return ($r && listing_visible($r)) ? m_listings([$r])[0] : null;
+}
+function h_listings_mine(array $in) { return m_listings(rows('SELECT * FROM listings WHERE user_id = ? ORDER BY created_at DESC', [need_user()['id']])); }
+function h_listings_bySeller(array $in) {
+  return m_listings(rows("SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id WHERE l.user_id = ? AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND u.blocked = 0 ORDER BY l.created_at DESC", [(int)($in['id'] ?? 0)]));
+}
+function listing_fields(array $in, array $u): array {
+  ensure_listing_sec_schema();
+  $t = s($in, 't', 150); if ($t === '') jerr('Escribe un título');
+  $sec = s($in, 'sec', 8);
+  $c = s($in, 'c', 20);
+  if ($sec !== '' && !in_array($sec, PUB_SECS, true)) jerr('Elige en qué sección vas a publicar');
+  if ($sec === 'emp' && $u['role'] !== 'admin' && ($u['acc_type'] ?? 'persona') !== 'empresa') {
+    jerr('Solo quienes tienen cuenta de Empresa pueden publicar en la sección Empresas', 403);
+  }
+  if ($sec === 'evt') {
+    $c = 'evt';
+    if (!val('SELECT 1 FROM categories WHERE id = ?', ['evt'])) {
+      q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('evt','Eventos','cal',1,1,10)");
+    }
+  }
+  if ($c === '' && $sec === 'srv') $c = 'srv';
+  if (!val('SELECT 1 FROM categories WHERE id = ? AND active = 1', [$c])) jerr('Elige una categoría válida');
+  if ($sec === '') {
+    $sec = $c === 'evt' ? 'evt' : (in_array($c, ['srv', 'emp'], true) ? 'srv' : 'prod');
+  }
+  if ($sec === 'prod' && in_array($c, ['srv', 'emp', 'evt'], true)) jerr('Elige una categoría de productos');
+  if ($sec === 'srv' && !in_array($c, ['srv', 'emp'], true)) $c = 'srv';
+  if ($sec !== 'evt' && $c === 'evt') jerr('Los eventos deben publicarse en la sección Eventos');
+  $dv = divipola_find(s($in, 'mun', 60), substr((string)$u['mun_code'], 0, 2)) ?? divipola_find((string)$u['mun_code']) ?? divipola_find('27001');   // sin dato válido, el municipio de quien publica
+  $price = max(0, min(9_000_000_000_000, (int)($in['p'] ?? 0)));
+  /* promoción opcional: pp = precio de oferta, pu = último día (AAAA-MM-DD). p sigue siendo el precio normal.
+   * Si tiene promoción vigente, sale automáticamente en la sección elegida Y también en Ofertas/Promociones. */
+  $pp = max(0, (int)($in['pp'] ?? 0)); $pu = null;
+  if ($pp > 0) {
+    if ($c === 'emp') jerr('Las ofertas de empleo no llevan promoción');
+    if ($price <= 0 || $pp >= $price) jerr('El precio con descuento debe ser menor que el precio normal');
+    $pu = s($in, 'pu', 10); $d = DateTime::createFromFormat('!Y-m-d', $pu);
+    if (!$d || $d->format('Y-m-d') !== $pu) jerr('Indica hasta qué día vale el descuento');
+    if ($pu < date('Y-m-d')) jerr('El descuento debe terminar hoy o después');
+    if ($pu > date('Y-m-d', strtotime('+90 days'))) jerr('El descuento puede durar máximo 90 días');
+  }
+  /* evento: et = tipo, ea = inicio (AAAA-MM-DD HH:MM, hora de Colombia); el lugar va en loc y es obligatorio */
+  $ea = null; $et = '';
+  if ($sec === 'evt') {
+    $et = s($in, 'et', 12); if (!in_array($et, EVENT_TYPES, true)) jerr('Elige el tipo de evento');
+    $raw = str_replace('T', ' ', s($in, 'ea', 16)); $d = DateTime::createFromFormat('!Y-m-d H:i', $raw);
+    if (!$d || $d->format('Y-m-d H:i') !== $raw) jerr('Indica la fecha y la hora del evento');
+    if ($raw < date('Y-m-d H:i')) jerr('La fecha del evento ya pasó');
+    if ($raw > date('Y-m-d H:i', strtotime('+1 year'))) jerr('El evento se puede publicar con máximo un año de anticipación');
+    if (s($in, 'loc', 80) === '') jerr('Indica el lugar del evento');
+    $ea = $raw . ':00';
+  }
+  return ['title' => $t, 'category_id' => $c, 'pub_sec' => $sec, 'price' => $price, 'promo_price' => $pp, 'promo_until' => $pu, 'event_at' => $ea, 'event_type' => $et, 'barrio' => s($in, 'loc', 80), 'mun' => $dv['municipio'], 'mun_code' => $dv['cod_mpio'], 'description' => s($in, 'd', 4000) ?: 'Sin descripción.'];
+}
+/** Fotos por anuncio (todas las categorías): mínimo 4, máximo 15. */
+const LISTING_PHOTO_MIN = 4;
+function listing_photo_max(string $cat): int { return 15; }
+/** Documentos de revisión: tarjeta de propiedad y placa (vehículos), certificado de tradición y libertad (solares).
+ *  Devuelve [documentos por clave, archivos nuevos guardados]. Nada se guarda si falta un documento obligatorio. */
+function listing_docs_collect(array $in, string $cat, array $u, array $old): array {
+  $cfg = listing_docs_cfg($cat); if (!$cfg) return [[], []];
+  if (!docs_col()) jerr('El servidor necesita aplicar la actualización 022 de la base de datos (documentos de revisión)', 500);
+  $src = is_array($in['dc'] ?? null) ? $in['dc'] : [];
+  $pick = [];
+  foreach ($cfg as $k => [$max, $req, $nm]) {
+    $list = is_array($src[$k] ?? null) ? array_slice(array_values($src[$k]), 0, $max) : [];
+    $ok = [];
+    foreach ($list as $d) {
+      $d = (string)$d;
+      if (str_starts_with($d, 'data:')) $ok[] = $d;
+      else { $rel = doc_rel($d); if (in_array($rel, $old[$k] ?? [], true)) $ok[] = $rel; }   // solo se aceptan documentos que ya eran suyos
+    }
+    if ($req && !$ok) jerr('Falta subir ' . $nm . ' para enviar el anuncio a revisión');
+    if ($ok) $pick[$k] = $ok;
+  }
+  $docs = []; $fresh = [];
+  try {
+    foreach ($pick as $k => $l) foreach ($l as $d) {
+      if (str_starts_with($d, 'data:')) { $x = save_image($d, 'ldoc', (string)$u['id']); $fresh[] = $x; $docs[$k][] = $x; }
+      else $docs[$k][] = $d;
+    }
+  } catch (Throwable $e) { rm_files('ldoc', $fresh); throw $e; }
+  return [$docs, $fresh];
+}
+function h_listings_create(array $in) {
+  $u = need_seller(); $f = listing_fields($in, $u);
+  if ($u['role'] !== 'admin') rate_limit('pub|' . $u['id'], 20, 60);
+  $ph = is_array($in['ph'] ?? null) ? array_slice(array_values($in['ph']), 0, listing_photo_max($f['category_id'])) : [];
+  if (count($ph) < LISTING_PHOTO_MIN) jerr('Agrega mínimo ' . LISTING_PHOTO_MIN . ' fotos reales');
+  [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, []);
+  $paths = []; foreach ($ph as $d) $paths[] = save_image((string)$d, 'listing', (string)$u['id']);
+  try {
+    q("INSERT INTO listings (user_id, category_id, pub_sec, title, price, promo_price, promo_until, event_at, event_type, barrio, mun, mun_code, description, photos, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [$u['id'], $f['category_id'], $f['pub_sec'], $f['title'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($paths), ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv') ? 'ok' : 'pend']);   // Servicios se publica sin revisión; el resto pasa por el administrador
+  } catch (Throwable $e) { rm_files('listing', $paths); rm_files('ldoc', $docF); throw $e; }
+  $id = (int)db()->lastInsertId();
+  if ($docs) q('UPDATE listings SET docs = ? WHERE id = ?', [json_encode($docs), $id]);
+  if (!($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv')) notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
+  return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
+}
+function h_listings_update(array $in) {
+  $u = need_seller(); $id = (int)($in['id'] ?? 0);
+  $r = row('SELECT * FROM listings WHERE id = ? AND user_id = ?', [$id, $u['id']]);
+  if (!$r) jerr('Anuncio no encontrado', 404);
+  $f = listing_fields($in, $u); $old = json_arr($r['photos']); $new = []; $fresh = [];
+  [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, docs_of($r));
+  foreach (array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, listing_photo_max($f['category_id'])) as $d) {
+    $d = (string)$d;
+    if (str_starts_with($d, 'data:')) { $x = save_image($d, 'listing', (string)$u['id']); $new[] = $x; $fresh[] = $x; }
+    else { $rel = rel_of('listing', $d); if (in_array($rel, $old, true)) $new[] = $rel; }   // solo se aceptan fotos que ya eran suyas
+  }
+  if (count($new) < LISTING_PHOTO_MIN) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Deja mínimo ' . LISTING_PHOTO_MIN . ' fotos'); }
+  $docsChanged = $docs != docs_of($r);
+  $oldPrice = (int)$r['price']; $newPrice = (int)$f['price'];
+  $oldSec = listing_sec_of($r);
+  $changed = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type'] || $f['barrio'] !== $r['barrio']
+    || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || $new !== $old || $docsChanged;
+  /* Si el anuncio YA estaba aprobado ('ok'), bajar su precio, activar/ajustar/quitar una promoción (sin subir el precio normal aprobado)
+   * o reordenar sus fotos ya aprobadas (sin subir fotos nuevas) NO lo oculta ni lo devuelve a revisión. */
+  $contentChanged = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type']
+    || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh) || $docsChanged;
+  $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
+  $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
+  $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;
+  $status = ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv' && $r['status'] !== 'rej') ? 'ok' : (!$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend'));
+  $toPend = $changed && $status === 'pend';
+  q('UPDATE listings SET title=?, category_id=?, pub_sec=?, price=?, promo_price=?, promo_until=?, event_at=?, event_type=?, barrio=?, mun=?, mun_code=?, description=?, photos=?, status=?, paused=?, reviewed_by=?, reviewed_at=? WHERE id=?',
+    [$f['title'], $f['category_id'], $f['pub_sec'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
+     $toPend ? null : $r['reviewed_by'], $toPend ? null : $r['reviewed_at'], $id]);
+  rm_files('listing', array_diff($old, $new));
+  if (docs_col()) { q('UPDATE listings SET docs = ? WHERE id = ?', [$docs ? json_encode($docs) : null, $id]); rm_files('ldoc', array_diff(docs_flat(docs_of($r)), docs_flat($docs))); }
+  if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
+  return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
+}
+function h_listings_setPaused(array $in) { q("UPDATE listings SET paused = ? WHERE id = ? AND user_id = ? AND status = 'ok'", [empty($in['paused']) ? 0 : 1, (int)($in['id'] ?? 0), need_user()['id']]); return true; }
+function h_listings_setSold(array $in) { q('UPDATE listings SET sold = ?, paused = 0 WHERE id = ? AND user_id = ?', [empty($in['sold']) ? 0 : 1, (int)($in['id'] ?? 0), need_user()['id']]); return true; }
+function h_listings_remove(array $in) {
+  $u = need_user(); $r = row('SELECT * FROM listings WHERE id = ?', [(int)($in['id'] ?? 0)]);
+  if (!$r || ((int)$r['user_id'] !== (int)$u['id'] && $u['role'] !== 'admin')) jerr('Anuncio no encontrado', 404);
+  q('DELETE FROM listings WHERE id = ?', [$r['id']]); rm_files('listing', json_arr($r['photos'])); rm_files('ldoc', docs_flat(docs_of($r)));
+  return true;
+}
+function h_listings_bumpView(array $in) { $u = me(); q("UPDATE listings SET view_count = view_count + 1 WHERE id = ? AND status = 'ok' AND user_id <> ?", [(int)($in['id'] ?? 0), $u ? $u['id'] : 0]); return true; }
+function h_listings_pending(array $in) { need_admin(); return m_listings(rows("SELECT * FROM listings WHERE status = 'pend' ORDER BY created_at")); }
+function h_listings_counts(array $in) {
+  need_admin(); $o = ['pend' => 0, 'ok' => 0, 'rej' => 0];
+  foreach (rows('SELECT status, COUNT(*) n FROM listings GROUP BY status') as $x) $o[$x['status']] = (int)$x['n'];
   return $o;
 }
-
-/** Traduce una lista de filas de messages adjuntando en lote reacciones, destacados del usuario y citas de respuesta. */
-function hydrate_msgs(array $rs, int $me): array {
-  if (!$rs) return [];
-  ensure_chat_schema();
-  $ids = array_values(array_unique(array_map(fn($m) => (int)$m['id'], $rs)));
-  $inM = in_list($ids);
-  $reacts = [];
-  foreach (rows("SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN ($inM) ORDER BY created_at", $ids) as $r) {
-    $reacts[(int)$r['message_id']][] = ['u' => (int)$r['user_id'], 'e' => (string)$r['emoji']];
-  }
-  $stars = [];
-  if ($me > 0) {
-    foreach (rows("SELECT message_id FROM message_stars WHERE user_id = ? AND message_id IN ($inM)", array_merge([$me], $ids)) as $s) {
-      $stars[(int)$s['message_id']] = true;
-    }
-  }
-  $byId = [];
-  foreach ($rs as $m) $byId[(int)$m['id']] = $m;
-  $rids = [];
-  foreach ($rs as $m) {
-    $rid = !empty($m['reply_to_id']) ? (int)$m['reply_to_id'] : 0;
-    if ($rid > 0 && !isset($byId[$rid])) $rids[] = $rid;
-  }
-  $rids = array_values(array_unique($rids));
-  if ($rids) {
-    foreach (rows('SELECT id, conversation_id, sender_id, body, image, deleted_at FROM messages WHERE id IN (' . in_list($rids) . ')', $rids) as $rm) {
-      $byId[(int)$rm['id']] = $rm;
-    }
-  }
-  $replies = [];
-  foreach ($rs as $m) {
-    $rid = !empty($m['reply_to_id']) ? (int)$m['reply_to_id'] : 0;
-    if ($rid > 0 && isset($byId[$rid]) && (int)$byId[$rid]['conversation_id'] === (int)$m['conversation_id']) {
-      $rm = $byId[$rid];
-      $rdel = !empty($rm['deleted_at']);
-      $replies[$rid] = [
-        'id'  => $rid,
-        'u'   => (int)$rm['sender_id'],
-        't'   => $rdel ? '' : mb_substr((string)($rm['body'] ?? ''), 0, 140),
-        'img' => (!$rdel && !empty($rm['image'])) ? img_url('chat', $rm['image']) : '',
-        'del' => $rdel ? 1 : 0,
-      ];
-    }
-  }
-  return array_map(fn($m) => map_msg($m, $reacts, $stars, $replies), $rs);
-}
-
-function h_chat_open(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id']; $o = (int)($in['other'] ?? 0); $l = !empty($in['listing']) ? (int)$in['listing'] : null;
-  if ($o === $me) jerr('Este es tu anuncio');
-  if (!val('SELECT 1 FROM users WHERE id = ?', [$o])) jerr('Esa persona no existe');
-  can_talk($u, $o);
-  if (blocked_pair($me, $o)) jerr('No puedes escribir a esta persona');
-  if ($l) {   // sin esta comprobación, abrir un chat «sobre» un anuncio ajeno sin publicar daba permiso para leerlo
-    $lr = row('SELECT * FROM listings WHERE id = ?', [$l]);
-    if (!$lr || !in_array((int)$lr['user_id'], [$me, $o], true) || !listing_visible($lr)) $l = null;
-  }
-  $key = ($l ?? 0) . '-' . min($me, $o) . '-' . max($me, $o);
-  $c = row('SELECT id FROM conversations WHERE pair_key = ?', [$key]);
-  if (!$c) {   // si ya hablaban (de otro anuncio o directo) se reutiliza esa conversación en vez de abrir otra
-    $c = row('SELECT id FROM conversations WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?) ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC LIMIT 1', [$me, $o, $o, $me]);
-  }
-  if (!$c) {
-    if ($u['role'] !== 'admin') rate_limit('cnv|' . $me, 30, 60);          // conversaciones nuevas por hora (evita escribirle a todo el mundo)
-    $n = q('INSERT IGNORE INTO conversations (pair_key, listing_id, user_a, user_b) VALUES (?,?,?,?)', [$key, $l, $me, $o])->rowCount();
-    if ($n && $l) q('UPDATE listings SET chat_count = chat_count + 1 WHERE id = ?', [$l]);
-    $c = row('SELECT id FROM conversations WHERE pair_key = ?', [$key]);
-  }
-  return (int)$c['id'];
-}
-function h_chat_list(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id'];
-  $cs = rows('SELECT * FROM conversations WHERE user_a = ? OR user_b = ? ORDER BY COALESCE(last_message_at, created_at) DESC', [$me, $me]);
-  if (!$cs) return [];
-  $ids = array_map(fn($c) => (int)$c['id'], $cs); $inC = in_list($ids);
-  $others = array_values(array_unique(array_map(fn($c) => conv_other($c, $u), $cs)));
-  $pm = []; foreach (rows('SELECT * FROM users WHERE id IN (' . in_list($others) . ')', $others) as $p) $pm[(int)$p['id']] = m_user($p);
-  $lids = array_values(array_unique(array_filter(array_map(fn($c) => $c['listing_id'] ? (int)$c['listing_id'] : null, $cs))));
-  $lt = []; if ($lids) foreach (rows('SELECT id, title FROM listings WHERE id IN (' . in_list($lids) . ')', $lids) as $l) $lt[(int)$l['id']] = $l['title'];
-  $last = []; foreach (rows("SELECT m.* FROM messages m JOIN (
-      SELECT m2.conversation_id, MAX(m2.id) mid FROM messages m2 JOIN conversations c2 ON c2.id = m2.conversation_id
-      WHERE m2.conversation_id IN ($inC) AND IF(c2.user_a = ?, m2.deleted_for_a, m2.deleted_for_b) = 0
-      GROUP BY m2.conversation_id
-    ) x ON x.mid = m.id", array_merge($ids, [$me])) as $m) $last[(int)$m['conversation_id']] = $m;
-  $unread = []; foreach (rows("SELECT m.conversation_id, COUNT(*) n FROM messages m JOIN conversations c ON c.id = m.conversation_id
-      WHERE m.conversation_id IN ($inC) AND m.sender_id <> ? AND m.deleted_at IS NULL
-        AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
-        AND m.created_at > IF(c.user_a = ?, c.a_read_at, c.b_read_at)
-      GROUP BY m.conversation_id", array_merge($ids, [$me, $me, $me])) as $x) $unread[(int)$x['conversation_id']] = (int)$x['n'];
-  return array_map(function ($c) use ($u, $me, $pm, $lt, $last, $unread) {
-    $o = conv_other($c, $u); $id = (int)$c['id']; $m = $last[$id] ?? null;
-    $rdAt = (int)$c['user_a'] === $o ? $c['a_read_at'] : $c['b_read_at'];   // cuándo abrió el chat la otra persona (para el "visto")
-    $mDel = $m && !empty($m['deleted_at']);
-    $pinId = !empty($c['pinned_message_id']) ? (int)$c['pinned_message_id'] : null;
-    if ($pinId) {
-      $pmRow = row('SELECT deleted_at, deleted_for_a, deleted_for_b FROM messages WHERE id = ? AND conversation_id = ?', [$pinId, $id]);
-      if (!$pmRow || !empty($pmRow['deleted_at']) || !empty($pmRow[conv_del_col($c, $me)])) $pinId = null;
-    }
-    return ['id' => $id, 'lid' => $c['listing_id'] ? (int)$c['listing_id'] : null, 'listingTitle' => $c['listing_id'] ? ($lt[(int)$c['listing_id']] ?? '') : '',
-            'other' => $pm[$o] ?? ['id' => $o, 'name' => 'Usuario'],
-            'last' => $m ? ['u' => (int)$m['sender_id'], 't' => $mDel ? '' : ($m['body'] ?? ''), 'img' => !$mDel && (bool)$m['image'], 'del' => $mDel ? 1 : 0, 'ts' => ms($m['created_at'])] : null,
-            'unread' => $unread[$id] ?? 0, 'rd' => ms($rdAt), 'pin' => $pinId];
-  }, $cs);
-}
-/** Para el "visto" y mensajes fijados: estado vivo de cada conversación mía. */
-function chat_reads(int $me): array {
-  ensure_chat_schema();
-  $o = [];
-  foreach (rows('SELECT id, user_a, a_read_at, b_read_at, pinned_message_id FROM conversations WHERE user_a = ? OR user_b = ?', [$me, $me]) as $c) {
-    $isA = (int)$c['user_a'] === $me;
-    $pin = !empty($c['pinned_message_id']) ? (int)$c['pinned_message_id'] : 0;
-    $o[] = ['id' => (int)$c['id'], 'rd' => ms($isA ? $c['b_read_at'] : $c['a_read_at']), 'pin' => $pin ?: null];
-  }
-  return $o;
-}
-function h_chat_messages(array $in) {
-  $u = need_user(); $me = (int)$u['id']; $c = conv_of((int)($in['id'] ?? 0), $u);
-  $lim = max(1, min(200, (int)($in['limit'] ?? 100))); $before = (int)($in['beforeId'] ?? 0);
-  $dcol = conv_del_col($c, $me);
-  $rs = $before ? rows("SELECT * FROM messages WHERE conversation_id = ? AND $dcol = 0 AND id < ? ORDER BY id DESC LIMIT $lim", [$c['id'], $before])
-                : rows("SELECT * FROM messages WHERE conversation_id = ? AND $dcol = 0 ORDER BY id DESC LIMIT $lim", [$c['id']]);
-  return hydrate_msgs(array_reverse($rs), $me);
-}
-function can_post(array $c, array $u): void {
-  can_talk($u, conv_other($c, $u));
-  if (blocked_pair((int)$u['id'], conv_other($c, $u))) jerr('No puedes escribir a esta persona', 403);
-}
-/** Una cuenta sin aprobar solo puede conversar con el equipo de Easify Go (por si le piden datos para aprobarla). */
-function can_talk(array $u, int $other): void {
-  if (!acc_ok($u) && !is_admin_id($other)) need_active();
-}
-function valid_reply_id(array $c, array $u, int $replyTo): ?int {
-  if ($replyTo <= 0) return null;
-  $dcol = conv_del_col($c, (int)$u['id']);
-  $rm = row("SELECT id, deleted_at FROM messages WHERE id = ? AND conversation_id = ? AND $dcol = 0", [$replyTo, $c['id']]);
-  return ($rm && empty($rm['deleted_at'])) ? (int)$rm['id'] : null;
-}
-function after_message(array $c, array $u, int $mid, string $preview): void {
-  $col = (int)$c['user_a'] === (int)$u['id'] ? 'a_read_at' : 'b_read_at';
-  q("UPDATE conversations SET last_message_at = CURRENT_TIMESTAMP(3), $col = CURRENT_TIMESTAMP(3) WHERE id = ?", [$c['id']]);
-  notify(conv_other($c, $u), $u['role'] === 'admin' ? $u['name'] . ' · Administrador' : $u['name'], $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);
-}
-function h_chat_send(array $in) {
-  $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u); can_post($c, $u);
-  $t = s($in, 'text', 2000); if ($t === '') jerr('Escribe un mensaje');
-  $rp = valid_reply_id($c, $u, (int)($in['replyTo'] ?? 0));
-  $fw = !empty($in['forwarded']) ? 1 : 0;
-  rate_limit('msg|' . $u['id'], 40, 1);
-  q('INSERT INTO messages (conversation_id, sender_id, body, reply_to_id, forwarded) VALUES (?,?,?,?,?)', [$c['id'], $u['id'], $t, $rp, $fw]);
-  $id = (int)db()->lastInsertId(); after_message($c, $u, $id, $t);
-  return $id;
-}
-function h_chat_sendImage(array $in) {
-  $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u); can_post($c, $u);
-  $rp = valid_reply_id($c, $u, (int)($in['replyTo'] ?? 0));
-  $fw = !empty($in['forwarded']) ? 1 : 0;
-  rate_limit('msg|' . $u['id'], 40, 1);
-  $path = save_image((string)($in['file'] ?? ''), 'chat', (string)$c['id']);
-  try { q('INSERT INTO messages (conversation_id, sender_id, image, reply_to_id, forwarded) VALUES (?,?,?,?,?)', [$c['id'], $u['id'], $path, $rp, $fw]); }
-  catch (Throwable $e) { rm_file('chat', $path); throw $e; }
-  $id = (int)db()->lastInsertId(); after_message($c, $u, $id, '📷 Te envió una imagen');
-  return $id;
-}
-/** Edita el texto de un mensaje propio no eliminado. */
-function h_chat_edit(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id']; $mid = (int)($in['id'] ?? 0);
-  $t = s($in, 'text', 2000); if ($t === '') jerr('El mensaje no puede quedar vacío');
-  $m = row('SELECT * FROM messages WHERE id = ?', [$mid]);
-  if (!$m) jerr('Mensaje no encontrado', 404);
-  $c = conv_of((int)$m['conversation_id'], $u);
-  if ((int)$m['sender_id'] !== $me) jerr('Solo puedes editar tus propios mensajes', 403);
-  if (!empty($m['deleted_at']) || !empty($m[conv_del_col($c, $me)])) jerr('No se puede editar un mensaje eliminado');
-  if (!empty($m['image']) && ($m['body'] === null || $m['body'] === '')) jerr('Las fotos sin texto no se pueden editar');
-  can_post($c, $u);
-  q('UPDATE messages SET body = ?, edited_at = CURRENT_TIMESTAMP(3), updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [$t, $mid]);
-  $ed = row('SELECT edited_at FROM messages WHERE id = ?', [$mid]);
-  return ['id' => $mid, 't' => $t, 'ed' => ms($ed['edited_at'] ?? null)];
-}
-/** Elimina uno o varios mensajes «para mí» o «para todos». */
-function h_chat_delete(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id'];
-  $mode = ($in['mode'] ?? 'me') === 'all' ? 'all' : 'me';
-  $rawIds = is_array($in['ids'] ?? null) ? $in['ids'] : (isset($in['id']) ? [$in['id']] : []);
-  $ids = array_values(array_unique(array_filter(array_map('intval', $rawIds), fn($i) => $i > 0)));
-  $ids = array_slice($ids, 0, 100);
-  if (!$ids) jerr('Selecciona al menos un mensaje');
-  $ms = rows('SELECT * FROM messages WHERE id IN (' . in_list($ids) . ')', $ids);
-  if (!$ms) jerr('Mensaje no encontrado', 404);
-  $convs = [];
-  foreach ($ms as $m) {
-    $cid = (int)$m['conversation_id'];
-    if (!isset($convs[$cid])) $convs[$cid] = conv_of($cid, $u);
-    if ($mode === 'all') {
-      if ((int)$m['sender_id'] !== $me) jerr('Solo puedes eliminar para todos los mensajes que enviaste tú', 403);
-      if (!empty($m['deleted_at'])) continue;
-    }
-  }
-  $done = [];
-  foreach ($ms as $m) {
-    $mid = (int)$m['id'];
-    $c = $convs[(int)$m['conversation_id']];
-    if ($mode === 'all') {
-      if (!empty($m['image'])) rm_file('chat', $m['image']);
-      q('UPDATE messages SET body = NULL, image = NULL, reply_to_id = NULL, forwarded = 0, deleted_at = CURRENT_TIMESTAMP(3), updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [$mid]);
-      q('DELETE FROM message_reactions WHERE message_id = ?', [$mid]);
-      q('DELETE FROM message_stars WHERE message_id = ?', [$mid]);
-      if ((int)($c['pinned_message_id'] ?? 0) === $mid) {
-        q('UPDATE conversations SET pinned_message_id = NULL, pinned_by = NULL, pinned_at = NULL WHERE id = ?', [$c['id']]);
-      }
-      $done[] = $mid;
-    } else {
-      $dcol = conv_del_col($c, $me);
-      q("UPDATE messages SET $dcol = 1 WHERE id = ?", [$mid]);
-      q('DELETE FROM message_stars WHERE user_id = ? AND message_id = ?', [$me, $mid]);
-      $done[] = $mid;
-    }
-  }
-  return ['ids' => $done, 'mode' => $mode];
-}
-/** Agrega, cambia o quita la reacción con emoji de un participante sobre un mensaje. */
-function h_chat_react(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id']; $mid = (int)($in['id'] ?? 0);
-  $emoji = trim((string)($in['emoji'] ?? ''));
-  $m = row('SELECT * FROM messages WHERE id = ?', [$mid]);
-  if (!$m) jerr('Mensaje no encontrado', 404);
-  $c = conv_of((int)$m['conversation_id'], $u);
-  if (!empty($m['deleted_at']) || !empty($m[conv_del_col($c, $me)])) jerr('No puedes reaccionar a un mensaje eliminado');
-  if ($emoji === '') {
-    q('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?', [$mid, $me]);
-  } else {
-    if (!in_array($emoji, CHAT_REACT_EMOJIS, true)) jerr('Emoji no disponible');
-    $cur = val('SELECT emoji FROM message_reactions WHERE message_id = ? AND user_id = ?', [$mid, $me]);
-    if ($cur === $emoji) {
-      q('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?', [$mid, $me]);
-    } else {
-      q('INSERT INTO message_reactions (message_id, user_id, emoji) VALUES (?,?,?) ON DUPLICATE KEY UPDATE emoji = VALUES(emoji), created_at = CURRENT_TIMESTAMP(3)', [$mid, $me, $emoji]);
-    }
-  }
-  q('UPDATE messages SET updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [$mid]);
-  $rx = [];
-  foreach (rows('SELECT user_id, emoji FROM message_reactions WHERE message_id = ? ORDER BY created_at', [$mid]) as $r) {
-    $rx[] = ['u' => (int)$r['user_id'], 'e' => (string)$r['emoji']];
-  }
-  return ['id' => $mid, 'rx' => $rx];
-}
-/** Marca o desmarca uno o varios mensajes como destacados (privado para el usuario actual). */
-function h_chat_star(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id'];
-  $rawIds = is_array($in['ids'] ?? null) ? $in['ids'] : (isset($in['id']) ? [$in['id']] : []);
-  $ids = array_values(array_unique(array_filter(array_map('intval', $rawIds), fn($i) => $i > 0)));
-  $ids = array_slice($ids, 0, 100);
-  if (!$ids) jerr('Selecciona al menos un mensaje');
-  $ms = rows('SELECT * FROM messages WHERE id IN (' . in_list($ids) . ')', $ids);
-  if (!$ms) jerr('Mensaje no encontrado', 404);
-  $convs = [];
-  foreach ($ms as $m) {
-    $cid = (int)$m['conversation_id'];
-    if (!isset($convs[$cid])) $convs[$cid] = conv_of($cid, $u);
-  }
-  $star = array_key_exists('star', $in) ? !empty($in['star']) : null;
-  $res = [];
-  foreach ($ms as $m) {
-    $mid = (int)$m['id'];
-    $c = $convs[(int)$m['conversation_id']];
-    if (!empty($m['deleted_at']) || !empty($m[conv_del_col($c, $me)])) continue;
-    $has = (bool)val('SELECT 1 FROM message_stars WHERE user_id = ? AND message_id = ?', [$me, $mid]);
-    $next = $star === null ? !$has : $star;
-    if ($next && !$has) q('INSERT IGNORE INTO message_stars (user_id, message_id) VALUES (?,?)', [$me, $mid]);
-    elseif (!$next && $has) q('DELETE FROM message_stars WHERE user_id = ? AND message_id = ?', [$me, $mid]);
-    $res[$mid] = $next ? 1 : 0;
-  }
-  return ['stars' => $res];
-}
-/** Fija o desfija un mensaje en la conversación (id de conversación + messageId, o 0/null para desfijar). */
-function h_chat_pin(array $in) {
-  $u = need_user(); $me = (int)$u['id'];
-  $c = conv_of((int)($in['id'] ?? 0), $u);
-  $mid = !empty($in['messageId']) ? (int)$in['messageId'] : 0;
-  if ($mid > 0) {
-    $m = row('SELECT * FROM messages WHERE id = ? AND conversation_id = ?', [$mid, $c['id']]);
-    if (!$m || !empty($m['deleted_at']) || !empty($m[conv_del_col($c, $me)])) jerr('No se puede fijar ese mensaje');
-    q('UPDATE conversations SET pinned_message_id = ?, pinned_by = ?, pinned_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [$mid, $me, $c['id']]);
-    return ['id' => (int)$c['id'], 'pin' => $mid];
-  }
-  q('UPDATE conversations SET pinned_message_id = NULL, pinned_by = NULL, pinned_at = NULL WHERE id = ?', [$c['id']]);
-  return ['id' => (int)$c['id'], 'pin' => null];
-}
-/** Reenvía uno o varios mensajes existentes hacia una o varias conversaciones del usuario. */
-function h_chat_forward(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id'];
-  $mids = array_values(array_unique(array_filter(array_map('intval', is_array($in['messageIds'] ?? null) ? $in['messageIds'] : []), fn($i) => $i > 0)));
-  $tids = array_values(array_unique(array_filter(array_map('intval', is_array($in['targetConvIds'] ?? null) ? $in['targetConvIds'] : []), fn($i) => $i > 0)));
-  if (!$mids) jerr('Selecciona al menos un mensaje para reenviar');
-  if (!$tids) jerr('Elige al menos una conversación de destino');
-  if (count($mids) > 30 || count($tids) > 15) jerr('Demasiados elementos a la vez');
-  rate_limit('msg|' . $me, 40, 1);
-
-  $srcRows = rows('SELECT * FROM messages WHERE id IN (' . in_list($mids) . ') ORDER BY id', $mids);
-  if (!$srcRows) jerr('Mensajes no encontrados', 404);
-  $srcConvs = [];
-  $validSrc = [];
-  foreach ($srcRows as $m) {
-    $cid = (int)$m['conversation_id'];
-    if (!isset($srcConvs[$cid])) $srcConvs[$cid] = conv_of($cid, $u);
-    $c = $srcConvs[$cid];
-    if (!empty($m['deleted_at']) || !empty($m[conv_del_col($c, $me)])) continue;
-    if (($m['body'] === null || $m['body'] === '') && empty($m['image'])) continue;
-    $validSrc[] = $m;
-  }
-  if (!$validSrc) jerr('No hay mensajes válidos para reenviar');
-
-  $targets = [];
-  foreach ($tids as $tcid) {
-    $tc = conv_of($tcid, $u);
-    can_post($tc, $u);
-    $targets[] = $tc;
-  }
-
-  $sent = [];
-  foreach ($targets as $tc) {
-    $tcid = (int)$tc['id'];
-    $newIds = [];
-    $lastPreview = '';
-    foreach ($validSrc as $m) {
-      $body = ($m['body'] !== null && $m['body'] !== '') ? (string)$m['body'] : null;
-      $imgPath = !empty($m['image']) ? copy_chat_image((string)$m['image'], $tcid) : null;
-      q('INSERT INTO messages (conversation_id, sender_id, body, image, forwarded) VALUES (?,?,?,?,1)', [$tcid, $me, $body, $imgPath]);
-      $nid = (int)db()->lastInsertId();
-      $newIds[] = $nid;
-      $lastPreview = $body !== null ? $body : '📷 Te reenvió una imagen';
-    }
-    if ($newIds) {
-      after_message($tc, $u, end($newIds), $lastPreview);
-      $newRows = rows('SELECT * FROM messages WHERE id IN (' . in_list($newIds) . ') ORDER BY id', $newIds);
-      $sent[$tcid] = hydrate_msgs($newRows, $me);
-    }
-  }
-  return ['sent' => $sent];
-}
-/** Detalle completo de un mensaje (fecha exacta de envío, edición, lectura/visto y reacciones). */
-function h_chat_info(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id']; $mid = (int)($in['id'] ?? 0);
-  $m = row('SELECT * FROM messages WHERE id = ?', [$mid]);
-  if (!$m) jerr('Mensaje no encontrado', 404);
-  $c = conv_of((int)$m['conversation_id'], $u);
-  if (!empty($m[conv_del_col($c, $me)])) jerr('Mensaje no encontrado', 404);
-  $otherId = conv_other($c, $u);
-  $otherReadAt = (int)$c['user_a'] === $otherId ? $c['a_read_at'] : $c['b_read_at'];
-  $myReadAt    = (int)$c['user_a'] === $me ? $c['a_read_at'] : $c['b_read_at'];
-  $sentTs = ms($m['created_at']);
-  $mine = (int)$m['sender_id'] === $me;
-  $readTs = $mine ? ms($otherReadAt) : ms($myReadAt);
-  $seenAt = ($readTs >= $sentTs) ? $readTs : 0;
-  $rx = [];
-  foreach (rows('SELECT r.user_id, r.emoji, r.created_at, u.name FROM message_reactions r JOIN users u ON u.id = r.user_id WHERE r.message_id = ? ORDER BY r.created_at', [$mid]) as $r) {
-    $rx[] = ['u' => (int)$r['user_id'], 'name' => (string)$r['name'], 'e' => (string)$r['emoji'], 'ts' => ms($r['created_at'])];
-  }
-  return [
-    'id'        => $mid,
-    'mine'      => $mine,
-    'sentTs'    => $sentTs,
-    'editedTs'  => !empty($m['edited_at']) ? ms($m['edited_at']) : 0,
-    'seenTs'    => $seenAt,
-    'forwarded' => !empty($m['forwarded']),
-    'starred'   => (bool)val('SELECT 1 FROM message_stars WHERE user_id = ? AND message_id = ?', [$me, $mid]),
-    'pinned'    => (int)($c['pinned_message_id'] ?? 0) === $mid,
-    'reactions' => $rx,
-  ];
-}
-function h_chat_markRead(array $in) {
-  $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u);
-  $col = (int)$c['user_a'] === (int)$u['id'] ? 'a_read_at' : 'b_read_at';
-  q("UPDATE conversations SET $col = CURRENT_TIMESTAMP(3) WHERE id = ?", [$c['id']]); return true;
-}
-/** Reemplaza al "tiempo real": el navegador pregunta cada pocos segundos por mensajes nuevos (id > since) y cambios (updated_at > usince). */
-function h_chat_poll(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $me = (int)$u['id']; $since = (int)($in['since'] ?? 0);
-  $nowRow = row("SELECT COALESCE(MAX(m.id), 0) mx, DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%d %H:%i:%s.%f') ut FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_a = ? OR c.user_b = ?", [$me, $me]);
-  $nowMs = ms(substr((string)($nowRow['ut'] ?? ''), 0, 23)) ?: (int)round(microtime(true) * 1000);
-  if (!array_key_exists('since', $in) || $in['since'] === null) {
-    return ['last' => (int)($nowRow['mx'] ?? 0), 'ulast' => $nowMs, 'items' => [], 'updates' => [], 'reads' => chat_reads($me)];
-  }
-  $rs = rows('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
-              WHERE (c.user_a = ? OR c.user_b = ?) AND m.id > ? AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
-              ORDER BY m.id LIMIT 100', [$me, $me, $since, $me]);
-  $last = $since;
-  $hyd = hydrate_msgs($rs, $me);
-  $items = [];
-  foreach ($rs as $idx => $m) {
-    $last = max($last, (int)$m['id']);
-    $items[] = $hyd[$idx] + ['conversation_id' => (int)$m['conversation_id']];
-  }
-  $usince = (int)($in['usince'] ?? 0);
-  $updates = [];
-  if ($usince > 0) {
-    $uDt = gmdate('Y-m-d H:i:s', intdiv($usince, 1000)) . '.' . sprintf('%03d', $usince % 1000);
-    $urs = rows('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
-                 WHERE (c.user_a = ? OR c.user_b = ?) AND m.id <= ? AND m.updated_at IS NOT NULL AND m.updated_at > ?
-                   AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
-                 ORDER BY m.updated_at LIMIT 100', [$me, $me, $since, $uDt, $me]);
-    $uhyd = hydrate_msgs($urs, $me);
-    foreach ($urs as $idx => $m) {
-      $updates[] = $uhyd[$idx] + ['conversation_id' => (int)$m['conversation_id']];
-    }
-  }
-  return ['last' => $last, 'ulast' => $nowMs, 'items' => $items, 'updates' => $updates, 'reads' => chat_reads($me)];
-}
-
-/* =============================================================== CALIFICACIONES (anónimas) */
-function can_rate_user(array $u, int $to): bool {
-  $me = (int)$u['id'];
-  if ($to === $me || !val('SELECT 1 FROM users WHERE id = ?', [$to]) || is_admin_id($to)) return false;
-  return (bool)val('SELECT 1 FROM conversations c JOIN messages m ON m.conversation_id = c.id
-                    WHERE ((c.user_a = ? AND c.user_b = ?) OR (c.user_b = ? AND c.user_a = ?)) AND m.sender_id = ? LIMIT 1', [$me, $to, $me, $to, $me]);
-}
-function h_ratings_forUser(array $in) {
-  $u = me(); $me = $u ? (int)$u['id'] : 0;
-  return array_map(fn($r) => ['id' => (int)$r['id'], 'n' => (int)$r['stars'], 't' => $r['comment'] ?? '', 'ts' => ms($r['created_at']), 'mine' => (int)$r['from_user'] === $me],
-    rows('SELECT id, stars, comment, created_at, from_user FROM ratings WHERE to_user = ? ORDER BY id DESC', [(int)($in['id'] ?? 0)]));   // from_user solo se usa para "mine"; NO sale al cliente
-}
-function h_ratings_stats(array $in) { $r = row('SELECT COUNT(*) n, AVG(stars) a FROM ratings WHERE to_user = ?', [(int)($in['id'] ?? 0)]); return ['n' => (int)$r['n'], 'a' => round((float)$r['a'], 2)]; }
-function h_ratings_canRate(array $in) { return can_rate_user(need_user(), (int)($in['id'] ?? 0)); }
-function h_ratings_rate(array $in) {
-  $u = need_active(); $to = (int)($in['to'] ?? 0); $st = (int)($in['stars'] ?? 0);
-  if ($st < 1 || $st > 5) jerr('Elige de 1 a 5 estrellas');
-  if (!can_rate_user($u, $to)) jerr('Solo puedes calificar a quien hayas contactado por el chat', 403);
-  q('INSERT INTO ratings (to_user, from_user, stars, comment) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE stars = VALUES(stars), comment = VALUES(comment)', [$to, $u['id'], $st, s($in, 'comment', 280) ?: null]);
-  return true;
-}
-function h_ratings_remove(array $in) {
-  $u = need_user(); q('DELETE FROM ratings WHERE id = ? AND (from_user = ? OR ?)', [(int)($in['id'] ?? 0), $u['id'], $u['role'] === 'admin' ? 1 : 0]); return true;
-}
-
-/* =============================================================== REPORTES */
-function h_reports_create(array $in) {
-  ensure_chat_schema();
-  $u = need_user(); $t = s($in, 'type', 4); $target = (int)($in['target'] ?? 0);
-  $reason = s($in, 'reason', 120); $detail = s($in, 'detail', 400);
-  if (!in_array($t, ['ad', 'user', 'app', 'msg'], true)) jerr('Tipo de reporte no válido');
-  if ($reason === '') jerr('Elige un motivo');
-  if (mb_strlen($detail) < 10) jerr('Cuéntanos un poco más (mínimo 10 letras)');
-  if ($u['role'] !== 'admin') rate_limit('rep|' . $u['id'], 8, 60);
-  $lid = null; $tu = null; $mid = null; $owner = null;
-  if ($t === 'ad') { $l = row('SELECT * FROM listings WHERE id = ?', [$target]); if (!$l || !listing_visible($l)) jerr('Anuncio no encontrado', 404); $lid = $target; $owner = (int)$l['user_id']; }
-  if ($t === 'user') { if (!val('SELECT 1 FROM users WHERE id = ?', [$target])) jerr('Usuario no encontrado', 404); $tu = $target; $owner = $target; }
-  if ($t === 'msg') {
-    $m = row('SELECT * FROM messages WHERE id = ?', [$target]);
-    if (!$m) jerr('Mensaje no encontrado', 404);
-    conv_of((int)$m['conversation_id'], $u);
-    if ((int)$m['sender_id'] === (int)$u['id']) jerr('No puedes reportar tu propio mensaje');
-    $mid = (int)$m['id']; $tu = (int)$m['sender_id']; $owner = $tu;
-    $snip = !empty($m['deleted_at']) ? '[mensaje eliminado]' : (trim((string)($m['body'] ?? '')) !== '' ? '«' . mb_substr(trim((string)$m['body']), 0, 110) . '»' : (!empty($m['image']) ? '[imagen enviada en el chat]' : '[mensaje]'));
-    $detail = mb_substr($detail . "\n— Mensaje #" . $mid . ': ' . $snip, 0, 400);
-  }
-  q('INSERT INTO reports (type, target_listing_id, target_user_id, target_message_id, owner_id, reporter_id, reason, detail) VALUES (?,?,?,?,?,?,?,?)', [$t, $lid, $tu, $mid, $owner, $u['id'], $reason, $detail]);
-  notify_admins('Nuevo reporte', $reason, ['tab' => 'admin']);
-  return true;
-}
-function h_reports_list(array $in) {
-  need_admin(); $rs = rows('SELECT * FROM reports ORDER BY created_at DESC');
-  $ids = array_values(array_unique(array_filter(array_merge(array_column($rs, 'reporter_id'), array_column($rs, 'owner_id')))));
-  $nm = []; if ($ids) foreach (rows('SELECT id, name FROM users WHERE id IN (' . in_list($ids) . ')', $ids) as $x) $nm[(int)$x['id']] = $x['name'];
-  return array_map(fn($r) => $r + ['reporterName' => $nm[(int)$r['reporter_id']] ?? 'Usuario', 'ownerName' => $nm[(int)$r['owner_id']] ?? '', 'ts' => ms($r['created_at'])], $rs);
-}
-function h_reports_setDone(array $in) {
-  need_admin(); $id = (int)($in['id'] ?? 0); $done = !empty($in['done']); $r = row('SELECT * FROM reports WHERE id = ?', [$id]);
-  if (!$r) jerr('Reporte no encontrado', 404);
-  if (($r['status'] === 'done') === $done) return true;
-  q('UPDATE reports SET status = ?, resolved_by = ?, resolved_at = ? WHERE id = ?', [$done ? 'done' : 'open', $done ? me()['id'] : null, $done ? now() : null, $id]);
-  if ($done) notify($r['reporter_id'] ? (int)$r['reporter_id'] : null, 'Reporte revisado', 'Un administrador revisó tu reporte. Gracias por ayudar a mantener Easify Go seguro.', ['tab' => 'profile']);
-  log_act('rep', ($done ? 'Resolvió' : 'Reabrió') . ' un reporte');
-  return true;
-}
-function h_reports_openCount(array $in) { need_admin(); return (int)val("SELECT COUNT(*) FROM reports WHERE status = 'open'"); }
-
-/* =============================================================== AVISOS Y PUBLICIDAD */
-function m_notice(array $a): array { return ['id' => (int)$a['id'], 't' => $a['title'], 'm' => $a['message'], 'ts' => ms($a['created_at']), 'exp' => ms($a['expires_at'])]; }
-function m_ad(array $a): array {
-  $ph = json_arr($a['photos']);
-  return ['id' => (int)$a['id'], 't' => $a['title'], 'm' => $a['short_text'] ?? '', 'd' => $a['description'] ?? '', 'addr' => $a['address'] ?? '', 'c' => $a['whatsapp'] ?? '',
-          'f' => $a['fallback_idx'], 'on' => (bool)$a['active'], 'v' => (int)$a['view_count'], 'exp' => ms($a['expires_at']), 'ph' => array_map(fn($p) => img_url('ad', $p), $ph), 'phPaths' => $ph];
-}
-function h_content_announcements(array $in) { return array_map('m_notice', rows('SELECT * FROM announcements WHERE expires_at IS NULL OR expires_at > ? ORDER BY created_at DESC', [now()])); }
-function h_content_announcementsAll(array $in) { need_admin(); return array_map('m_notice', rows('SELECT * FROM announcements ORDER BY created_at DESC')); }
-function h_content_addAnnouncement(array $in) {
-  $a = need_admin(); $t = s($in, 't', 120); $m = s($in, 'm', 600);
-  if ($t === '' || $m === '') jerr('Escribe el título y el mensaje');
-  q('INSERT INTO announcements (title, message, expires_at, created_by) VALUES (?,?,?,?)', [$t, $m, in_days((int)($in['days'] ?? 0)), $a['id']]);
-  notify_all_users($t, $m, ['tab' => 'home']);
-  return true;
-}
-function h_content_removeAnnouncement(array $in) { need_admin(); q('DELETE FROM announcements WHERE id = ?', [(int)($in['id'] ?? 0)]); return true; }
-function h_content_renew(array $in) {
-  need_admin(); $tb = s($in, 'table', 4) === 'ad' ? 'ads' : 'announcements'; $id = (int)($in['id'] ?? 0); $days = max(1, min(365, (int)($in['days'] ?? 7)));
-  $cur = val("SELECT expires_at FROM $tb WHERE id = ?", [$id]); $base = max(time(), $cur ? (int)strtotime($cur . ' UTC') : 0);
-  q("UPDATE $tb SET expires_at = ? WHERE id = ?", [gmdate('Y-m-d H:i:s', $base + $days * 86400), $id]); return true;
-}
-function h_content_ads(array $in) {
-  $u = me(); $all = !empty($in['all']) && $u && $u['role'] === 'admin';
-  return array_map('m_ad', $all ? rows('SELECT * FROM ads ORDER BY created_at DESC') : rows('SELECT * FROM ads WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC', [now()]));
-}
-function h_content_bumpAd(array $in) { q('UPDATE ads SET view_count = view_count + 1 WHERE id = ?', [(int)($in['id'] ?? 0)]); return true; }
-function h_content_addAd(array $in) {
-  $a = need_admin(); $t = s($in, 't', 40); if ($t === '') jerr('Escribe el nombre del negocio');
-  $raw = array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, 15);
-  if (count($raw) < 4) jerr('Agrega entre 4 y 15 fotos del negocio');
-  $paths = []; foreach ($raw as $d) $paths[] = save_image((string)$d, 'ad');
-  q('INSERT INTO ads (title, short_text, description, address, whatsapp, photos, expires_at, created_by) VALUES (?,?,?,?,?,?,?,?)',
-    [$t, s($in, 'm', 80) ?: null, s($in, 'd', 500) ?: null, s($in, 'addr', 80) ?: null, s($in, 'c', 30) ?: null, json_encode($paths), in_days((int)($in['days'] ?? 0)), $a['id']]);
-  return (int)db()->lastInsertId();
-}
-function h_content_setAdActive(array $in) { need_admin(); q('UPDATE ads SET active = ? WHERE id = ?', [empty($in['on']) ? 0 : 1, (int)($in['id'] ?? 0)]); return true; }
-function h_content_removeAd(array $in) {
-  need_admin(); $r = row('SELECT photos FROM ads WHERE id = ?', [(int)($in['id'] ?? 0)]);
-  if ($r) { q('DELETE FROM ads WHERE id = ?', [(int)$in['id']]); rm_files('ad', json_arr($r['photos'])); } return true;
-}
-
-/* =============================================================== RESEÑAS DE LA APP */
-function h_reviews_nextPending(array $in) {
-  $u = need_user();
-  $r = rows('SELECT c.* FROM review_campaigns c WHERE c.active = 1 AND NOT EXISTS (SELECT 1 FROM review_responses r WHERE r.campaign_id = c.id AND r.user_id = ?) ORDER BY c.created_at DESC', [$u['id']]);
-  return $r ? ['id' => (int)$r[0]['id'], 't' => $r[0]['question'], 'sec' => (int)$r[0]['seconds'], 'others' => array_map(fn($x) => (int)$x['id'], array_slice($r, 1))] : null;
-}
-function h_reviews_markShown(array $in) {
-  $u = need_user(); $cid = (int)($in['id'] ?? 0); if (!val('SELECT 1 FROM review_campaigns WHERE id = ?', [$cid])) return false;
-  q('INSERT IGNORE INTO review_responses (campaign_id, user_id, status) VALUES (?,?,?)', [$cid, $u['id'], in_array($in['status'] ?? '', ['skip', 'miss'], true) ? $in['status'] : 'skip']); return true;
-}
-function h_reviews_answer(array $in) {
-  $u = need_user(); $cid = (int)($in['id'] ?? 0); $st = (int)($in['stars'] ?? 0);
-  if ($st < 1 || $st > 5) jerr('Elige de 1 a 5 estrellas');
-  if (!val('SELECT 1 FROM review_campaigns WHERE id = ?', [$cid])) jerr('Reseña no encontrada', 404);
-  q("INSERT INTO review_responses (campaign_id, user_id, status, stars, comment) VALUES (?,?, 'done', ?, ?) ON DUPLICATE KEY UPDATE status = 'done', stars = VALUES(stars), comment = VALUES(comment)", [$cid, $u['id'], $st, s($in, 'comment', 300) ?: null]);
-  return true;
-}
-function h_reviews_add(array $in) {
-  $a = need_admin(); $qn = s($in, 'question', 90); if ($qn === '') jerr('Escribe la pregunta');
-  $sec = in_array((int)($in['seconds'] ?? 5), [5, 8, 10, 15, 30, 60], true) ? (int)$in['seconds'] : 5;
-  q('INSERT INTO review_campaigns (question, seconds, created_by) VALUES (?,?,?)', [$qn, $sec, $a['id']]);
-  notify_all_users('Tu opinión nos importa', $qn, ['tab' => 'home']); return true;
-}
-function h_reviews_setActive(array $in) { need_admin(); q('UPDATE review_campaigns SET active = ? WHERE id = ?', [empty($in['on']) ? 0 : 1, (int)($in['id'] ?? 0)]); return true; }
-function h_reviews_remove(array $in) { need_admin(); q('DELETE FROM review_campaigns WHERE id = ?', [(int)($in['id'] ?? 0)]); return true; }
-/** Respuestas ANÓNIMAS: la consulta nunca trae user_id. */
-function h_reviews_results(array $in) {
-  need_admin(); $cs = rows('SELECT * FROM review_campaigns ORDER BY created_at DESC');
-  $rs = rows('SELECT campaign_id, status, stars, comment, created_at FROM review_responses ORDER BY created_at DESC');
-  return array_map(function ($c) use ($rs) {
-    $mine = array_filter($rs, fn($r) => (int)$r['campaign_id'] === (int)$c['id']);
-    $done = array_values(array_filter($mine, fn($r) => $r['status'] === 'done'));
-    return ['id' => (int)$c['id'], 't' => $c['question'], 'sec' => (int)$c['seconds'], 'on' => (bool)$c['active'], 'dts' => ms($c['created_at']),
-            'shown' => count(array_filter($mine, fn($r) => in_array($r['status'], ['done', 'skip'], true))),
-            'answers' => array_map(fn($r) => ['n' => (int)$r['stars'], 't' => $r['comment'] ?? '', 'dts' => ms($r['created_at'])], $done),
-            'avg' => $done ? array_sum(array_map(fn($r) => (int)$r['stars'], $done)) / count($done) : 0];
-  }, $cs);
-}
-
-/* =============================================================== NOTIFICACIONES */
-function h_notifications_pending(array $in) {
-  return array_map(fn($n) => ['id' => (int)$n['id'], 'to' => (int)$n['user_id'], 't' => $n['title'], 'm' => $n['body'] ?? '', 'ts' => ms($n['created_at']), 'data' => json_decode((string)$n['data'], true) ?: new stdClass()],
-    rows('SELECT * FROM notifications WHERE user_id = ? AND delivered = 0 ORDER BY id LIMIT 100', [need_user()['id']]));
-}
-function h_notifications_markDelivered(array $in) {
-  $u = need_user();   // primero la sesión: ninguna acción privada responde sin ella, aunque no haya nada que marcar
-  $ids = array_values(array_filter(array_map('intval', is_array($in['ids'] ?? null) ? $in['ids'] : []))); if (!$ids) return true;
-  q('UPDATE notifications SET delivered = 1 WHERE user_id = ? AND id IN (' . in_list($ids) . ')', array_merge([$u['id']], $ids)); return true;
-}
-function h_notifications_savePush(array $in) {
-  $u = need_user(); $sub = $in['sub'] ?? null;
-  if (!is_array($sub) || !is_string($sub['endpoint'] ?? null) || !push_endpoint_ok($sub['endpoint']) || !push_keys_ok($sub)) jerr('Suscripción no válida');
-  $clean = ['endpoint' => $sub['endpoint'], 'keys' => ['p256dh' => $sub['keys']['p256dh'], 'auth' => $sub['keys']['auth']]];
-  q('INSERT INTO push_subscriptions (user_id, endpoint_hash, subscription) VALUES (?,?,?) ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), subscription = VALUES(subscription)',
-    [$u['id'], hash('sha256', $sub['endpoint']), json_encode($clean)]);
-  // un máximo de dispositivos por persona: se conservan los más recientes
-  q('DELETE FROM push_subscriptions WHERE user_id = ? AND id NOT IN (SELECT id FROM (SELECT id FROM push_subscriptions WHERE user_id = ? ORDER BY id DESC LIMIT ' . PUSH_MAX_SUBS_PER_USER . ') t)', [$u['id'], $u['id']]);
-  return true;
-}
-/** notifications.removePush — al cerrar sesión: ese dispositivo deja de recibir avisos de esta cuenta. */
-function h_notifications_removePush(array $in) {
-  $u = need_user(); $ep = $in['endpoint'] ?? '';
-  if (is_string($ep) && $ep !== '') q('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint_hash = ?', [$u['id'], hash('sha256', $ep)]);
+function h_listings_decide(array $in) {
+  $a = need_admin(); $st = s($in, 'status', 3);
+  if (!in_array($st, ['ok', 'rej'], true)) jerr('Estado no válido');
+  $r = row('SELECT * FROM listings WHERE id = ?', [(int)($in['id'] ?? 0)]);
+  if (!$r) jerr('Anuncio no encontrado', 404);
+  if ($r['status'] === $st) return true;
+  q('UPDATE listings SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?', [$st, $a['id'], now(), $r['id']]);
+  $ret = $st === 'rej' && !empty($in['retired']);   // retirado por un reporte (no por la revisión inicial)
+  if ($st === 'ok') notify((int)$r['user_id'], 'Anuncio aprobado', '«' . $r['title'] . '» ya está publicado en Easify Go.', ['tab' => 'profile']);
+  elseif ($ret) notify((int)$r['user_id'], 'Anuncio retirado', '«' . $r['title'] . '» fue retirado por el equipo de Easify Go.', ['tab' => 'profile']);
+  else notify((int)$r['user_id'], 'Anuncio rechazado', '«' . $r['title'] . '» no fue aprobado. Revisa tu anuncio y vuelve a enviarlo.', ['tab' => 'profile']);
+  log_act($st, ($ret ? 'Retiró' : ($st === 'ok' ? 'Aprobó' : 'Rechazó')) . ' el anuncio «' . $r['title'] . '»');
   return true;
 }
 
-/* =============================================================== VERIFICACIÓN DE VENDEDORES */
-function h_verification_request(array $in) {
-  $u = need_user(); $id = (int)$u['id'];
-  if ($u['role'] === 'admin') jerr('Los administradores no necesitan verificación');
-  need_seller();   // la insignia es de quien vende: primero debe estar aprobada la cuenta
-  if (in_array($u['vf'], ['pend', 'ok'], true)) jerr('Ya tienes una verificación en curso o aprobada');
-  rate_limit('vf|' . $id, 5, 60);
-  $doc = save_image((string)($in['doc'] ?? ''), 'vf', (string)$id);
-  try { $self = save_image((string)($in['selfie'] ?? ''), 'vf', (string)$id); } catch (Throwable $e) { rm_file('vf', $doc); throw $e; }
-  q("INSERT INTO verification_requests (user_id, doc_path, selfie_path) VALUES (?,?,?)", [$id, $doc, $self]);
-  q("UPDATE users SET vf = 'pend', vf_why = NULL WHERE id = ?", [$id]);
-  notify_admins('Solicitud de verificación', $u['name'] . ' envió sus fotos para verificar su cuenta', ['tab' => 'admin']);
+/* =============================================================== FAVORITOS */
+function h_favorites_ids(array $in) { return array_map('intval', array_column(rows('SELECT listing_id FROM favorites WHERE user_id = ?', [need_user()['id']]), 'listing_id')); }
+function h_favorites_add(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0); $r = row('SELECT * FROM listings WHERE id = ?', [$id]);
+  if (!$r || !listing_visible($r)) jerr('Anuncio no encontrado', 404);
+  if (q('INSERT IGNORE INTO favorites (user_id, listing_id) VALUES (?,?)', [$u['id'], $id])->rowCount()) q('UPDATE listings SET fav_count = fav_count + 1 WHERE id = ?', [$id]);
   return true;
 }
-function h_verification_pending(array $in) {
-  need_admin(); $out = [];
-  foreach (rows("SELECT r.*, u.* , r.id AS rid, r.created_at AS rts FROM verification_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pend' ORDER BY r.created_at") as $r) {
-    $out[] = ['id' => (int)$r['rid'], 'user' => m_user($r, true), 'vfDoc' => img_url('vf', $r['doc_path']), 'vfSelfie' => img_url('vf', $r['selfie_path']), 'vfTs' => ms($r['rts'])];   // las URLs exigen sesión de admin
-  }
-  return $out;
-}
-function h_verification_review(array $in) {
-  $a = need_admin(); $r = row("SELECT * FROM verification_requests WHERE id = ? AND status = 'pend'", [(int)($in['id'] ?? 0)]);
-  if (!$r) jerr('La solicitud ya no está pendiente');
-  $ok = !empty($in['ok']); $why = s($in, 'reason', 255);
-  if (!$ok && $why === '') jerr('Elige un motivo de rechazo');
-  q('UPDATE verification_requests SET status = ?, reason = ?, reviewed_by = ?, reviewed_at = ?, doc_path = NULL, selfie_path = NULL WHERE id = ?', [$ok ? 'ok' : 'rej', $ok ? null : $why, $a['id'], now(), $r['id']]);
-  q('UPDATE users SET vf = ?, vf_why = ? WHERE id = ?', [$ok ? 'ok' : 'rej', $ok ? null : $why, $r['user_id']]);
-  rm_file('vf', $r['doc_path']); rm_file('vf', $r['selfie_path']);          // las fotos de la cédula se borran al terminar
-  $name = (string)val('SELECT name FROM users WHERE id = ?', [$r['user_id']]);
-  notify((int)$r['user_id'], $ok ? '¡Cuenta verificada!' : 'Verificación no aprobada', $ok ? 'Tus anuncios ahora muestran la insignia de vendedor verificado.' : ($why ?: 'Puedes volver a intentarlo desde tu perfil.'), ['tab' => 'profile']);
-  log_act($ok ? 'vf' : 'vfr', ($ok ? 'Verificó a ' : 'Rechazó la verificación de ') . $name);
+function h_favorites_remove(array $in) {
+  $id = (int)($in['id'] ?? 0);
+  if (q('DELETE FROM favorites WHERE user_id = ? AND listing_id = ?', [need_user()['id'], $id])->rowCount()) q('UPDATE listings SET fav_count = GREATEST(fav_count - 1, 0) WHERE id = ?', [$id]);
   return true;
 }
-function h_verification_setVerified(array $in) {
-  need_admin(); $id = (int)($in['id'] ?? 0); $ok = !empty($in['ok']);
-  $u = row("SELECT * FROM users WHERE id = ? AND role = 'user'", [$id]); if (!$u) jerr('Usuario no encontrado', 404);
-  q('UPDATE users SET vf = ?, vf_why = NULL WHERE id = ?', [$ok ? 'ok' : 'none', $id]);
-  log_act($ok ? 'vf' : 'vfx', ($ok ? 'Verificó a ' : 'Quitó la verificación a ') . $u['name']);
-  if ($ok) notify($id, '¡Cuenta verificada!', 'Tus anuncios ahora muestran la insignia de vendedor verificado.', ['tab' => 'profile']);
-  return true;
-}
-function h_verification_pendingCount(array $in) { need_admin(); return (int)val("SELECT COUNT(*) FROM verification_requests WHERE status = 'pend'"); }
-
-/* =============================================================== ADMINISTRACIÓN */
-function h_admin_users(array $in) {
-  need_admin(); $cnt = []; foreach (rows('SELECT user_id, COUNT(*) n FROM listings GROUP BY user_id') as $x) $cnt[(int)$x['user_id']] = (int)$x['n'];
-  return array_map(fn($u) => m_user($u, true) + ['listings' => $cnt[(int)$u['id']] ?? 0], rows('SELECT * FROM users ORDER BY created_at'));
-}
-function h_admin_setBlocked(array $in) {
-  $a = need_admin(); $id = (int)($in['id'] ?? 0); $b = !empty($in['blocked']);
-  if ($id === (int)$a['id']) jerr('No puedes bloquearte a ti mismo');
-  $u = row("SELECT * FROM users WHERE id = ? AND role = 'user'", [$id]); if (!$u) jerr('Usuario no encontrado (los administradores no se bloquean)', 404);
-  q('UPDATE users SET blocked = ? WHERE id = ?', [$b ? 1 : 0, $id]);
-  log_act('blk', ($b ? 'Bloqueó' : 'Desbloqueó') . ' la cuenta de ' . $u['name']); return true;
-}
-/** Un administrador nuevo primero se registra como usuario normal; luego se promueve. */
-function h_admin_promote(array $in) {
-  $a = need_admin(); $id = (int)($in['id'] ?? 0);
-  pass_confirm($a, (string)($in['adminPass'] ?? ''));                         // dar permisos de administrador exige confirmar la contraseña propia
-  $u = row('SELECT * FROM users WHERE id = ?', [$id]); if (!$u) jerr('Usuario no encontrado', 404);
-  if ($u['role'] === 'admin') return true;
-  if ($u['blocked']) jerr('Esa cuenta está bloqueada. Desbloquéala antes de hacerla administradora.');
-  q("UPDATE users SET role = 'admin', vf = 'none', vf_why = NULL, acc_status = 'ok', acc_why = NULL WHERE id = ?", [$id]);
-  notify($id, 'Ahora eres administrador', 'Ya puedes entrar al panel de administración.', ['tab' => 'admin']);
-  log_act('adm', 'Creó un administrador: ' . $u['name']); return true;
-}
-function h_admin_activity(array $in) {
-  need_admin(); $lim = max(1, min(200, (int)($in['limit'] ?? 50)));
-  return array_map(fn($a) => ['id' => (int)$a['id'], 'by' => $a['actor_id'] ? (int)$a['actor_id'] : null, 'bn' => $a['actor_name'], 'k' => $a['kind'], 't' => $a['text'], 'ts' => ms($a['created_at'])],
-    rows("SELECT * FROM activity_log ORDER BY id DESC LIMIT $lim"));
-}
-function h_admin_metrics(array $in) { need_admin(); $o = []; foreach (rows('SELECT k, v FROM metrics') as $m) $o[$m['k']] = (int)$m['v']; return $o; }
-
-/** Cuenta una métrica global (v g a c f w p r ao co). Solo claves permitidas. */
-function h_track_hit(array $in) {
-  $k = s($in, 'k', 4); if (!in_array($k, ['v', 'g', 'a', 'c', 'f', 'w', 'p', 'r', 'ao', 'co'], true)) return false;
-  q('INSERT INTO metrics (k, v) VALUES (?, 1) ON DUPLICATE KEY UPDATE v = v + 1', [$k]); return true;
+function h_favorites_list(array $in) {
+  return m_listings(rows("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id = l.id JOIN users u ON u.id = l.user_id
+                          WHERE f.user_id = ? AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND u.blocked = 0 ORDER BY f.created_at DESC", [need_user()['id']]));
 }
