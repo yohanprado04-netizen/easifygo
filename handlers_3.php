@@ -25,7 +25,6 @@ function h_admin_createAdmin(array $in) {
   if ($name === '') jerr('Escribe el nombre');
   if (!valid_email($email)) jerr('Correo no válido');
   pass_rule($pass);
-  pass_confirm($a, (string)($in['adminPass'] ?? ''));                         // crear otro administrador exige confirmar la contraseña propia
   if (val('SELECT 1 FROM users WHERE email = ?', [$email])) jerr('Ese correo ya existe');
   q("INSERT INTO users (email, pass_hash, name, uname, role, acc_status, terms_at) VALUES (?,?,?,?, 'admin', 'ok', ?)",
     [$email, password_hash($pass, PASSWORD_DEFAULT), $name, free_uname(explode('@', $email)[0]), now()]);
