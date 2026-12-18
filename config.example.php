@@ -17,7 +17,7 @@ const DB_PASS = 'TU_CONTRASENA_FUERTE';
 // --- General ---
 const APP_NAME      = 'Easify Go';
 const MAIL_FROM     = 'no-reply@easifygo.com';     // remitente de los códigos de recuperación
-const VAPID_SUBJECT = 'mailto:soporte@easifygo.com';
+const VAPID_SUBJECT = 'mailto:easifygo@gmail.com';
 const TIMEZONE      = 'America/Bogota';
 
 // --- Registro de errores (opcional) ---

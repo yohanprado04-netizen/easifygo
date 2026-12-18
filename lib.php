@@ -115,7 +115,81 @@ function start_session(): void {
 /** Huella de la contraseña vigente: si la contraseña cambia, todas las sesiones abiertas con la anterior dejan de valer. */
 function sess_pk(array $u): string { return substr(hash('sha256', $u['id'] . '|' . (string)$u['pass_hash'] . '|' . (string)($u['google_sub'] ?? '')), 0, 24); }
 function session_drop(): void { $_SESSION = []; }
-/** Usuario de la sesión (fila completa) o null. La sesión se cierra si bloquearon la cuenta, si cambió la contraseña o si venció. */
+
+/** Garantiza que la tabla user_sessions exista aunque la migración 015 aún no se haya corrido manualmente. */
+function sess_db_try(callable $fn) {
+  static $ensured = false;
+  try { return $fn(); }
+  catch (PDOException $e) {
+    if ($ensured || $e->getCode() !== '42S02') throw $e;
+    $ensured = true;
+    db()->exec("CREATE TABLE IF NOT EXISTS user_sessions (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      user_id BIGINT UNSIGNED NOT NULL,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      device VARCHAR(100) NOT NULL DEFAULT 'Navegador',
+      ip VARCHAR(45) NOT NULL DEFAULT '',
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY us_user_idx (user_id, last_seen_at),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    return $fn();
+  }
+}
+/** Nombre legible del navegador y dispositivo según el User-Agent (sin librerías externas). */
+function device_label(?string $ua = null): string {
+  $ua = (string)($ua ?? ($_SERVER['HTTP_USER_AGENT'] ?? ''));
+  if ($ua === '') return 'Dispositivo desconocido';
+  $os = match (true) {
+    (bool)preg_match('/iPhone/i', $ua) => 'iPhone',
+    (bool)preg_match('/iPad/i', $ua) => 'iPad',
+    (bool)preg_match('/Android/i', $ua) => 'Android',
+    (bool)preg_match('/Windows/i', $ua) => 'Windows',
+    (bool)preg_match('/Macintosh|Mac OS X/i', $ua) => 'Mac',
+    (bool)preg_match('/CrOS/i', $ua) => 'Chromebook',
+    (bool)preg_match('/Linux/i', $ua) => 'Linux',
+    default => 'Dispositivo',
+  };
+  $br = match (true) {
+    (bool)preg_match('/EdgA?\//i', $ua) => 'Edge',
+    (bool)preg_match('/OPR\/|Opera/i', $ua) => 'Opera',
+    (bool)preg_match('/SamsungBrowser\//i', $ua) => 'Samsung Internet',
+    (bool)preg_match('/Firefox\/|FxiOS\//i', $ua) => 'Firefox',
+    (bool)preg_match('/Chrome\/|CriOS\//i', $ua) => 'Chrome',
+    (bool)preg_match('/Safari\//i', $ua) => 'Safari',
+    default => 'Navegador',
+  };
+  return mb_substr($br . ' en ' . $os, 0, 100);
+}
+function sess_token_hash(): string {
+  $t = (string)($_SESSION['st'] ?? '');
+  return strlen($t) >= 32 ? hash('sha256', $t) : '';
+}
+function sess_register(int $uid): string {
+  $tok = bin2hex(random_bytes(24));
+  $hash = hash('sha256', $tok);
+  $now = now();
+  $ip = client_ip();
+  $dev = device_label();
+  sess_db_try(function () use ($uid, $hash, $dev, $ip, $now) {
+    q('INSERT INTO user_sessions (user_id, token_hash, device, ip, created_at, last_seen_at) VALUES (?,?,?,?,?,?)', [$uid, $hash, $dev, $ip, $now, $now]);
+    q('DELETE FROM user_sessions WHERE user_id = ? AND last_seen_at < ?', [$uid, gmdate('Y-m-d H:i:s', time() - SESSION_MAX)]);
+  });
+  return $tok;
+}
+function sess_revoke_current(): void {
+  $h = sess_token_hash();
+  if ($h !== '') sess_db_try(fn() => q('DELETE FROM user_sessions WHERE token_hash = ?', [$h]));
+}
+function sess_revoke_others(int $uid): int {
+  $h = sess_token_hash();
+  return (int)sess_db_try(fn() => $h !== ''
+    ? q('DELETE FROM user_sessions WHERE user_id = ? AND token_hash <> ?', [$uid, $h])->rowCount()
+    : q('DELETE FROM user_sessions WHERE user_id = ?', [$uid])->rowCount());
+}
+
+/** Usuario de la sesión (fila completa) o null. La sesión se cierra si bloquearon la cuenta, si cambió la contraseña, si fue revocada o si venció. */
 function me(): ?array {
   static $cache = false;
   if ($cache !== false) return $cache;
@@ -129,8 +203,22 @@ function me(): ?array {
       || !hash_equals(sess_pk($u), (string)($_SESSION['pk'] ?? ''))
       || $now - (int)($_SESSION['t0'] ?? 0) > SESSION_MAX
       || $now - (int)($_SESSION['ts'] ?? 0) > ($u['role'] === 'admin' ? ADMIN_IDLE : SESSION_IDLE);
+    if (!$dead) {
+      $h = sess_token_hash();
+      if ($h === '') {
+        // Sesión iniciada antes de existir el registro de dispositivos: se registra al vuelo sin desconectar a la persona
+        $_SESSION['st'] = sess_register((int)$u['id']);
+      } else {
+        $alive = (bool)sess_db_try(fn() => val('SELECT 1 FROM user_sessions WHERE user_id = ? AND token_hash = ?', [$u['id'], $h]));
+        if (!$alive) $dead = true;
+      }
+    }
     if ($dead) { session_drop(); $u = null; }
-    elseif ($now - (int)$_SESSION['ts'] > 300) $_SESSION['ts'] = $now;   // última actividad (se anota cada 5 minutos, no en cada petición)
+    elseif ($now - (int)$_SESSION['ts'] > 300) {
+      $_SESSION['ts'] = $now;   // última actividad (se anota cada 5 minutos, no en cada petición)
+      $h = sess_token_hash();
+      if ($h !== '') sess_db_try(fn() => q('UPDATE user_sessions SET last_seen_at = ?, ip = ?, device = ? WHERE token_hash = ?', [now(), client_ip(), device_label(), $h]));
+    }
   }
   return $cache = $u;
 }
@@ -156,12 +244,18 @@ function login_as(int $id): void {
   $u = row('SELECT * FROM users WHERE id = ?', [$id]);
   if (!$u) jerr('No se pudo iniciar la sesión', 500);
   start_session(); session_regenerate_id(true);
-  $_SESSION = ['uid' => $id, 'pk' => sess_pk($u), 't0' => time(), 'ts' => time()];
+  $st = sess_register($id);
+  $_SESSION = ['uid' => $id, 'pk' => sess_pk($u), 'st' => $st, 't0' => time(), 'ts' => time()];
 }
-/** Tras cambiar la contraseña: la sesión actual sigue abierta; las demás (otros dispositivos) quedan cerradas. */
-function session_rebind(int $id): void {
+/** Tras cambiar contraseña o vincular Google: la sesión actual sigue abierta; al cambiar contraseña se cierran las demás. */
+function session_rebind(int $id, bool $dropOthers = false): void {
   $u = row('SELECT * FROM users WHERE id = ?', [$id]);
-  if ($u && !empty($_SESSION['uid']) && (int)$_SESSION['uid'] === $id) { session_regenerate_id(true); $_SESSION['pk'] = sess_pk($u); }
+  if ($u && !empty($_SESSION['uid']) && (int)$_SESSION['uid'] === $id) {
+    session_regenerate_id(true);
+    $_SESSION['pk'] = sess_pk($u);
+    if (empty($_SESSION['st'])) $_SESSION['st'] = sess_register($id);
+    if ($dropOthers) sess_revoke_others($id);
+  }
 }
 
 function client_ip(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'), 0, 45); }
@@ -218,6 +312,198 @@ function totp_match(string $secret, string $code, int $after = 0): int {
   $now = intdiv(time(), 30);
   foreach ([0, -1, 1] as $d) { $st = $now + $d; if ($st > $after && hash_equals(totp_at($secret, $st), $code)) return $st; }
   return 0;
+}
+
+/**
+ * Generador local de códigos QR (ISO/IEC 18004, modo Byte, corrección L, versiones 1–12, hasta 367 bytes) en SVG data-URI.
+ * Nunca envía la llave secreta 2FA a servidores externos y cumple la Content-Security-Policy (img-src 'self' data:).
+ */
+function qr_data_uri(string $text): string {
+  // [ec_por_bloque, [[num_bloques, data_cw_por_bloque], ...], centros_alignment]
+  static $SPEC = [
+    1  => [7,  [[1, 19]],           []],
+    2  => [10, [[1, 34]],           [6, 18]],
+    3  => [15, [[1, 55]],           [6, 22]],
+    4  => [20, [[1, 80]],           [6, 26]],
+    5  => [26, [[1, 108]],          [6, 30]],
+    6  => [18, [[2, 68]],           [6, 34]],
+    7  => [20, [[2, 78]],           [6, 22, 38]],
+    8  => [24, [[2, 97]],           [6, 24, 42]],
+    9  => [30, [[2, 116]],          [6, 26, 46]],
+    10 => [18, [[2, 68], [2, 69]],  [6, 28, 50]],
+    11 => [20, [[4, 81]],           [6, 30, 54]],
+    12 => [24, [[2, 92], [2, 93]],  [6, 32, 58]],
+  ];
+  $len = strlen($text);
+  $ver = 0; $dcw = 0;
+  foreach ($SPEC as $v => [, $grps]) {
+    $cap = 0; foreach ($grps as [$nb, $nc]) $cap += $nb * $nc;
+    $hdrBytes = $v < 10 ? 2 : 3; // 4 bits modo + (8 o 16 bits longitud) + 4 bits terminador = 2 o 3 bytes
+    if ($len <= $cap - $hdrBytes) { $ver = $v; $dcw = $cap; break; }
+  }
+  if (!$ver) return '';
+  [$ecLen, $grps, $ap] = $SPEC[$ver];
+
+  /* 1) Flujo de bits en modo Byte (0100) + relleno 0xEC / 0x11 */
+  $bits = '0100' . str_pad(decbin($len), $ver < 10 ? 8 : 16, '0', STR_PAD_LEFT);
+  for ($i = 0; $i < $len; $i++) $bits .= str_pad(decbin(ord($text[$i])), 8, '0', STR_PAD_LEFT);
+  $bits .= str_repeat('0', min(4, $dcw * 8 - strlen($bits)));
+  if (strlen($bits) % 8 !== 0) $bits .= str_repeat('0', 8 - (strlen($bits) % 8));
+  $data = [];
+  foreach (str_split($bits, 8) as $b) if ($b !== '') $data[] = bindec($b);
+  for ($p = 0; count($data) < $dcw; $p++) $data[] = ($p & 1) ? 0x11 : 0xEC;
+
+  /* 2) Tablas GF(256) con polinomio 0x11D y Reed-Solomon por bloque */
+  $exp = array_fill(0, 512, 0); $log = array_fill(0, 256, 0); $x = 1;
+  for ($i = 0; $i < 255; $i++) { $exp[$i] = $x; $log[$x] = $i; $x <<= 1; if ($x & 0x100) $x ^= 0x11D; }
+  for ($i = 255; $i < 512; $i++) $exp[$i] = $exp[$i - 255];
+  $mul = fn(int $a, int $b): int => ($a && $b) ? $exp[$log[$a] + $log[$b]] : 0;
+
+  $gen = [1];
+  for ($i = 0; $i < $ecLen; $i++) {
+    $nxt = array_fill(0, count($gen) + 1, 0);
+    for ($j = 0, $gn = count($gen); $j < $gn; $j++) {
+      $nxt[$j] ^= $gen[$j];
+      $nxt[$j + 1] ^= $mul($gen[$j], $exp[$i]);
+    }
+    $gen = $nxt;
+  }
+
+  $dBlocks = []; $eBlocks = []; $off = 0; $maxD = 0;
+  foreach ($grps as [$nb, $nc]) {
+    for ($b = 0; $b < $nb; $b++) {
+      $blk = array_slice($data, $off, $nc); $off += $nc;
+      $maxD = max($maxD, $nc);
+      $rem = array_fill(0, $ecLen, 0);
+      foreach ($blk as $byte) {
+        $f = $byte ^ array_shift($rem);
+        $rem[] = 0;
+        if ($f) for ($j = 0; $j < $ecLen; $j++) $rem[$j] ^= $mul($gen[$j + 1], $f);
+      }
+      $dBlocks[] = $blk; $eBlocks[] = $rem;
+    }
+  }
+  $codewords = [];
+  for ($i = 0; $i < $maxD; $i++) foreach ($dBlocks as $blk) if (isset($blk[$i])) $codewords[] = $blk[$i];
+  for ($i = 0; $i < $ecLen; $i++) foreach ($eBlocks as $blk) $codewords[] = $blk[$i];
+
+  /* 3) Matriz base y patrones fijos */
+  $n = 17 + 4 * $ver;
+  $mat = array_fill(0, $n, array_fill(0, $n, 0));
+  $res = array_fill(0, $n, array_fill(0, $n, false));
+  $set = function (int $r, int $c, int $v) use (&$mat, &$res, $n): void {
+    if ($r >= 0 && $r < $n && $c >= 0 && $c < $n) { $mat[$r][$c] = $v; $res[$r][$c] = true; }
+  };
+  foreach ([[0, 0], [0, $n - 7], [$n - 7, 0]] as [$fr, $fc]) {
+    for ($dr = -1; $dr <= 7; $dr++) for ($dc = -1; $dc <= 7; $dc++) {
+      $in = $dr >= 0 && $dr <= 6 && $dc >= 0 && $dc <= 6;
+      $on = $in && ($dr === 0 || $dr === 6 || $dc === 0 || $dc === 6 || ($dr >= 2 && $dr <= 4 && $dc >= 2 && $dc <= 4));
+      $set($fr + $dr, $fc + $dc, $on ? 1 : 0);
+    }
+  }
+  foreach ($ap as $ar) foreach ($ap as $ac) {
+    if ($res[$ar][$ac]) continue;
+    for ($dr = -2; $dr <= 2; $dr++) for ($dc = -2; $dc <= 2; $dc++)
+      $set($ar + $dr, $ac + $dc, (max(abs($dr), abs($dc)) === 2 || ($dr === 0 && $dc === 0)) ? 1 : 0);
+  }
+  for ($i = 8; $i < $n - 8; $i++) {
+    if (!$res[6][$i]) $set(6, $i, ($i + 1) & 1);
+    if (!$res[$i][6]) $set($i, 6, ($i + 1) & 1);
+  }
+  $set(4 * $ver + 9, 8, 1); // dark module
+  for ($i = 0; $i < 9; $i++) {
+    if ($i !== 6) { if (!$res[8][$i]) $res[8][$i] = true; if (!$res[$i][8]) $res[$i][8] = true; }
+  }
+  for ($i = 0; $i < 8; $i++) { $res[8][$n - 1 - $i] = true; $res[$n - 1 - $i][8] = true; }
+  if ($ver >= 7) {
+    $vb = $ver << 12;
+    for ($i = 17; $i >= 12; $i--) if (($vb >> $i) & 1) $vb ^= (0x1F25 << ($i - 12));
+    $vinfo = ($ver << 12) | $vb;
+    for ($i = 0; $i < 18; $i++) {
+      $bit = ($vinfo >> $i) & 1;
+      $r = intdiv($i, 3); $c = $n - 11 + ($i % 3);
+      $set($r, $c, $bit); $set($c, $r, $bit);
+    }
+  }
+
+  /* 4) Datos en zigzag */
+  $stream = '';
+  foreach ($codewords as $cw) $stream .= str_pad(decbin($cw), 8, '0', STR_PAD_LEFT);
+  $bi = 0; $blen = strlen($stream); $up = true;
+  for ($col = $n - 1; $col > 0; $col -= 2) {
+    if ($col === 6) $col--;
+    for ($step = 0; $step < $n; $step++) {
+      $r = $up ? ($n - 1 - $step) : $step;
+      for ($dx = 0; $dx < 2; $dx++) {
+        $c = $col - $dx;
+        if (!$res[$r][$c]) {
+          $mat[$r][$c] = $bi < $blen ? (int)$stream[$bi] : 0;
+          $bi++;
+        }
+      }
+    }
+    $up = !$up;
+  }
+
+  /* 5) Elección de la mejor máscara (0..7) + Format Info (ECC L = 01) */
+  $putFmt = function (array &$g, int $mask) use ($n): void {
+    $d = (0b01 << 3) | $mask; $rem = $d << 10;
+    for ($i = 14; $i >= 10; $i--) if (($rem >> $i) & 1) $rem ^= (0x537 << ($i - 10));
+    $fmt = (($d << 10) | $rem) ^ 0x5412;
+    $p1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+    for ($i = 0; $i < 15; $i++) {
+      $bit = ($fmt >> (14 - $i)) & 1; // ISO 18004 Fig. 25: bit 14 (MSB) -> bit 0 (LSB)
+      [$r1, $c1] = $p1[$i]; $g[$r1][$c1] = $bit;
+      if ($i < 7) $g[$n - 1 - $i][8] = $bit; else $g[8][$n - 15 + $i] = $bit;
+    }
+  };
+  $bestG = null; $bestScore = PHP_INT_MAX;
+  for ($m = 0; $m < 8; $m++) {
+    $g = $mat;
+    for ($r = 0; $r < $n; $r++) for ($c = 0; $c < $n; $c++) {
+      if ($res[$r][$c]) continue;
+      $flip = match ($m) {
+        0 => (($r + $c) % 2) === 0,
+        1 => ($r % 2) === 0,
+        2 => ($c % 3) === 0,
+        3 => (($r + $c) % 3) === 0,
+        4 => ((intdiv($r, 2) + intdiv($c, 3)) % 2) === 0,
+        5 => ((($r * $c) % 2) + (($r * $c) % 3)) === 0,
+        6 => (((($r * $c) % 2) + (($r * $c) % 3)) % 2) === 0,
+        default => (((($r + $c) % 2) + (($r * $c) % 3)) % 2) === 0,
+      };
+      if ($flip) $g[$r][$c] ^= 1;
+    }
+    $putFmt($g, $m);
+    $pen = 0; $dark = 0;
+    for ($r = 0; $r < $n; $r++) {
+      $runH = 1; $runV = 1;
+      for ($c = 0; $c < $n; $c++) {
+        $dark += $g[$r][$c];
+        if ($c > 0) {
+          if ($g[$r][$c] === $g[$r][$c - 1]) { $runH++; if ($runH === 5) $pen += 3; elseif ($runH > 5) $pen++; } else $runH = 1;
+          if ($g[$c][$r] === $g[$c - 1][$r]) { $runV++; if ($runV === 5) $pen += 3; elseif ($runV > 5) $pen++; } else $runV = 1;
+        }
+        if ($r < $n - 1 && $c < $n - 1 && $g[$r][$c] === $g[$r][$c + 1] && $g[$r][$c] === $g[$r + 1][$c] && $g[$r][$c] === $g[$r + 1][$c + 1]) $pen += 3;
+      }
+    }
+    $pen += (int)(abs($dark * 20 - $n * $n * 10) / ($n * $n)) * 10;
+    if ($pen < $bestScore) { $bestScore = $pen; $bestG = $g; }
+  }
+
+  /* 6) SVG compacto con margen blanco (quiet zone = 3 módulos) */
+  $q = 3; $sz = $n + $q * 2; $d = '';
+  for ($r = 0; $r < $n; $r++) {
+    $c = 0;
+    while ($c < $n) {
+      if (!$bestG[$r][$c]) { $c++; continue; }
+      $w = 1; while ($c + $w < $n && $bestG[$r][$c + $w]) $w++;
+      $d .= 'M' . ($c + $q) . ' ' . ($r + $q) . 'h' . $w . 'v1h-' . $w . 'z';
+      $c += $w;
+    }
+  }
+  $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . $sz . ' ' . $sz . '" shape-rendering="crispEdges"><rect width="' . $sz . '" height="' . $sz . '" fill="#fff"/><path d="' . $d . '" fill="#0a0a0a"/></svg>';
+  return 'data:image/svg+xml;base64,' . base64_encode($svg);
 }
 
 /* ------------------------------------------------------------ validación */
@@ -357,12 +643,14 @@ function m_user(array $u, bool $private = false): array {
     /* insignia de vendedor verificado: el público solo sabe si está aprobada; el trámite (pendiente, rechazada y su motivo) es privado */
     'vf' => $private ? ($u['vf'] === 'none' ? null : $u['vf']) : ($u['vf'] === 'ok' ? 'ok' : null), 'vfWhy' => $private ? ($u['vf_why'] ?? '') : '',
     'tf' => $private && !empty($u['totp_on']),                            // verificación en dos pasos activa
+    'tfc' => ($private && !empty($u['totp_on'])) ? count(json_arr($u['totp_codes'] ?? null)) : 0, // códigos de respaldo restantes
     'sup' => $private && !empty($u['is_super']),                          // super administrador
     'showTel' => (bool)$u['show_tel'],
     'tel' => ($private || $u['show_tel']) ? ($u['tel'] ?? '') : '',      // el teléfono solo es público si la persona lo permite
     'mail' => $private ? $u['email'] : '',
     'ob' => $private ? (bool)$u['onboarding'] : false,
     'g' => $private && empty($u['pass_hash']),   // cuenta de Google que aún no tiene contraseña propia
+    'gl' => $private && !empty($u['google_sub']), // cuenta conectada con Google
     'ts' => ms($u['created_at']),
   ];
 }
@@ -404,7 +692,142 @@ function m_listings(array $rs): array {
 }
 
 /* ------------------------------------------------------------ correo */
-function send_mail(string $to, string $subject, string $body): bool {
-  $h = "From: " . APP_NAME . " <" . MAIL_FROM . ">\r\nContent-Type: text/plain; charset=UTF-8\r\nX-Mailer: Easify Go";
-  return @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $h);
+const SUPPORT_EMAIL = 'easifygo@gmail.com';
+function mail_e(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+
+/** Envía un correo en texto plano o, si viene $html, en multipart/alternative (texto + HTML) compatible con Gmail, Outlook y Apple Mail. */
+function send_mail(string $to, string $subject, string $body, string $html = ''): bool {
+  $from = filter_var(MAIL_FROM, FILTER_VALIDATE_EMAIL) ? MAIL_FROM : 'no-reply@easifygo.com';
+  $fromHdr = '=?UTF-8?B?' . base64_encode(APP_NAME) . '?= <' . $from . '>';
+  $subHdr  = '=?UTF-8?B?' . base64_encode($subject) . '?=';
+  $headers = [
+    'MIME-Version: 1.0',
+    'From: ' . $fromHdr,
+    'Reply-To: Easify Go <' . SUPPORT_EMAIL . '>',
+    'X-Mailer: Easify Go',
+  ];
+  if ($html === '') {
+    $headers[] = 'Content-Type: text/plain; charset=UTF-8';
+    $headers[] = 'Content-Transfer-Encoding: base64';
+    $payload = chunk_split(base64_encode(str_replace(["\r\n", "\r"], "\n", $body)), 76, "\r\n");
+  } else {
+    $bnd = '=_eg_' . bin2hex(random_bytes(12));
+    $headers[] = 'Content-Type: multipart/alternative; boundary="' . $bnd . '"';
+    $txt64  = chunk_split(base64_encode(str_replace(["\r\n", "\r"], "\n", $body)), 76, "\r\n");
+    $html64 = chunk_split(base64_encode($html), 76, "\r\n");
+    $payload = "--$bnd\r\n"
+      . "Content-Type: text/plain; charset=UTF-8\r\n"
+      . "Content-Transfer-Encoding: base64\r\n\r\n"
+      . $txt64 . "\r\n"
+      . "--$bnd\r\n"
+      . "Content-Type: text/html; charset=UTF-8\r\n"
+      . "Content-Transfer-Encoding: base64\r\n\r\n"
+      . $html64 . "\r\n"
+      . "--$bnd--\r\n";
+  }
+  $h = implode("\r\n", $headers);
+  $ok = PHP_OS_FAMILY !== 'Windows' ? @mail($to, $subHdr, $payload, $h, '-f' . $from) : false;
+  return $ok ?: @mail($to, $subHdr, $payload, $h);
+}
+
+/**
+ * Construye y envía un correo transaccional con la identidad visual de Easify Go (HTML + respaldo en texto plano).
+ * Claves de $m: preheader, tag, title, name, intro, code, codeLabel, expires, infoLabel, infoValue, note, alert (bool).
+ */
+function send_brand_mail(string $to, string $subject, array $m): bool {
+  $e = 'mail_e';
+  $first = trim(explode(' ', trim((string)($m['name'] ?? '')))[0] ?? '');
+  $greetTxt  = $first !== '' ? "Hola, $first:" : 'Hola:';
+  $greetHtml = $first !== '' ? 'Hola, <strong style="color:#0a0a0a">' . $e($first) . '</strong>:' : 'Hola:';
+  $tag       = (string)($m['tag'] ?? 'Seguridad de la cuenta');
+  $title     = (string)($m['title'] ?? APP_NAME);
+  $intro     = (string)($m['intro'] ?? '');
+  $code      = (string)($m['code'] ?? '');
+  $codeLbl   = (string)($m['codeLabel'] ?? 'Tu código de verificación');
+  $expires   = (string)($m['expires'] ?? '');
+  $infoLbl   = (string)($m['infoLabel'] ?? '');
+  $infoVal   = (string)($m['infoValue'] ?? '');
+  $note      = (string)($m['note'] ?? '');
+  $isAlert   = !empty($m['alert']);
+  $pre       = (string)($m['preheader'] ?? $intro);
+  $year      = date('Y');
+
+  /* Respaldo limpio en texto plano para clientes que no abren HTML */
+  $lines = [APP_NAME . ' — ' . $title, '', $greetTxt, '', $intro];
+  if ($code !== '') {
+    $lines[] = '';
+    $lines[] = strtoupper($codeLbl) . ': ' . $code;
+    if ($expires !== '') $lines[] = $expires;
+  }
+  if ($infoVal !== '') {
+    $lines[] = '';
+    $lines[] = ($infoLbl !== '' ? $infoLbl . ': ' : '') . $infoVal;
+  }
+  if ($note !== '') { $lines[] = ''; $lines[] = $note; }
+  $lines[] = '';
+  $lines[] = '— Equipo de ' . APP_NAME . ' (https://easifygo.com · ' . SUPPORT_EMAIL . ')';
+  $plain = implode("\n", $lines);
+
+  /* Bloque central: código grande fácil de copiar o recuadro informativo */
+  $centerHtml = '';
+  if ($code !== '') {
+    $centerHtml = '<tr><td style="padding:20px 0 18px">'
+      . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#eef8f2;border:1.5px solid #bfe3cb;border-radius:16px">'
+      . '<tr><td align="center" style="padding:20px 16px">'
+      . '<div style="font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#064d27;margin-bottom:8px">' . $e($codeLbl) . '</div>'
+      . '<div style="font-family:SFMono-Regular,Consolas,\'Liberation Mono\',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:8px;color:#0a7d3c;line-height:1.2">' . $e($code) . '</div>'
+      . ($expires !== '' ? '<div style="font-size:12.5px;color:#5f6b64;margin-top:10px">' . $e($expires) . '</div>' : '')
+      . '</td></tr></table></td></tr>';
+  } elseif ($infoVal !== '') {
+    $centerHtml = '<tr><td style="padding:16px 0">'
+      . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f4;border:1px solid #e2e8e4;border-radius:14px">'
+      . '<tr><td style="padding:14px 16px">'
+      . ($infoLbl !== '' ? '<div style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#5f6b64;margin-bottom:4px">' . $e($infoLbl) . '</div>' : '')
+      . '<div style="font-size:15px;font-weight:700;color:#0a0a0a;word-break:break-all">' . $e($infoVal) . '</div>'
+      . '</td></tr></table></td></tr>';
+  }
+
+  $noteBg  = $isAlert ? '#fff6f5' : '#f6f8f7';
+  $noteBdr = $isAlert ? '#f3c7c2' : '#e4eae6';
+  $noteClr = $isAlert ? '#7a271a' : '#536058';
+  $noteHtml = $note !== ''
+    ? '<tr><td style="padding-top:4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:' . $noteBg . ';border:1px solid ' . $noteBdr . ';border-radius:12px"><tr><td style="padding:13px 15px;font-size:13px;line-height:1.55;color:' . $noteClr . '">' . $e($note) . '</td></tr></table></td></tr>'
+    : '';
+
+  $padPre = str_repeat('&zwnj;&nbsp;', 45);
+  $html = '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    . '<title>' . $e($subject) . '</title></head>'
+    . '<body style="margin:0;padding:0;background-color:#f4f6f4;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;color:#0a0a0a;-webkit-font-smoothing:antialiased">'
+    . '<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">' . $e($pre) . $padPre . '</div>'
+    . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f4;padding:28px 14px">'
+    . '<tr><td align="center">'
+    . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:500px;width:100%">'
+    /* Cabecera con marca */
+    . '<tr><td align="left" style="padding:0 6px 16px">'
+    . '<a href="https://easifygo.com" target="_blank" style="text-decoration:none;color:#0a0a0a;display:inline-block">'
+    . '<table role="presentation" cellpadding="0" cellspacing="0"><tr>'
+    . '<td style="padding-right:10px"><img src="https://easifygo.com/logo.png" width="36" height="36" alt="Easify Go" style="display:block;border:0;border-radius:10px"></td>'
+    . '<td style="font-size:20px;font-weight:800;letter-spacing:-0.4px;color:#0a0a0a">Easify <span style="color:#0a7d3c">Go</span></td>'
+    . '</tr></table></a></td></tr>'
+    /* Tarjeta blanca principal */
+    . '<tr><td style="background-color:#ffffff;border:1px solid #e2e8e4;border-radius:20px;padding:30px 26px;box-shadow:0 4px 16px rgba(10,20,14,0.05)">'
+    . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+    . '<tr><td style="font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#0a7d3c;padding-bottom:6px">' . $e($tag) . '</td></tr>'
+    . '<tr><td style="font-size:22px;font-weight:800;line-height:1.28;color:#0a0a0a;padding-bottom:16px">' . $e($title) . '</td></tr>'
+    . '<tr><td style="font-size:15px;line-height:1.6;color:#2c3530;padding-bottom:6px">' . $greetHtml . '</td></tr>'
+    . '<tr><td style="font-size:15px;line-height:1.6;color:#3d4842">' . $e($intro) . '</td></tr>'
+    . $centerHtml
+    . $noteHtml
+    . '</table></td></tr>'
+    /* Pie institucional */
+    . '<tr><td align="center" style="padding:18px 12px 4px;font-size:12px;line-height:1.6;color:#6e7b74">'
+    . 'Clasificados gratis para comprar, vender y publicar servicios en toda Colombia.<br>'
+    . '<a href="https://easifygo.com" style="color:#0a7d3c;text-decoration:none;font-weight:600">easifygo.com</a>'
+    . ' &nbsp;·&nbsp; '
+    . '<a href="mailto:' . SUPPORT_EMAIL . '" style="color:#6e7b74;text-decoration:none">' . $e(SUPPORT_EMAIL) . '</a><br>'
+    . '<span style="color:#8d9992">© ' . $year . ' ' . $e(APP_NAME) . '. Este es un correo automático de seguridad.</span>'
+    . '</td></tr>'
+    . '</table></td></tr></table></body></html>';
+
+  return send_mail($to, $subject, $plain, $html);
 }

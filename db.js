@@ -48,7 +48,7 @@
     if (typeof f === 'string') return Promise.resolve(f);
     return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(fail('No se pudo leer la imagen')); r.readAsDataURL(f); });
   }
-  const photos = list => Promise.all((list || []).slice(0, 12).map(toDataUrl));   // tope de seguridad; el servidor limita por categoría (4, o 12 en Servicios)
+  const photos = list => Promise.all((list || []).slice(0, 15).map(toDataUrl));   // de 4 a 15 fotos por publicación en todas las secciones
   DB.files = { toDataUrl };
 
   /** Conexión: GET api.php?a=ping. Activa DB.enabled si el servidor responde. */
@@ -79,12 +79,22 @@
     async signIn(email, password) { const u = await call('auth.signIn', { email, password }); if (u && u.twofa) return u; emit(u); return u; },
     /** Segundo paso del ingreso: código de 6 dígitos de la app de autenticación, o un código de respaldo. */
     async twofaVerify(code) { const u = await call('auth.twofaVerify', { code }); emit(u); return u; },
-    /** Activar: twofaSetup(contraseña) -> { secret, uri }; luego twofaEnable(código) -> { codes } (códigos de respaldo, se muestran una vez). */
+    /** Activar: twofaSetup(contraseña) -> { secret, uri, qr }; luego twofaEnable(código) -> { codes, left }. */
     twofaSetup: password => call('auth.twofaSetup', { password }),
     twofaEnable: code => call('auth.twofaEnable', { code }),
+    twofaBackupCodes: password => call('auth.twofaBackupCodes', { password }),
     twofaDisable: password => call('auth.twofaDisable', { password }),
+    /** Sesiones activas por dispositivo y portabilidad de datos personales (Ley 1581). */
+    sessions: () => call('auth.sessions'),
+    revokeSession: id => call('auth.revokeSession', { id }),
+    revokeOtherSessions: () => call('auth.revokeOtherSessions'),
+    exportData: () => call('auth.exportData'),
     /** credential = id_token que entrega Google Identity Services (requiere GOOGLE_CLIENT_ID en config.php). */
     async signInWithGoogle(credential) { const u = await call('auth.google', { credential }); if (u && u.twofa) return u; emit(u); return u; },
+    /** Conectar o desconectar Google desde Mi perfil › Seguridad, confirmando la contraseña actual. */
+    startGoogleLink: password => call('auth.googleLinkStart', { password }),
+    linkGoogle: (credential, password) => call('auth.googleLink', { credential, password }),
+    unlinkGoogle: password => call('auth.googleUnlink', { password }),
     async signOut() { await call('auth.signOut'); emit(null); },
     /** cb(evento, usuario|null) cuando entra o sale. Devuelve una función para cancelar. */
     onChange(cb) { authListeners.push(cb); return () => { const i = authListeners.indexOf(cb); if (i >= 0) authListeners.splice(i, 1); }; },
@@ -92,7 +102,8 @@
     sendRecoveryCode: q => call('auth.sendRecoveryCode', { q }),
     resetPasswordWithCode: (q, code, password) => call('auth.resetPassword', { q, code, password }),
     changePassword: (current, next) => call('auth.changePassword', { current, next }),
-    changeEmail: (email, password) => call('auth.changeEmail', { email, password }),
+    requestEmailChange: (email, password) => call('auth.requestEmailChange', { email, password }),
+    confirmEmailChange: code => call('auth.confirmEmailChange', { code }),
     async deleteAccount(password) { await call('auth.deleteAccount', { password }); emit(null); }
   };
 

@@ -200,7 +200,9 @@ function h_content_ads(array $in) {
 function h_content_bumpAd(array $in) { q('UPDATE ads SET view_count = view_count + 1 WHERE id = ?', [(int)($in['id'] ?? 0)]); return true; }
 function h_content_addAd(array $in) {
   $a = need_admin(); $t = s($in, 't', 40); if ($t === '') jerr('Escribe el nombre del negocio');
-  $paths = []; foreach (array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, 4) as $d) $paths[] = save_image((string)$d, 'ad');
+  $raw = array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, 15);
+  if (count($raw) < 4) jerr('Agrega entre 4 y 15 fotos del negocio');
+  $paths = []; foreach ($raw as $d) $paths[] = save_image((string)$d, 'ad');
   q('INSERT INTO ads (title, short_text, description, address, whatsapp, photos, expires_at, created_by) VALUES (?,?,?,?,?,?,?,?)',
     [$t, s($in, 'm', 80) ?: null, s($in, 'd', 500) ?: null, s($in, 'addr', 80) ?: null, s($in, 'c', 30) ?: null, json_encode($paths), in_days((int)($in['days'] ?? 0)), $a['id']]);
   return (int)db()->lastInsertId();

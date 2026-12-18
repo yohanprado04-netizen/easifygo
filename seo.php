@@ -6,7 +6,7 @@ if (basename((string)($_SERVER['SCRIPT_FILENAME'] ?? '')) === 'seo.php') { http_
 
 const SEO_SITE_NAME = 'Easify Go';
 const SEO_PROD_ORIGIN = 'https://easifygo.com';
-const SEO_CONTACT_EMAIL = 'soporte@easifygo.com';
+const SEO_CONTACT_EMAIL = 'easifygo@gmail.com';
 
 const SEO_CATS = [
   'arr'  => ['slug' => 'arriendos',              'sec' => 'prod', 'name' => 'Arriendos',   'h1' => 'Arriendos de Casas, Apartamentos y Habitaciones', 'desc' => 'Encuentra casas, apartamentos, apartaestudios, habitaciones y locales en arriendo directo en toda Colombia. Publica gratis en Easify Go.'],

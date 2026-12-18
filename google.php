@@ -31,10 +31,11 @@ function g_redirect_uri(): string {
   if (!preg_match('/^[A-Za-z0-9.\-]+(:\d{1,5})?$/', $host)) $host = 'localhost';
   return (g_https() ? 'https' : 'http') . '://' . $host . (string)($_SERVER['SCRIPT_NAME'] ?? '/google.php');
 }
-/** Vuelve a la app (carpeta de este archivo). Con $err, la app muestra el aviso correspondiente. */
-function g_back(string $err = ''): never {
+/** Vuelve a la app (carpeta de este archivo). Con $err o $ok, la app muestra el aviso correspondiente. */
+function g_back(string $err = '', string $ok = ''): never {
   $dir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/'))), '/') . '/';
-  header('Location: ' . $dir . ($err !== '' ? '?gerr=' . rawurlencode($err) : ''));
+  $qs = $err !== '' ? '?gerr=' . rawurlencode($err) : ($ok !== '' ? '?gok=' . rawurlencode($ok) : '');
+  header('Location: ' . $dir . $qs);
   exit;
 }
 function g_get(string $k): string { $v = $_GET[$k] ?? ''; return is_string($v) ? $v : ''; }
@@ -101,6 +102,16 @@ if (g_get('code') !== '' || g_get('error') !== '') {
       || empty($c['sub']) || empty($c['email'])) g_back('verify');
 
   $sub = (string)$c['sub']; $email = norm_email((string)$c['email']);
+  if (($g['mode'] ?? '') === 'link') {
+    $me = me();
+    if (!$me || (int)$me['id'] !== (int)($g['uid'] ?? 0)) g_back('state');
+    if (!empty($me['google_sub'])) g_back('', 'linked');
+    if (val('SELECT 1 FROM users WHERE (google_sub = ? OR email = ?) AND id <> ?', [$sub, $email, $me['id']])) g_back('taken');
+    q('UPDATE users SET google_sub = ? WHERE id = ?', [$sub, $me['id']]);
+    session_rebind((int)$me['id']);
+    notify((int)$me['id'], 'Cuenta de Google conectada', 'Ya puedes ingresar a Easify Go con Google o con tu contraseña.', ['tab' => 'profile']);
+    g_back('', 'linked');
+  }
   $u = row('SELECT * FROM users WHERE google_sub = ?', [$sub]) ?: row('SELECT * FROM users WHERE email = ?', [$email]);
   if ($u) {
     $why = google_block_reason($u, $sub);   // bloqueada · unida a OTRA cuenta de Google · creada con contraseña (no se une sola)
@@ -116,8 +127,18 @@ if (g_get('code') !== '' || g_get('error') !== '') {
 }
 
 /* ======================================================== IDA A GOOGLE */
+$mode = g_get('mode') === 'link' ? 'link' : 'login';
+$linkUid = 0;
+if ($mode === 'link') {
+  $me = me(); $gl = $_SESSION['glink'] ?? null;
+  unset($_SESSION['glink']);
+  if (!$me) g_back('state');
+  if (!empty($me['google_sub'])) g_back('', 'linked');
+  if (!is_array($gl) || (int)($gl['uid'] ?? 0) !== (int)$me['id'] || (time() - (int)($gl['t'] ?? 0)) > 300) g_back('link_exp');
+  $linkUid = (int)$me['id'];
+}
 $verifier = g_b64url(random_bytes(48));
-$_SESSION['g'] = ['state' => bin2hex(random_bytes(16)), 'nonce' => bin2hex(random_bytes(16)), 'verifier' => $verifier, 't' => time()];
+$_SESSION['g'] = ['state' => bin2hex(random_bytes(16)), 'nonce' => bin2hex(random_bytes(16)), 'verifier' => $verifier, 't' => time(), 'mode' => $mode, 'uid' => $linkUid];
 header('Location: https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
   'client_id' => $cid, 'redirect_uri' => g_redirect_uri(), 'response_type' => 'code', 'scope' => 'openid email profile',
   'state' => $_SESSION['g']['state'], 'nonce' => $_SESSION['g']['nonce'],

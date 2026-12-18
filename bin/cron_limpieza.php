@@ -21,6 +21,7 @@ foreach (rows("SELECT * FROM verification_requests WHERE status = 'pend' AND cre
 q('DELETE FROM password_resets WHERE expires_at < ?', [now()]);
 q('DELETE FROM login_attempts WHERE created_at < ?', [gmdate('Y-m-d H:i:s', time() - 86400)]);
 q('DELETE FROM notifications WHERE delivered = 1 AND created_at < ?', [gmdate('Y-m-d H:i:s', time() - 60 * 86400)]);
+try { q('DELETE FROM user_sessions WHERE last_seen_at < ?', [gmdate('Y-m-d H:i:s', time() - SESSION_MAX)]); } catch (Throwable) {}
 // Rotación del log de errores: si pasa de 5 MB se archiva y se conservan las 3 últimas copias.
 $log = LOG_DIR . '/php-errors.log';
 if (is_file($log) && filesize($log) > 5 * 1024 * 1024) {

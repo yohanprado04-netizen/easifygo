@@ -75,7 +75,7 @@ function h_auth_signIn(array $in) {
 }
 
 function h_auth_signOut(array $in) {
-  start_session(); $_SESSION = [];
+  start_session(); sess_revoke_current(); $_SESSION = [];
   if (ini_get('session.use_cookies')) { $p = session_get_cookie_params(); setcookie(session_name(), '', ['expires' => time() - 3600, 'path' => $p['path'], 'secure' => $p['secure'], 'httponly' => true, 'samesite' => 'Lax']); }
   @session_destroy(); return true;
 }
@@ -107,14 +107,25 @@ function h_auth_twofaVerify(array $in) {
   login_as((int)$u['id']);
   return m_user(row('SELECT * FROM users WHERE id = ?', [$u['id']]), true);
 }
-/** Paso 1 para activarla: confirma la contraseña y entrega la llave para la app de autenticación (aún no queda activa). */
+/** Genera 8 códigos de respaldo nuevos de 10 caracteres ([códigos_legibles, huellas_sha256]). */
+function twofa_make_codes(): array {
+  $codes = []; $hashes = [];
+  for ($i = 0; $i < 8; $i++) {
+    $c = substr(b32_encode(random_bytes(8)), 0, 10);
+    $codes[] = substr($c, 0, 5) . '-' . substr($c, 5);
+    $hashes[] = hash('sha256', $c);
+  }
+  return [$codes, $hashes];
+}
+/** Paso 1 para activarla: confirma la contraseña y entrega la llave + código QR local para la app de autenticación (aún no queda activa). */
 function h_auth_twofaSetup(array $in) {
   $u = need_user();
   if ($u['totp_on']) jerr('La verificación en dos pasos ya está activa');
   pass_confirm($u, (string)($in['password'] ?? ''));
   $secret = b32_encode(random_bytes(20));
   $_SESSION['tfs'] = ['s' => $secret, 't' => time()];
-  return ['secret' => $secret, 'uri' => 'otpauth://totp/' . rawurlencode(APP_NAME . ':' . $u['email']) . '?secret=' . $secret . '&issuer=' . rawurlencode(APP_NAME) . '&digits=6&period=30'];
+  $uri = 'otpauth://totp/' . rawurlencode(APP_NAME . ':' . $u['email']) . '?secret=' . $secret . '&issuer=' . rawurlencode(APP_NAME) . '&digits=6&period=30';
+  return ['secret' => $secret, 'uri' => $uri, 'qr' => qr_data_uri($uri)];
 }
 /** Paso 2: con un código válido de la app queda activa y se entregan los códigos de respaldo (se muestran una sola vez). */
 function h_auth_twofaEnable(array $in) {
@@ -124,13 +135,24 @@ function h_auth_twofaEnable(array $in) {
   rate_limit('tfe|' . $u['id'], 12, 15);
   $st = totp_match((string)$p['s'], s($in, 'code', 12));
   if (!$st) jerr('El código no coincide. Revisa que la hora de tu teléfono sea la correcta e inténtalo otra vez.');
-  $codes = []; $hashes = [];
-  for ($i = 0; $i < 8; $i++) { $c = substr(b32_encode(random_bytes(8)), 0, 10); $codes[] = substr($c, 0, 5) . '-' . substr($c, 5); $hashes[] = hash('sha256', $c); }
+  [$codes, $hashes] = twofa_make_codes();
   q('UPDATE users SET totp_secret = ?, totp_on = 1, totp_last = ?, totp_codes = ? WHERE id = ?', [(string)$p['s'], $st, json_encode($hashes), $u['id']]);
   unset($_SESSION['tfs']);
   notify((int)$u['id'], 'Verificación en dos pasos activada', 'Desde ahora te pediremos un código al ingresar.', ['tab' => 'profile']);
   if ($u['role'] === 'admin') log_act('tfa', 'Activó su verificación en dos pasos');
-  return ['codes' => $codes];
+  return ['codes' => $codes, 'left' => count($codes)];
+}
+/** Genera 8 códigos de respaldo nuevos e invalida los anteriores (exige confirmar la contraseña). */
+function h_auth_twofaBackupCodes(array $in) {
+  $u = need_user();
+  if (!$u['totp_on']) jerr('Primero activa la verificación en dos pasos');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  rate_limit('tfb|' . $u['id'], 6, 60);
+  [$codes, $hashes] = twofa_make_codes();
+  q('UPDATE users SET totp_codes = ? WHERE id = ?', [json_encode($hashes), $u['id']]);
+  notify((int)$u['id'], 'Nuevos códigos de respaldo', 'Generaste códigos de respaldo nuevos para tu verificación en dos pasos. Los anteriores dejaron de funcionar.', ['tab' => 'profile']);
+  if ($u['role'] === 'admin') log_act('tfa', 'Regeneró sus códigos de respaldo 2FA');
+  return ['codes' => $codes, 'left' => count($codes)];
 }
 function h_auth_twofaDisable(array $in) {
   $u = need_user(); if (!$u['totp_on']) return true;
@@ -157,7 +179,7 @@ function h_auth_google(array $in) {
   if ($u) {
     $why = google_block_reason($u, $sub);
     if ($why === 'blocked') jerr('Tu cuenta está bloqueada. Contacta a un administrador.', 403);
-    if ($why === 'link') jerr('Ese correo ya tiene una cuenta con contraseña. Ingresa con tu correo y tu contraseña.', 409);
+    if ($why === 'link') jerr('Ese correo ya tiene una cuenta con contraseña. Ingresa con tu contraseña y conéctala con Google en Mi perfil › Seguridad.', 409);
     if ($why) jerr('No se pudo verificar tu cuenta de Google', 401);
   } else {
     q("INSERT INTO users (email, google_sub, name, uname, provider, onboarding, terms_at) VALUES (?,?,?,?, 'google', 1, ?)",
@@ -178,6 +200,49 @@ function google_block_reason(array $u, string $sub): string {
   return 'link';
 }
 
+/** Autoriza durante 5 minutos conectar la cuenta actual con Google (google.php?mode=link) tras confirmar la contraseña. */
+function h_auth_googleLinkStart(array $in) {
+  $u = need_user();
+  if (GOOGLE_CLIENT_ID === '' || !defined('GOOGLE_CLIENT_SECRET') || GOOGLE_CLIENT_SECRET === '') jerr('El acceso con Google no está activado', 501);
+  if (!empty($u['google_sub'])) jerr('Tu cuenta ya está conectada con Google');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  $_SESSION['glink'] = ['uid' => (int)$u['id'], 't' => time()];
+  return ['url' => app_base() . 'google.php?mode=link'];
+}
+
+/** Conecta Google directamente con una credencial (id_token) de Google Identity Services tras confirmar la contraseña. */
+function h_auth_googleLink(array $in) {
+  $u = need_user();
+  if (GOOGLE_CLIENT_ID === '') jerr('El acceso con Google no está activado', 501);
+  if (!empty($u['google_sub'])) jerr('Tu cuenta ya está conectada con Google');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  $tok = s($in, 'credential', 4000);
+  if ($tok === '') jerr('Falta la credencial de Google');
+  $ctx = stream_context_create(['http' => ['timeout' => 8, 'ignore_errors' => true]]);
+  $res = @file_get_contents('https://oauth2.googleapis.com/tokeninfo?id_token=' . rawurlencode($tok), false, $ctx);
+  $g = $res ? json_decode($res, true) : null;
+  if (!is_array($g) || ($g['aud'] ?? '') !== GOOGLE_CLIENT_ID || !in_array($g['iss'] ?? '', ['accounts.google.com', 'https://accounts.google.com'], true)
+      || ($g['email_verified'] ?? '') !== 'true' || (int)($g['exp'] ?? 0) < time() || empty($g['sub']) || empty($g['email'])) jerr('No se pudo verificar tu cuenta de Google', 401);
+  $sub = (string)$g['sub']; $email = norm_email((string)$g['email']);
+  if (val('SELECT 1 FROM users WHERE (google_sub = ? OR email = ?) AND id <> ?', [$sub, $email, $u['id']])) jerr('Esa cuenta de Google ya está asociada a otro usuario', 409);
+  q('UPDATE users SET google_sub = ? WHERE id = ?', [$sub, $u['id']]);
+  session_rebind((int)$u['id']);
+  notify((int)$u['id'], 'Cuenta de Google conectada', 'Ya puedes ingresar a Easify Go con Google o con tu contraseña.', ['tab' => 'profile']);
+  return true;
+}
+
+/** Desconecta Google de la cuenta (exige que la cuenta tenga contraseña propia y la confirme). */
+function h_auth_googleUnlink(array $in) {
+  $u = need_user();
+  if (empty($u['google_sub'])) return true;
+  if (!$u['pass_hash']) jerr('Primero crea una contraseña para tu cuenta antes de desconectar Google.');
+  pass_confirm($u, (string)($in['password'] ?? ''));
+  q('UPDATE users SET google_sub = NULL WHERE id = ?', [$u['id']]);
+  session_rebind((int)$u['id']);
+  notify((int)$u['id'], 'Cuenta de Google desconectada', 'Desde ahora ingresarás con tu correo o usuario y tu contraseña.', ['tab' => 'profile']);
+  return true;
+}
+
 function find_account(string $q): ?array {
   $q = trim($q); if ($q === '') return null;
   return str_contains($q, '@') ? row('SELECT * FROM users WHERE email = ?', [norm_email($q)]) : row('SELECT * FROM users WHERE uname = ?', [$q]);
@@ -191,7 +256,17 @@ function h_auth_sendRecoveryCode(array $in) {
     q('DELETE FROM password_resets WHERE user_id = ?', [$u['id']]);
     $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
     q('INSERT INTO password_resets (user_id, code_hash, expires_at) VALUES (?,?,?)', [$u['id'], password_hash($code, PASSWORD_DEFAULT), gmdate('Y-m-d H:i:s', time() + 900)]);
-    send_mail($u['email'], 'Tu código de ' . APP_NAME, "Tu código para cambiar la contraseña es: $code\nVence en 15 minutos.\nSi no fuiste tú, ignora este mensaje.");
+    send_brand_mail($u['email'], 'Código para recuperar tu cuenta · ' . APP_NAME, [
+      'preheader' => 'Usa este código de 6 dígitos para crear una nueva contraseña en Easify Go. Vence en 15 minutos.',
+      'tag'       => 'Recuperación de acceso',
+      'title'     => 'Cambia tu contraseña',
+      'name'      => (string)($u['name'] ?? ''),
+      'intro'     => 'Recibimos una solicitud para restablecer la contraseña de tu cuenta en Easify Go. Ingresa este código en la pantalla de recuperación:',
+      'code'      => $code,
+      'codeLabel' => 'Código de recuperación',
+      'expires'   => 'Válido durante 15 minutos · un solo uso',
+      'note'      => 'Por tu seguridad, no compartas este código con nadie. El equipo de Easify Go nunca te lo pedirá por chat, llamada ni WhatsApp. Si no solicitaste este cambio, puedes ignorar este correo: tu cuenta sigue protegida.',
+    ]);
     if (DEBUG_RETURN_CODE && APP_ENV === 'development' && in_array(client_ip(), ['127.0.0.1', '::1'], true)) $out['code'] = $code;   // solo en el equipo de desarrollo
   }
   return $out;
@@ -209,6 +284,7 @@ function h_auth_resetPassword(array $in) {
   }
   q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($pass, PASSWORD_DEFAULT), $u['id']]);   // al cambiar la huella de la contraseña se cierran todas las sesiones abiertas de esa cuenta
   q('DELETE FROM password_resets WHERE user_id = ?', [$u['id']]);
+  sess_db_try(fn() => q('DELETE FROM user_sessions WHERE user_id = ?', [$u['id']]));
   notify((int)$u['id'], 'Tu contraseña cambió', 'Se restableció con un código enviado a tu correo. Si no fuiste tú, contacta al equipo.', ['tab' => 'profile']);
   return true;
 }
@@ -217,20 +293,77 @@ function h_auth_changePassword(array $in) {
   pass_rule($new, 'La nueva contraseña');
   if ($u['pass_hash']) pass_confirm($u, (string)($in['current'] ?? ''));
   q('UPDATE users SET pass_hash = ? WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
-  session_rebind((int)$u['id']);                                             // este dispositivo sigue dentro; los demás deben ingresar otra vez
+  session_rebind((int)$u['id'], true);                                       // este dispositivo sigue dentro; los demás deben ingresar otra vez
   return true;
 }
-function h_auth_changeEmail(array $in) {
+/** Paso 1 para cambiar el correo: valida la contraseña actual y envía un código de 6 dígitos al NUEVO correo antes de reemplazarlo. */
+function h_auth_requestEmailChange(array $in) {
   $u = need_user(); $email = norm_email(s($in, 'email'));
   if (!valid_email($email)) jerr('Correo no válido');
+  if ($email === norm_email((string)$u['email'])) jerr('Escribe un correo distinto al actual');
   if ($u['pass_hash']) pass_confirm($u, (string)($in['password'] ?? ''));
+  rate_limit('emc|' . $u['id'], 5, 15);
+  rate_limit('emcip|' . client_ip(), 10, 15);
   if (val('SELECT 1 FROM users WHERE email = ? AND id <> ?', [$email, $u['id']])) jerr('Ese correo ya existe');
-  if ($email !== $u['email']) {
+  $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+  $_SESSION['emc'] = ['uid' => (int)$u['id'], 'email' => $email, 'hash' => password_hash($code, PASSWORD_DEFAULT), 't' => time(), 'n' => 0];
+  send_brand_mail($email, 'Confirma tu nuevo correo · ' . APP_NAME, [
+    'preheader' => 'Ingresa este código de 6 dígitos en Easify Go para confirmar tu nueva dirección de correo.',
+    'tag'       => 'Confirmación de correo',
+    'title'     => 'Confirma tu nuevo correo',
+    'name'      => (string)($u['name'] ?? ''),
+    'intro'     => 'Solicitaste usar esta dirección como el nuevo correo de tu cuenta en Easify Go. Escribe este código en tu perfil para completar el cambio:',
+    'code'      => $code,
+    'codeLabel' => 'Código de verificación',
+    'expires'   => 'Válido durante 15 minutos',
+    'note'      => 'Nunca compartas este código con nadie. Si no pediste cambiar el correo de una cuenta en Easify Go, ignora este mensaje y no se hará ningún cambio.',
+  ]);
+  $out = ['sent' => true, 'email' => $email];
+  if (DEBUG_RETURN_CODE && APP_ENV === 'development' && in_array(client_ip(), ['127.0.0.1', '::1'], true)) $out['code'] = $code;
+  return $out;
+}
+/** Paso 2 para cambiar el correo: comprueba el código enviado al nuevo correo y solo entonces actualiza la cuenta. */
+function h_auth_confirmEmailChange(array $in) {
+  $u = need_user(); $p = $_SESSION['emc'] ?? null;
+  if (!is_array($p) || (int)($p['uid'] ?? 0) !== (int)$u['id'] || time() - (int)($p['t'] ?? 0) > 900) {
+    unset($_SESSION['emc']); jerr('El código venció. Solicita el cambio de nuevo.');
+  }
+  if ((int)($p['n'] ?? 0) >= 5) {
+    unset($_SESSION['emc']); jerr('Demasiados intentos. Solicita un código nuevo.');
+  }
+  rate_check('emcv|' . $u['id'], 12, 15);
+  $code = preg_replace('/\D/', '', (string)($in['code'] ?? '')) ?? '';
+  if (strlen($code) !== 6 || !password_verify($code, (string)($p['hash'] ?? ''))) {
+    $_SESSION['emc']['n'] = (int)$p['n'] + 1; rate_hit('emcv|' . $u['id']);
+    jerr('El código es incorrecto o venció');
+  }
+  $email = norm_email((string)($p['email'] ?? ''));
+  if (!valid_email($email)) { unset($_SESSION['emc']); jerr('Correo no válido'); }
+  if (val('SELECT 1 FROM users WHERE email = ? AND id <> ?', [$email, $u['id']])) {
+    unset($_SESSION['emc']); jerr('Ese correo ya existe');
+  }
+  $old = (string)$u['email'];
+  unset($_SESSION['emc']);
+  if ($email !== $old) {
     q('UPDATE users SET email = ? WHERE id = ?', [$email, $u['id']]);
     q('DELETE FROM password_resets WHERE user_id = ?', [$u['id']]);          // un código pedido para el correo anterior ya no sirve
-    send_mail($u['email'], 'Cambió el correo de tu cuenta de ' . APP_NAME, "El correo de tu cuenta ahora es $email.\nSi no fuiste tú, contacta al equipo de " . APP_NAME . '.');
+    if ($old !== '') send_brand_mail($old, 'Aviso de seguridad: cambió tu correo · ' . APP_NAME, [
+      'preheader' => 'El correo asociado a tu cuenta de Easify Go fue actualizado.',
+      'tag'       => 'Aviso de seguridad',
+      'title'     => 'Cambió el correo de tu cuenta',
+      'name'      => (string)($u['name'] ?? ''),
+      'intro'     => 'Te confirmamos que la dirección de correo electrónico de tu cuenta en Easify Go fue actualizada tras verificar el código de seguridad.',
+      'infoLabel' => 'Nuevo correo de la cuenta',
+      'infoValue' => $email . ' · ' . date('d/m/Y g:i a'),
+      'note'      => '¿No fuiste tú? Si no reconoces este cambio, escríbenos de inmediato a ' . SUPPORT_EMAIL . ' para proteger y recuperar tu cuenta.',
+      'alert'     => true,
+    ]);
+    notify((int)$u['id'], 'Tu correo cambió', 'El nuevo correo de tu cuenta es ' . $email . '.', ['tab' => 'profile']);
   }
-  return true;
+  return ['email' => $email];
+}
+function h_auth_changeEmail(array $in) {
+  jerr('Para cambiar tu correo primero debes confirmar el código enviado a la nueva dirección.');
 }
 function h_auth_deleteAccount(array $in) {
   $u = need_user(); $id = (int)$u['id'];
@@ -245,6 +378,156 @@ function h_auth_deleteAccount(array $in) {
   foreach ($vf as $v) { rm_file('vf', $v['doc_path']); rm_file('vf', $v['selfie_path']); }
   start_session(); $_SESSION = []; @session_destroy();
   return true;
+}
+
+/* --------------------------------------------------------------- sesiones activas y portabilidad de datos (Ley 1581) */
+/** Dispositivos con sesión abierta en esta cuenta (el dispositivo actual sale primero con current = true). */
+function h_auth_sessions(array $in) {
+  $u = need_user(); $uid = (int)$u['id'];
+  $idle = $u['role'] === 'admin' ? ADMIN_IDLE : SESSION_IDLE;
+  $minSeen = gmdate('Y-m-d H:i:s', time() - $idle);
+  $cur = sess_token_hash();
+  $list = sess_db_try(fn() => rows('SELECT id, token_hash, device, ip, created_at, last_seen_at FROM user_sessions WHERE user_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC LIMIT 25', [$uid, $minSeen]));
+  $out = [];
+  foreach ($list as $s) {
+    $isCur = $cur !== '' && hash_equals((string)$s['token_hash'], $cur);
+    $out[] = [
+      'id'        => (int)$s['id'],
+      'device'    => (string)$s['device'],
+      'ip'        => (string)$s['ip'],
+      'createdTs' => ms($s['created_at']),
+      'lastTs'    => ms($s['last_seen_at']),
+      'current'   => $isCur,
+    ];
+  }
+  usort($out, fn($a, $b) => ($b['current'] <=> $a['current']) ?: ($b['lastTs'] <=> $a['lastTs']));
+  return $out;
+}
+/** Cierra una sesión remota específica por su id (nunca la sesión actual: para eso está auth.signOut). */
+function h_auth_revokeSession(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0); $cur = sess_token_hash();
+  if ($id <= 0) jerr('Sesión no válida');
+  $n = (int)sess_db_try(fn() => q('DELETE FROM user_sessions WHERE id = ? AND user_id = ? AND token_hash <> ?', [$id, $u['id'], $cur])->rowCount());
+  return ['closed' => $n];
+}
+/** Cierra sesión en todos los demás dispositivos conectados, manteniendo abierto el actual. */
+function h_auth_revokeOtherSessions(array $in) {
+  $u = need_user();
+  $n = sess_revoke_others((int)$u['id']);
+  if ($n > 0) notify((int)$u['id'], 'Cerraste otras sesiones', 'Se cerró la sesión en ' . $n . ($n === 1 ? ' dispositivo.' : ' dispositivos.'), ['tab' => 'profile']);
+  return ['closed' => $n];
+}
+/**
+ * Exporta una copia estructurada de los datos personales del titular (Ley 1581 de 2012, Colombia).
+ * Nunca incluye huellas de contraseñas, llaves 2FA ni identidades de quienes enviaron calificaciones anónimas.
+ */
+function h_auth_exportData(array $in) {
+  $u = need_user(); $uid = (int)$u['id'];
+  rate_limit('exp|' . $uid, 6, 60);
+  $idle = $u['role'] === 'admin' ? ADMIN_IDLE : SESSION_IDLE;
+  $sessions = sess_db_try(fn() => rows('SELECT device AS dispositivo, ip, created_at AS iniciada_en_utc, last_seen_at AS ultima_actividad_utc FROM user_sessions WHERE user_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC', [$uid, gmdate('Y-m-d H:i:s', time() - $idle)]));
+
+  $listings = array_map(fn($l) => [
+    'id'               => (int)$l['id'],
+    'titulo'           => (string)$l['title'],
+    'categoria_id'     => (string)$l['category_id'],
+    'precio_cop'       => (int)$l['price'],
+    'precio_promocion' => (int)($l['promo_price'] ?? 0),
+    'promocion_hasta'  => $l['promo_until'] ?? null,
+    'tipo_evento'      => $l['event_type'] ?: null,
+    'fecha_evento'     => $l['event_at'] ?? null,
+    'barrio_o_lugar'   => (string)$l['barrio'],
+    'municipio'        => (string)$l['mun'],
+    'codigo_municipio' => (string)($l['mun_code'] ?? ''),
+    'descripcion'      => (string)$l['description'],
+    'fotos'            => array_map(fn($p) => img_url('listing', $p), json_arr($l['photos'])),
+    'estado_revision'  => (string)$l['status'],
+    'pausado'          => (bool)$l['paused'],
+    'vendido'          => (bool)$l['sold'],
+    'vistas'           => (int)$l['view_count'],
+    'chats'            => (int)$l['chat_count'],
+    'favoritos'        => (int)$l['fav_count'],
+    'creado_en_utc'    => $l['created_at'],
+    'actualizado_utc'  => $l['updated_at'],
+  ], rows('SELECT * FROM listings WHERE user_id = ? ORDER BY created_at DESC', [$uid]));
+
+  $favorites = rows('SELECT f.listing_id AS anuncio_id, l.title AS titulo, f.created_at AS guardado_en_utc FROM favorites f LEFT JOIN listings l ON l.id = f.listing_id WHERE f.user_id = ? ORDER BY f.created_at DESC', [$uid]);
+
+  $convsRaw = rows('SELECT c.*, l.title AS listing_title, ua.name AS name_a, ub.name AS name_b FROM conversations c LEFT JOIN listings l ON l.id = c.listing_id LEFT JOIN users ua ON ua.id = c.user_a LEFT JOIN users ub ON ub.id = c.user_b WHERE c.user_a = ? OR c.user_b = ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC', [$uid, $uid]);
+  $cids = array_map(fn($c) => (int)$c['id'], $convsRaw);
+  $msgsByConv = [];
+  if ($cids) {
+    foreach (rows('SELECT id, conversation_id, sender_id, body, image, created_at FROM messages WHERE conversation_id IN (' . in_list($cids) . ') ORDER BY id', $cids) as $m) {
+      $msgsByConv[(int)$m['conversation_id']][] = [
+        'id'             => (int)$m['id'],
+        'enviado_por_mi' => (int)$m['sender_id'] === $uid,
+        'mensaje'        => $m['body'] ?? '',
+        'tiene_imagen'   => !empty($m['image']),
+        'fecha_utc'      => $m['created_at'],
+      ];
+    }
+  }
+  $conversations = array_map(function ($c) use ($uid, $msgsByConv) {
+    $isA = (int)$c['user_a'] === $uid;
+    return [
+      'id'             => (int)$c['id'],
+      'anuncio_id'     => $c['listing_id'] ? (int)$c['listing_id'] : null,
+      'anuncio_titulo' => $c['listing_title'] ?? null,
+      'contacto_id'    => $isA ? (int)$c['user_b'] : (int)$c['user_a'],
+      'contacto'       => $isA ? ($c['name_b'] ?? 'Usuario') : ($c['name_a'] ?? 'Usuario'),
+      'creada_en_utc'  => $c['created_at'],
+      'mensajes'       => $msgsByConv[(int)$c['id']] ?? [],
+    ];
+  }, $convsRaw);
+
+  $ratingsGiven = rows('SELECT to_user AS usuario_calificado_id, stars AS estrellas, comment AS comentario, created_at AS fecha_utc FROM ratings WHERE from_user = ? ORDER BY id DESC', [$uid]);
+  $ratingsReceived = rows('SELECT stars AS estrellas, comment AS comentario, created_at AS fecha_utc FROM ratings WHERE to_user = ? ORDER BY id DESC', [$uid]);
+  $blockedUsers = rows('SELECT b.blocked_id AS usuario_id, u.name AS nombre, b.created_at AS fecha_utc FROM user_blocks b LEFT JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ? ORDER BY b.created_at DESC', [$uid]);
+  $reportsSent = rows('SELECT id, type AS tipo, target_listing_id AS anuncio_id, target_user_id AS usuario_id, reason AS motivo, detail AS detalle, status AS estado, created_at AS fecha_utc FROM reports WHERE reporter_id = ? ORDER BY id DESC', [$uid]);
+  $verifications = rows('SELECT id, status AS estado, reason AS motivo, created_at AS solicitada_en_utc, reviewed_at AS revisada_en_utc FROM verification_requests WHERE user_id = ? ORDER BY id DESC', [$uid]);
+  $notifications = rows('SELECT title AS titulo, body AS mensaje, created_at AS fecha_utc FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 200', [$uid]);
+
+  return [
+    'plataforma'   => APP_NAME,
+    'marco_legal'  => 'Ley 1581 de 2012 y Decreto 1377 de 2013 (Colombia) · Derecho de acceso y portabilidad de datos personales',
+    'exportado_en' => gmdate('c'),
+    'cuenta'       => [
+      'id'                        => $uid,
+      'nombre'                    => (string)$u['name'],
+      'usuario'                   => (string)($u['uname'] ?? ''),
+      'correo'                    => (string)$u['email'],
+      'telefono'                  => $u['tel'] ?? null,
+      'mostrar_whatsapp_publico'  => (bool)$u['show_tel'],
+      'biografia'                 => $u['bio'] ?? null,
+      'municipio'                 => (string)$u['mun'],
+      'codigo_municipio_divipola' => (string)($u['mun_code'] ?? ''),
+      'barrio'                    => $u['barrio'] ?? null,
+      'foto_perfil'               => $u['avatar'] ? img_url('avatar', $u['avatar']) : null,
+      'rol'                       => (string)$u['role'],
+      'tipo_cuenta'               => (string)($u['acc_type'] ?? 'persona'),
+      'nit'                       => $u['nit'] ?? null,
+      'persona_responsable'       => $u['contact'] ?? null,
+      'estado_cuenta'             => acc_ok($u) ? 'ok' : (string)($u['acc_status'] ?? 'pend'),
+      'motivo_estado_cuenta'      => $u['acc_why'] ?? null,
+      'vendedor_verificado'       => (string)$u['vf'],
+      'verificacion_dos_pasos'    => !empty($u['totp_on']),
+      'codigos_respaldo_restantes'=> !empty($u['totp_on']) ? count(json_arr($u['totp_codes'] ?? null)) : 0,
+      'google_conectado'          => !empty($u['google_sub']),
+      'terminos_aceptados_utc'    => $u['terms_at'],
+      'creada_en_utc'             => $u['created_at'],
+      'actualizada_en_utc'        => $u['updated_at'],
+    ],
+    'sesiones_activas'          => $sessions,
+    'anuncios'                  => $listings,
+    'favoritos'                 => $favorites,
+    'conversaciones'            => $conversations,
+    'calificaciones_enviadas'   => $ratingsGiven,
+    'calificaciones_recibidas'  => $ratingsReceived,
+    'usuarios_bloqueados'       => $blockedUsers,
+    'reportes_enviados'         => $reportsSent,
+    'solicitudes_verificacion'  => $verifications,
+    'notificaciones_recientes'  => $notifications,
+  ];
 }
 
 /* =============================================================== CATÁLOGOS */
@@ -479,13 +762,14 @@ function listing_fields(array $in, array $u): array {
   }
   return ['title' => $t, 'category_id' => $c, 'price' => $price, 'promo_price' => $pp, 'promo_until' => $pu, 'event_at' => $ea, 'event_type' => $et, 'barrio' => s($in, 'loc', 80), 'mun' => $dv['municipio'], 'mun_code' => $dv['cod_mpio'], 'description' => s($in, 'd', 4000) ?: 'Sin descripción.'];
 }
-/** Fotos por anuncio: 4 en general; Servicios admite hasta 12 (trabajos terminados, el local, las herramientas). */
-function listing_photo_max(string $cat): int { return $cat === 'srv' ? 12 : 4; }
+/** Fotos por anuncio (todas las categorías): mínimo 4, máximo 15. */
+const LISTING_PHOTO_MIN = 4;
+function listing_photo_max(string $cat): int { return 15; }
 function h_listings_create(array $in) {
   $u = need_seller(); $f = listing_fields($in, $u);
   if ($u['role'] !== 'admin') rate_limit('pub|' . $u['id'], 20, 60);
   $ph = is_array($in['ph'] ?? null) ? array_slice(array_values($in['ph']), 0, listing_photo_max($f['category_id'])) : [];
-  if (count($ph) < 1) jerr('Agrega al menos una foto real');
+  if (count($ph) < LISTING_PHOTO_MIN) jerr('Agrega mínimo ' . LISTING_PHOTO_MIN . ' fotos reales');
   $paths = []; foreach ($ph as $d) $paths[] = save_image((string)$d, 'listing', (string)$u['id']);
   try {
     q("INSERT INTO listings (user_id, category_id, title, price, promo_price, promo_until, event_at, event_type, barrio, mun, mun_code, description, photos, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -505,15 +789,24 @@ function h_listings_update(array $in) {
     if (str_starts_with($d, 'data:')) { $x = save_image($d, 'listing', (string)$u['id']); $new[] = $x; $fresh[] = $x; }
     else { $rel = rel_of('listing', $d); if (in_array($rel, $old, true)) $new[] = $rel; }   // solo se aceptan fotos que ya eran suyas
   }
-  if (!$new) { rm_files('listing', $fresh); jerr('Deja al menos una foto'); }
-  $changed = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['price'] !== (int)$r['price'] || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type'] || $f['barrio'] !== $r['barrio']
+  if (count($new) < LISTING_PHOTO_MIN) { rm_files('listing', $fresh); jerr('Deja mínimo ' . LISTING_PHOTO_MIN . ' fotos'); }
+  $oldPrice = (int)$r['price']; $newPrice = (int)$f['price'];
+  $changed = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type'] || $f['barrio'] !== $r['barrio']
     || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || $new !== $old;
-  $status = ($f['category_id'] === 'srv' && $r['status'] !== 'rej') ? 'ok' : ($changed ? 'pend' : $r['status']);   // Servicios nunca vuelve a revisión
+  /* Si el anuncio YA estaba aprobado ('ok'), bajar su precio, activar/ajustar/quitar una promoción (sin subir el precio normal aprobado)
+   * o reordenar sus fotos ya aprobadas (sin subir fotos nuevas) NO lo oculta ni lo devuelve a revisión. */
+  $contentChanged = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type']
+    || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh);
+  $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
+  $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
+  $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;
+  $status = ($f['category_id'] === 'srv' && $r['status'] !== 'rej') ? 'ok' : (!$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend'));
+  $toPend = $changed && $status === 'pend';
   q('UPDATE listings SET title=?, category_id=?, price=?, promo_price=?, promo_until=?, event_at=?, event_type=?, barrio=?, mun=?, mun_code=?, description=?, photos=?, status=?, paused=?, reviewed_by=?, reviewed_at=? WHERE id=?',
-    [$f['title'], $f['category_id'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $changed ? 0 : $r['paused'],
-     ($changed && $status === 'pend') ? null : $r['reviewed_by'], ($changed && $status === 'pend') ? null : $r['reviewed_at'], $id]);
+    [$f['title'], $f['category_id'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
+     $toPend ? null : $r['reviewed_by'], $toPend ? null : $r['reviewed_at'], $id]);
   rm_files('listing', array_diff($old, $new));
-  if ($changed && $status === 'pend' && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);   // al editar vuelve a revisión
+  if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
 function h_listings_setPaused(array $in) { q("UPDATE listings SET paused = ? WHERE id = ? AND user_id = ? AND status = 'ok'", [empty($in['paused']) ? 0 : 1, (int)($in['id'] ?? 0), need_user()['id']]); return true; }
