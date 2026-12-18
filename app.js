@@ -1257,7 +1257,14 @@ addEventListener('offline',netBar);addEventListener('online',netBar);if(navigato
 
 /* Las ventanas se cierran con Escape o tocando fuera del panel */
 $('#ov').addEventListener('click',e=>{if(e.target.id==='ov')ov(1)});
-document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#lb')||$('#ob')||$('#pwam'))return;if($('#phe')){$('#phex1').click();return}if($('#avc')){$('#avcx').click();return}if($('#imgq')){imgNo();return}if($('#chmenu')){chMenuClose();return}const md=$('#md');if(md){if(!md.dataset.lock)md.remove();return}if(S.tab==='chat'&&S.chSel){chSelExit();return}if($('#ov').firstChild)ov()});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#lb')||$('#ob')||$('#pwam'))return;if($('#phe')){$('#phex1').click();return}if($('#avc')){$('#avcx').click();return}if($('#imgq')){imgNo();return}if($('#chmenu')){chMenuClose();return}const md=$('#md');if(md){if(!md.dataset.lock)md.remove();return}if(S.tab==='chat'&&S.chSel){chSelExit();return}if($('#ov').firstChild){ov();return}escBack(e)});
+/* Esc en el computador: sale de donde estés, una pantalla a la vez (conversación abierta, sección de Mi perfil, edición de anuncio, pestaña → inicio). */
+function escBack(e){if(!S.me&&!S.guest)return;const a=document.activeElement,tg=a&&a.tagName;
+if(tg&&/^(INPUT|TEXTAREA|SELECT)$/.test(tg)&&a.id!=='ci'){a.blur();return}   /* en un campo de formulario, el primer Esc solo lo suelta (no pierdes lo escrito) */
+if(S.tab==='chat'&&S.th){if(S.chStOnly){S.chStOnly=0;render();return}chResetCtx();S.th=null;render();return}
+if(S.tab==='profile'&&S.role!=='admin'&&S.psec){pSec(null);return}
+if(S.tab==='pub'&&S.edit){go('profile');return}
+const h=(S.me&&S.role==='admin')?'admin':'home';if(S.tab&&S.tab!==h)go(h)}
 
 /* ---- Retroceder deslizando desde el borde izquierdo (gesto nativo tradicional de iPhone / iOS) ----
    Permite arrastrar la vista activa con el dedo desde el margen izquierdo de la pantalla (con sombra, vista de abajo
