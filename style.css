@@ -1422,9 +1422,10 @@ html.vvf.kbd #nav{display:none}
 /* Cita de respuesta dentro de la burbuja */
 .mrq{display:block;width:100%;text-align:left;background:rgba(0,0,0,.055);border:0;border-left:3px solid var(--g);border-radius:6px 9px 9px 6px;padding:6px 9px;margin:0 0 6px;color:inherit;cursor:pointer;font:inherit}
 :root[data-theme="dark"] .mrq{background:rgba(255,255,255,.07)}
-.bub.me .mrq{background:rgba(0,0,0,.18);border-left-color:#fff;color:#fff}
+:root[data-theme="dark"] .bub.me .mrq{background:#fff;color:#1f2a24}
+.bub.me .mrq{background:#fff;border-left-color:var(--g);color:#1f2a24;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .mrq b{display:block;font-size:11.5px;font-weight:700;color:var(--ga);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bub.me .mrq b{color:#dcfce7}
+.bub.me .mrq b{color:#0a7d3c}
 .mrq span{display:block;font-size:12px;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* Píldoras de reacciones debajo de la burbuja */
