@@ -87,6 +87,10 @@ function ms(?string $dt): int {   // fecha UTC de la base -> milisegundos (como 
   try { $d = new DateTimeImmutable($dt, new DateTimeZone('UTC')); return $d->getTimestamp() * 1000 + (int)$d->format('v'); }
   catch (Throwable) { return 0; }
 }
+/* Plazos del chat (se pueden sobrescribir en config.php): tiempo máximo desde el envío para editar y para eliminar «para todos». */
+if (!defined('CHAT_EDIT_MIN'))       define('CHAT_EDIT_MIN', 15);          // minutos
+if (!defined('CHAT_DELETE_ALL_HRS')) define('CHAT_DELETE_ALL_HRS', 48);    // horas
+function msg_age_ms(array $m): int { return max(0, (int)(microtime(true) * 1000) - ms($m['created_at'] ?? null)); }
 function in_days(int $d): ?string { return $d > 0 ? gmdate('Y-m-d H:i:s', time() + $d * 86400) : null; }
 
 /* ------------------------------------------------------------ sesión */
@@ -551,13 +555,30 @@ function save_image(string $dataUrl, string $bucket, string $folder = ''): strin
   if (function_exists('imagecreatefromstring')) {
     $im = @imagecreatefromstring($bin);
     if (!$im) jerr('No se pudo procesar la imagen');
+    if (!imageistruecolor($im)) imagepalettetotruecolor($im);
+    // Si la foto trae orientación EXIF (cámara sin pasar por el navegador), se endereza antes de re-codificar (el re-codificado borra el EXIF).
+    if ($info[2] === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+      $ex = @exif_read_data('data://image/jpeg;base64,' . base64_encode($bin));
+      $o = (int)($ex['Orientation'] ?? 1);
+      $deg = [3 => 180, 6 => 270, 8 => 90][$o] ?? 0;   // imagerotate gira en sentido antihorario
+      if ($deg) { $rot = imagerotate($im, $deg, 0); if ($rot) { imagedestroy($im); $im = $rot; } }
+    }
+    $w = imagesx($im); $h = imagesy($im);
     $scale = min(1, MAX_IMAGE_SIDE / max($w, $h));
-    if ($scale < 1) { $r = imagescale($im, (int)round($w * $scale), (int)round($h * $scale)); if ($r) { imagedestroy($im); $im = $r; } }
-    $bg = imagecreatetruecolor(imagesx($im), imagesy($im));       // fondo blanco por si trae transparencia
+    $nw = $scale < 1 ? max(1, (int)round($w * $scale)) : $w;
+    $nh = $scale < 1 ? max(1, (int)round($h * $scale)) : $h;
+    // Lienzo final con fondo blanco (por si trae transparencia). imagecopyresampled da mucha más nitidez que imagescale (bilineal).
+    $bg = imagecreatetruecolor($nw, $nh);
     imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255));
-    imagecopy($bg, $im, 0, 0, 0, 0, imagesx($im), imagesy($im));
-    ob_start(); imagejpeg($bg, null, $bucket === 'avatar' ? 92 : 82); $out = (string)ob_get_clean();   // las fotos de perfil se ven grandes: más calidad
+    if ($scale < 1) imagecopyresampled($bg, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
+    else imagecopy($bg, $im, 0, 0, 0, 0, $w, $h);
+    imageinterlace($bg, true);                                      // JPEG progresivo: carga "de borroso a nítido" en conexiones lentas
+    // El navegador ya comprimió la foto una vez; aquí solo se re-codifica (para quitar cargas ocultas), así que va con calidad alta
+    // para no comprimir dos veces con pérdida. Documentos y perfil, aún más.
+    $q = match ($bucket) { 'avatar', 'vf', 'ldoc' => 94, default => 92 };
+    ob_start(); imagejpeg($bg, null, $q); $out = (string)ob_get_clean();
     imagedestroy($im); imagedestroy($bg); $ext = 'jpg';
+    if ($out === '') jerr('No se pudo procesar la imagen', 500);
   }
   [$base] = bucket($bucket);
   $folder = preg_replace('/[^A-Za-z0-9_-]/', '', $folder) ?? '';

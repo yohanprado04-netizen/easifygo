@@ -287,6 +287,7 @@ function h_chat_edit(array $in) {
   if ((int)$m['sender_id'] !== $me) jerr('Solo puedes editar tus propios mensajes', 403);
   if (!empty($m['deleted_at']) || !empty($m[conv_del_col($c, $me)])) jerr('No se puede editar un mensaje eliminado');
   if (!empty($m['image']) && ($m['body'] === null || $m['body'] === '')) jerr('Las fotos sin texto no se pueden editar');
+  if (msg_age_ms($m) > CHAT_EDIT_MIN * 60000) jerr('Ya pasaron ' . CHAT_EDIT_MIN . ' minutos: este mensaje ya no se puede editar', 403);
   can_post($c, $u);
   q('UPDATE messages SET body = ?, edited_at = CURRENT_TIMESTAMP(3), updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [$t, $mid]);
   $ed = row('SELECT edited_at FROM messages WHERE id = ?', [$mid]);
@@ -310,6 +311,7 @@ function h_chat_delete(array $in) {
     if ($mode === 'all') {
       if ((int)$m['sender_id'] !== $me) jerr('Solo puedes eliminar para todos los mensajes que enviaste tú', 403);
       if (!empty($m['deleted_at'])) continue;
+      if (msg_age_ms($m) > CHAT_DELETE_ALL_HRS * 3600000) jerr('Pasaron más de ' . CHAT_DELETE_ALL_HRS . ' horas: ya no se puede eliminar para todos, solo para ti', 403);
     }
   }
   $done = [];

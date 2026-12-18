@@ -1586,3 +1586,30 @@ html,body{overscroll-behavior-x:none}
 .rv .rvdi{display:flex;gap:6px;flex-wrap:wrap}
 .rv .rvp.sm{width:110px;height:110px}
 .rv .rvmiss{color:#c0392b!important;font-weight:700}
+
+/* Barra de secciones (celular y tablet): se desliza solo hacia los lados, nunca hacia abajo */
+.mtabs{overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.mtabs button{flex-shrink:0}
+.mtabs button.on:after{bottom:0}
+/* Editor de fotos (girar y recortar) antes de enviar */
+.imged{width:100%;margin-top:6px}
+#phe{position:fixed;top:0;right:0;bottom:0;left:0;z-index:320;background:rgba(0,0,0,.78);display:grid;place-items:center;padding:12px;-webkit-user-select:none;user-select:none}
+.pheb{background:var(--card);color:var(--tx);border-radius:22px;padding:16px;width:min(100%,460px);text-align:center;max-height:100dvh;overflow:auto}
+.pheb h3{margin:0 0 10px}
+.pheb p{margin:8px 0;font-size:13px;color:var(--mut)}
+.phew{display:inline-block;max-width:100%;padding:16px;background:#111;border-radius:12px;overflow:hidden;touch-action:none}
+.phes{position:relative;margin:0 auto;touch-action:none}
+.phes canvas{display:block}
+.phex{position:absolute;box-shadow:0 0 0 999px rgba(0,0,0,.55);border:2px solid #fff;touch-action:none}
+.phex i{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;touch-action:none}
+.phex i::after{content:"";position:absolute;left:7px;top:7px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.4)}
+.phex i.phem{inset:0;width:auto;height:auto;margin:0;cursor:move}.phex i.phem::after{display:none}
+.phex i[data-h=nw]{left:0;top:0;cursor:nwse-resize}.phex i[data-h=n]{left:50%;top:0;cursor:ns-resize}.phex i[data-h=ne]{left:100%;top:0;cursor:nesw-resize}
+.phex i[data-h=e]{left:100%;top:50%;cursor:ew-resize}.phex i[data-h=se]{left:100%;top:100%;cursor:nwse-resize}.phex i[data-h=s]{left:50%;top:100%;cursor:ns-resize}
+.phex i[data-h=sw]{left:0;top:100%;cursor:nesw-resize}.phex i[data-h=w]{left:0;top:50%;cursor:ew-resize}
+.phet{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.phet .btn{margin-top:0;flex:1 1 0;min-width:0;padding-left:8px;padding-right:8px}
+.pheb .avcr .btn{flex:1}
+.pt button.pte{left:50%;right:auto;top:auto;bottom:4px;transform:translateX(-50%);width:auto;height:20px;padding:0 9px;border-radius:99px;background:rgba(10,10,10,.74);font-size:10px;font-weight:700;letter-spacing:.01em}
+.pt button.pte:hover{background:var(--g)}
+.pt .ptnav{bottom:30px}

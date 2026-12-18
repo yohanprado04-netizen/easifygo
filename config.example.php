@@ -31,7 +31,7 @@ const GOOGLE_CLIENT_SECRET = '';
 
 // --- Límites de archivos ---
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;   // por imagen, ya decodificada
-const MAX_IMAGE_SIDE  = 1600;              // las fotos se reducen a este lado máximo
+const MAX_IMAGE_SIDE  = 2048;              // las fotos se reducen a este lado máximo (el navegador ya las envía a 2000 px)
 
 // --- Solo desarrollo: devuelve el código de recuperación en la respuesta (sin correo).
 // En 'production' la app se niega a arrancar si esto está en true.
