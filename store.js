@@ -45,13 +45,26 @@
     return o;
   }
 
+  function mapMessage(x) {
+    const o = { id: x.id, u: sid(x.u), t: x.t || '', ts: x.ts };
+    if (x.img) o.img = x.img;
+    if (x.del) o.del = 1;
+    if (x.fw) o.fw = 1;
+    if (x.ed) o.ed = x.ed;
+    if (x.rp) o.rp = x.rp;
+    if (x.rpo) o.rpo = { id: x.rpo.id, u: sid(x.rpo.u), t: x.rpo.t || '', img: x.rpo.img || '', del: x.rpo.del ? 1 : 0 };
+    if (Array.isArray(x.rx) && x.rx.length) o.rx = x.rx.map(r => ({ u: sid(r.u), e: r.e }));
+    if (x.st) o.st = 1;
+    return o;
+  }
+
   function mapChat(c, me) {
     const meId = sid(me.id);
-    const m = arr(c.m).map(x => { const o = { id: x.id, u: sid(x.u), t: x.t || '', ts: x.ts }; if (x.img) o.img = x.img; return o; });
+    const m = arr(c.m).map(mapMessage);
     // app.js cuenta como no leído todo mensaje ajeno con índice >= seen[yo]
     let seen = m.length;
-    if (c.unread > 0) { let k = c.unread, i = m.length; while (i > 0 && k > 0) { i--; if (m[i].u !== meId) k--; } seen = i; }
-    return { id: sid(c.id), lid: c.lid || null, a: meId, an: me.name, b: sid(c.other.id), bn: c.other.name || 'Usuario', m, rd: c.rd || 0, seen: { [meId]: seen } };
+    if (c.unread > 0) { let k = c.unread, i = m.length; while (i > 0 && k > 0) { i--; if (m[i].u !== meId && !m[i].del) k--; } seen = i; }
+    return { id: sid(c.id), lid: c.lid || null, a: meId, an: me.name, b: sid(c.other.id), bn: c.other.name || 'Usuario', m, rd: c.rd || 0, pin: c.pin || null, seen: { [meId]: seen } };
   }
 
   function mapAd(a) {
@@ -72,6 +85,7 @@
   /** Usuario del servidor -> forma de app.js (la usa app.js para refrescar S.me). */
   Store.user = mapUser;
   Store.listing = mapListing;
+  Store.message = mapMessage;
   /** Calificación del servidor -> forma de app.js (anónima: solo las mías llevan mi id en "from"). */
   Store.rating = (r, meId, to) => ({ id: 'r' + r.id, to: sid(r.to === undefined ? to : r.to), from: r.mine ? meId : 'anon', n: r.n, t: r.t || '', ts: r.ts });
 
@@ -108,7 +122,7 @@
 
     // administración
     d.cm_reports = adm ? arr(adm.reports).map(r => ({
-      id: sid(r.id), type: r.type, target: r.type === 'ad' ? (r.target_listing_id ? +r.target_listing_id : null) : sid(r.target_user_id),
+      id: sid(r.id), type: r.type, target: r.type === 'ad' ? (r.target_listing_id ? +r.target_listing_id : null) : r.type === 'msg' ? (r.target_message_id ? +r.target_message_id : null) : sid(r.target_user_id),
       owner: sid(r.owner_id) || '', by: sid(r.reporter_id) || '', reason: r.reason, detail: r.detail, ts: r.ts, s: r.status === 'done' ? 'done' : 'open'
     })) : [];
     d.cm_actlog = adm ? arr(adm.activity).map(a => ({ id: 'a' + a.id, ts: a.ts, by: sid(a.by), bn: a.bn || '', k: a.k, t: a.t })) : [];

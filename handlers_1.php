@@ -430,6 +430,7 @@ function h_auth_exportData(array $in) {
   $listings = array_map(fn($l) => [
     'id'               => (int)$l['id'],
     'titulo'           => (string)$l['title'],
+    'seccion'          => listing_sec_of($l),
     'categoria_id'     => (string)$l['category_id'],
     'precio_cop'       => (int)$l['price'],
     'precio_promocion' => (int)($l['promo_price'] ?? 0),
@@ -457,12 +458,19 @@ function h_auth_exportData(array $in) {
   $cids = array_map(fn($c) => (int)$c['id'], $convsRaw);
   $msgsByConv = [];
   if ($cids) {
-    foreach (rows('SELECT id, conversation_id, sender_id, body, image, created_at FROM messages WHERE conversation_id IN (' . in_list($cids) . ') ORDER BY id', $cids) as $m) {
+    $hasAdvChat = (bool)val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME = 'deleted_at'");
+    $mCols = $hasAdvChat ? 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at, m.deleted_at, m.edited_at, m.forwarded, IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) AS del_me' : 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at';
+    $mParams = $hasAdvChat ? array_merge([$uid], $cids) : $cids;
+    foreach (rows("SELECT $mCols FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id IN (" . in_list($cids) . ') ORDER BY m.id', $mParams) as $m) {
+      if (!empty($m['del_me'])) continue;
+      $mDel = !empty($m['deleted_at']);
       $msgsByConv[(int)$m['conversation_id']][] = [
         'id'             => (int)$m['id'],
         'enviado_por_mi' => (int)$m['sender_id'] === $uid,
-        'mensaje'        => $m['body'] ?? '',
-        'tiene_imagen'   => !empty($m['image']),
+        'mensaje'        => $mDel ? '[eliminado]' : ($m['body'] ?? ''),
+        'tiene_imagen'   => !$mDel && !empty($m['image']),
+        'editado'        => !$mDel && !empty($m['edited_at']),
+        'reenviado'      => !$mDel && !empty($m['forwarded']),
         'fecha_utc'      => $m['created_at'],
       ];
     }
@@ -644,8 +652,25 @@ function h_profiles_block(array $in) {
 function h_profiles_unblock(array $in) { q('DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?', [need_user()['id'], (int)($in['id'] ?? 0)]); return true; }
 
 /* =============================================================== ANUNCIOS */
+/** Garantiza que listings.pub_sec exista aunque la migración 021 aún no se haya ejecutado por consola. */
+function ensure_listing_sec_schema(): void {
+  static $done = false;
+  if ($done) return;
+  $done = true;
+  try {
+    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'pub_sec'")) {
+      db()->exec("ALTER TABLE listings ADD COLUMN pub_sec ENUM('prod','srv','emp','evt') NOT NULL DEFAULT 'prod' AFTER category_id, ADD KEY l_sec_idx (pub_sec, status, paused, sold, created_at)");
+      db()->exec("UPDATE listings SET pub_sec = 'evt' WHERE category_id = 'evt'");
+      db()->exec("UPDATE listings SET pub_sec = 'srv' WHERE category_id IN ('srv', 'emp')");
+    }
+  } catch (Throwable $e) {
+    error_log('[easifygo] ensure_listing_sec_schema: ' . $e->getMessage());
+  }
+}
+
 /** Búsqueda de anuncios activos. $max = tope por página (100 desde la API pública; boot usa más). */
 function search_listings(array $in, int $max = 100, bool $count = false): array {
+  ensure_listing_sec_schema();
   $u = me(); $uid = $u ? (int)$u['id'] : 0;
   $w = ["l.status = 'ok'", 'l.paused = 0', 'l.sold = 0', 'u.blocked = 0']; $p = [];
   if (s($in, 'cat', 20) !== '') { $w[] = 'l.category_id = ?'; $p[] = s($in, 'cat', 20); }
@@ -661,8 +686,18 @@ function search_listings(array $in, int $max = 100, bool $count = false): array 
   $sec = s($in, 'sec', 5);
   /* eventos: los que ya pasaron no salen en las pestañas del inicio (un evento de hoy vale todo el día) */
   $evOn = "l.event_at >= '$hoy 00:00:00'";
-  $secSql = ['prod' => "l.category_id NOT IN ('srv','emp','evt')", 'srv' => "l.category_id IN ('srv','emp')", 'evt' => "l.category_id = 'evt'"];
-  if ($sec === 'prod' || $sec === 'srv') $w[] = $secSql[$sec];           // pestañas del inicio
+  $secSql = [
+    'prod' => "l.pub_sec = 'prod'",
+    'srv'  => "l.pub_sec = 'srv'",
+    'emp'  => "l.pub_sec = 'emp'",
+    'evt'  => "l.pub_sec = 'evt'",
+  ];
+  if ($sec === '' || $sec === 'all') {
+    $w[] = "(l.pub_sec <> 'evt' OR $evOn)";                              // portada «Todo»: muestra productos, servicios, empresas y eventos vigentes
+  }
+  elseif ($sec === 'prod' || $sec === 'srv' || $sec === 'emp') {
+    $w[] = $secSql[$sec];
+  }
   elseif ($sec === 'evt') {
     $w[] = $secSql['evt']; $w[] = $evOn;
     $et = is_array($in['etipos'] ?? null) ? array_values(array_unique(array_intersect($in['etipos'], EVENT_TYPES))) : [];
@@ -677,9 +712,9 @@ function search_listings(array $in, int $max = 100, bool $count = false): array 
     if (!empty($in['gratis'])) $w[] = 'l.price = 0';
   }
   elseif ($sec === 'promo') {
-    $w[] = $pon; $w[] = "(l.category_id <> 'evt' OR $evOn)";
-    $tp = is_array($in['tipos'] ?? null) ? array_values(array_unique(array_intersect($in['tipos'], ['prod', 'srv', 'evt']))) : [];
-    if ($tp && count($tp) < 3) $w[] = '(' . implode(' OR ', array_map(fn($t) => $secSql[$t], $tp)) . ')';
+    $w[] = $pon; $w[] = "(l.pub_sec <> 'evt' OR $evOn)";
+    $tp = is_array($in['tipos'] ?? null) ? array_values(array_unique(array_intersect($in['tipos'], ['prod', 'srv', 'emp', 'evt']))) : [];
+    if ($tp && count($tp) < 4) $w[] = '(' . implode(' OR ', array_map(fn($t) => $secSql[$t], $tp)) . ')';
     $disc = max(0, min(99, (int)($in['disc'] ?? 0)));
     if ($disc > 0) { $w[] = "$pct >= ? * CAST(l.price AS SIGNED)"; $p[] = $disc; }
     if (!empty($in['hoy'])) $w[] = "l.promo_until = '$hoy'";
@@ -735,23 +770,44 @@ function h_listings_bySeller(array $in) {
   return m_listings(rows("SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id WHERE l.user_id = ? AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND u.blocked = 0 ORDER BY l.created_at DESC", [(int)($in['id'] ?? 0)]));
 }
 function listing_fields(array $in, array $u): array {
+  ensure_listing_sec_schema();
   $t = s($in, 't', 150); if ($t === '') jerr('Escribe un título');
-  $c = s($in, 'c', 20); if (!val('SELECT 1 FROM categories WHERE id = ? AND active = 1', [$c])) jerr('Elige una categoría válida');
+  $sec = s($in, 'sec', 8);
+  $c = s($in, 'c', 20);
+  if ($sec !== '' && !in_array($sec, PUB_SECS, true)) jerr('Elige en qué sección vas a publicar');
+  if ($sec === 'emp' && $u['role'] !== 'admin' && ($u['acc_type'] ?? 'persona') !== 'empresa') {
+    jerr('Solo quienes tienen cuenta de Empresa pueden publicar en la sección Empresas', 403);
+  }
+  if ($sec === 'evt') {
+    $c = 'evt';
+    if (!val('SELECT 1 FROM categories WHERE id = ?', ['evt'])) {
+      q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('evt','Eventos','cal',1,1,10)");
+    }
+  }
+  if ($c === '' && $sec === 'srv') $c = 'srv';
+  if (!val('SELECT 1 FROM categories WHERE id = ? AND active = 1', [$c])) jerr('Elige una categoría válida');
+  if ($sec === '') {
+    $sec = $c === 'evt' ? 'evt' : (in_array($c, ['srv', 'emp'], true) ? 'srv' : 'prod');
+  }
+  if ($sec === 'prod' && in_array($c, ['srv', 'emp', 'evt'], true)) jerr('Elige una categoría de productos');
+  if ($sec === 'srv' && !in_array($c, ['srv', 'emp'], true)) $c = 'srv';
+  if ($sec !== 'evt' && $c === 'evt') jerr('Los eventos deben publicarse en la sección Eventos');
   $dv = divipola_find(s($in, 'mun', 60), substr((string)$u['mun_code'], 0, 2)) ?? divipola_find((string)$u['mun_code']) ?? divipola_find('27001');   // sin dato válido, el municipio de quien publica
   $price = max(0, min(9_000_000_000_000, (int)($in['p'] ?? 0)));
-  /* promoción opcional: pp = precio de oferta, pu = último día (AAAA-MM-DD). p sigue siendo el precio normal. */
+  /* promoción opcional: pp = precio de oferta, pu = último día (AAAA-MM-DD). p sigue siendo el precio normal.
+   * Si tiene promoción vigente, sale automáticamente en la sección elegida Y también en Ofertas/Promociones. */
   $pp = max(0, (int)($in['pp'] ?? 0)); $pu = null;
   if ($pp > 0) {
     if ($c === 'emp') jerr('Las ofertas de empleo no llevan promoción');
-    if ($price <= 0 || $pp >= $price) jerr('El precio en promoción debe ser menor que el precio normal');
+    if ($price <= 0 || $pp >= $price) jerr('El precio con descuento debe ser menor que el precio normal');
     $pu = s($in, 'pu', 10); $d = DateTime::createFromFormat('!Y-m-d', $pu);
-    if (!$d || $d->format('Y-m-d') !== $pu) jerr('Indica hasta qué día vale la promoción');
-    if ($pu < date('Y-m-d')) jerr('La promoción debe terminar hoy o después');
-    if ($pu > date('Y-m-d', strtotime('+90 days'))) jerr('La promoción puede durar máximo 90 días');
+    if (!$d || $d->format('Y-m-d') !== $pu) jerr('Indica hasta qué día vale el descuento');
+    if ($pu < date('Y-m-d')) jerr('El descuento debe terminar hoy o después');
+    if ($pu > date('Y-m-d', strtotime('+90 days'))) jerr('El descuento puede durar máximo 90 días');
   }
   /* evento: et = tipo, ea = inicio (AAAA-MM-DD HH:MM, hora de Colombia); el lugar va en loc y es obligatorio */
   $ea = null; $et = '';
-  if ($c === 'evt') {
+  if ($sec === 'evt') {
     $et = s($in, 'et', 12); if (!in_array($et, EVENT_TYPES, true)) jerr('Elige el tipo de evento');
     $raw = str_replace('T', ' ', s($in, 'ea', 16)); $d = DateTime::createFromFormat('!Y-m-d H:i', $raw);
     if (!$d || $d->format('Y-m-d H:i') !== $raw) jerr('Indica la fecha y la hora del evento');
@@ -760,7 +816,7 @@ function listing_fields(array $in, array $u): array {
     if (s($in, 'loc', 80) === '') jerr('Indica el lugar del evento');
     $ea = $raw . ':00';
   }
-  return ['title' => $t, 'category_id' => $c, 'price' => $price, 'promo_price' => $pp, 'promo_until' => $pu, 'event_at' => $ea, 'event_type' => $et, 'barrio' => s($in, 'loc', 80), 'mun' => $dv['municipio'], 'mun_code' => $dv['cod_mpio'], 'description' => s($in, 'd', 4000) ?: 'Sin descripción.'];
+  return ['title' => $t, 'category_id' => $c, 'pub_sec' => $sec, 'price' => $price, 'promo_price' => $pp, 'promo_until' => $pu, 'event_at' => $ea, 'event_type' => $et, 'barrio' => s($in, 'loc', 80), 'mun' => $dv['municipio'], 'mun_code' => $dv['cod_mpio'], 'description' => s($in, 'd', 4000) ?: 'Sin descripción.'];
 }
 /** Fotos por anuncio (todas las categorías): mínimo 4, máximo 15. */
 const LISTING_PHOTO_MIN = 4;
@@ -772,11 +828,11 @@ function h_listings_create(array $in) {
   if (count($ph) < LISTING_PHOTO_MIN) jerr('Agrega mínimo ' . LISTING_PHOTO_MIN . ' fotos reales');
   $paths = []; foreach ($ph as $d) $paths[] = save_image((string)$d, 'listing', (string)$u['id']);
   try {
-    q("INSERT INTO listings (user_id, category_id, title, price, promo_price, promo_until, event_at, event_type, barrio, mun, mun_code, description, photos, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      [$u['id'], $f['category_id'], $f['title'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($paths), $f['category_id'] === 'srv' ? 'ok' : 'pend']);   // Servicios se publica sin revisión; el resto pasa por el administrador
+    q("INSERT INTO listings (user_id, category_id, pub_sec, title, price, promo_price, promo_until, event_at, event_type, barrio, mun, mun_code, description, photos, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [$u['id'], $f['category_id'], $f['pub_sec'], $f['title'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($paths), ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv') ? 'ok' : 'pend']);   // Servicios se publica sin revisión; el resto pasa por el administrador
   } catch (Throwable $e) { rm_files('listing', $paths); throw $e; }
   $id = (int)db()->lastInsertId();
-  if ($f['category_id'] !== 'srv') notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
+  if (!($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv')) notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
 function h_listings_update(array $in) {
@@ -791,19 +847,20 @@ function h_listings_update(array $in) {
   }
   if (count($new) < LISTING_PHOTO_MIN) { rm_files('listing', $fresh); jerr('Deja mínimo ' . LISTING_PHOTO_MIN . ' fotos'); }
   $oldPrice = (int)$r['price']; $newPrice = (int)$f['price'];
-  $changed = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type'] || $f['barrio'] !== $r['barrio']
+  $oldSec = listing_sec_of($r);
+  $changed = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type'] || $f['barrio'] !== $r['barrio']
     || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || $new !== $old;
   /* Si el anuncio YA estaba aprobado ('ok'), bajar su precio, activar/ajustar/quitar una promoción (sin subir el precio normal aprobado)
    * o reordenar sus fotos ya aprobadas (sin subir fotos nuevas) NO lo oculta ni lo devuelve a revisión. */
-  $contentChanged = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type']
+  $contentChanged = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type']
     || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh);
   $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
   $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
   $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;
-  $status = ($f['category_id'] === 'srv' && $r['status'] !== 'rej') ? 'ok' : (!$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend'));
+  $status = ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv' && $r['status'] !== 'rej') ? 'ok' : (!$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend'));
   $toPend = $changed && $status === 'pend';
-  q('UPDATE listings SET title=?, category_id=?, price=?, promo_price=?, promo_until=?, event_at=?, event_type=?, barrio=?, mun=?, mun_code=?, description=?, photos=?, status=?, paused=?, reviewed_by=?, reviewed_at=? WHERE id=?',
-    [$f['title'], $f['category_id'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
+  q('UPDATE listings SET title=?, category_id=?, pub_sec=?, price=?, promo_price=?, promo_until=?, event_at=?, event_type=?, barrio=?, mun=?, mun_code=?, description=?, photos=?, status=?, paused=?, reviewed_by=?, reviewed_at=? WHERE id=?',
+    [$f['title'], $f['category_id'], $f['pub_sec'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
      $toPend ? null : $r['reviewed_by'], $toPend ? null : $r['reviewed_at'], $id]);
   rm_files('listing', array_diff($old, $new));
   if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);

@@ -16,9 +16,9 @@ let L=[];
 const ST={get(k,d){if(window.Store&&Store.owns(k)){const v=Store.get(k);return v===undefined?d:v}try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){if(window.Store&&Store.owns(k))return;try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let U=ST.get('cm_users',[]);
 L=ST.get('cm_listings',[]);
-let S={tab:'home',sec:'prod',cs:[],dep:'',mun:'',pT:[],pD:0,pH:false,eT:[],eW:'',eG:false,lim:48,q:'',role:'user',fav:new Set(ST.get('cm_favs',[])),form:{c:'arr',ph:false},dark:ST.get('cm_theme',null)===null?matchMedia('(prefers-color-scheme: dark)').matches:ST.get('cm_theme',null)==='dark',me:null,auth:'in',sl:0};
+let S={tab:'home',sec:'all',cs:[],dep:'',mun:'',pT:[],pD:0,pH:false,eT:[],eW:'',eG:false,lim:48,q:'',role:'user',fav:new Set(ST.get('cm_favs',[])),form:{sec:'prod',c:'arr',ph:false},dark:ST.get('cm_theme',null)===null?matchMedia('(prefers-color-scheme: dark)').matches:ST.get('cm_theme',null)==='dark',me:null,auth:'in',sl:0};
 S.me=U.find(u=>u.id===Store.meId())||null;S.guest=!S.me;if(S.me){S.role=S.me.role;if(S.role==='admin')S.tab='admin'}
-(function(){const r=window.__SEO_ROUTE;if(!r)return;if(r.sec&&['prod','srv','emp','evt','promo'].includes(r.sec)){S.sec=r.sec;if(r.sec==='promo')S.f={min:'',max:'',barrio:'',foto:false,vf:false,ord:'desc'};if(r.sec==='evt')S.f={min:'',max:'',barrio:'',foto:false,vf:false,ord:'prox'}}if(r.cat){S.sec=r.cat==='evt'?'evt':['srv','emp'].includes(r.cat)?'srv':'prod';S.cs=[r.cat]}if(r.dep)S.dep=r.dep;if(r.mun){S.mun=r.mun;if(!S.dep)S.dep=r.mun.slice(0,2)}if(r.q)S.q=r.q;if(r.lid||r.cat||r.mun||r.sec||r.q)S.tab='home'})();
+(function(){const r=window.__SEO_ROUTE;if(!r)return;if(r.sec&&['all','prod','srv','emp','evt','promo'].includes(r.sec)){S.sec=r.sec;if(r.sec==='promo')S.f={min:'',max:'',barrio:'',foto:false,vf:false,ord:'desc'};if(r.sec==='evt')S.f={min:'',max:'',barrio:'',foto:false,vf:false,ord:'prox'}}if(r.cat){S.sec=r.cat==='evt'?'evt':['srv','emp'].includes(r.cat)?'srv':'prod';S.cs=[r.cat]}if(r.dep)S.dep=r.dep;if(r.mun){S.mun=r.mun;if(!S.dep)S.dep=r.mun.slice(0,2)}if(r.q)S.q=r.q;if(r.lid||r.cat||r.mun||r.sec||r.q)S.tab='home'})();
 document.documentElement.dataset.theme=S.dark?'dark':'light';
 function save(){ST.set('cm_cats',CUST);ST.set('cm_rq',RQ);ST.set('cm_rvc',RC);ST.set('cm_reports',RP);ST.set('cm_avisos',AV);ST.set('cm_ads',ADS);ST.set('cm_rates',R);ST.set('cm_chats',C);ST.set('cm_listings',L);ST.set('cm_favs',[...S.fav]);ST.set('cm_dark',S.dark)}
 const $=s=>document.querySelector(s);
@@ -51,11 +51,12 @@ const maxPh=c=>MAX_PH;   /* fotos por anuncio (todas las categorías): mínimo 4
 const bg=c=>'background:var(--soft);color:var(--ga)';   /* fondo liso cuando el anuncio no tiene foto */
 const pend=()=>L.filter(x=>x.s==='pend').length;
 function toast(m,k){document.querySelectorAll('.toast').forEach(x=>x.remove());const t=document.createElement('div');t.className='toast'+(k?' '+k:'');t.setAttribute('role',k==='err'?'alert':'status');t.textContent=m;$('#app').appendChild(t);setTimeout(()=>t.remove(),Math.min(7000,Math.max(2400,String(m).length*70)))}
-function go(t){if(S.tab==='pub'&&t!=='pub'&&!S.edit){keep();draftSave()}if(t!=='pub'&&S.edit){S.edit=null;S.form=draftLoad()}if(!S.me&&S.guest&&t!=='home'&&t!=='favs')return needAcc(t);if(S.me&&t==='pub'&&!canPub())return accStop();if(S.me&&S.me.ob&&(t==='pub'||t==='chat')&&!$('#ob'))return obCheck(1);if(t==='chat'&&S.tab==='chat')S.th=null;S.tab=t;ov();render();$('#m').scrollTop=0}
-function card(x,i){const nw=!!x.ts&&Date.now()-x.ts<864e5,sr=rt(x.uid),u=U.find(u=>u.id===x.uid),on=S.fav.has(x.id),sv=secOf(x.c)==='srv',pr=isPromo(x),inP=pr&&S.tab==='home'&&S.sec==='promo',ev=x.c==='evt',inE=ev&&!inP&&S.tab==='home'&&S.sec==='evt',
+function go(t){if(t!=='chat'&&typeof chResetCtx==='function')chResetCtx();if(S.tab==='pub'&&t!=='pub'&&!S.edit){keep();draftSave()}if(t!=='pub'&&S.edit){S.edit=null;S.form=draftLoad()}if(!S.me&&S.guest&&t!=='home'&&t!=='favs')return needAcc(t);if(S.me&&t==='pub'&&!canPub())return accStop();if(S.me&&S.me.ob&&(t==='pub'||t==='chat')&&!$('#ob'))return obCheck(1);if(t==='chat'&&S.tab==='chat'){chResetCtx();S.th=null}S.tab=t;ov();render();$('#m').scrollTop=0}
+function card(x,i){const nw=!!x.ts&&Date.now()-x.ts<864e5,sr=rt(x.uid),u=U.find(u=>u.id===x.uid),on=S.fav.has(x.id),lsec=lSec(x),sv=lsec==='srv',em=lsec==='emp',pr=isPromo(x),inP=pr&&S.tab==='home'&&S.sec==='promo',ev=lsec==='evt'||x.c==='evt',inE=ev&&!inP&&S.tab==='home'&&S.sec==='evt',
 P=`<div class="price">${fmt(x.p,x.c)}${oldP(x)}</div>`,UN=pr?`<div class="until">${ic('clock',14)} <span>${untilT(x.pu)}</span></div>`:'',WH=ev&&x.ea?`<div class="until">${ic('cal',14)} <span>${evT(x)}</span></div>`:'',LOC=`<div class="loc">${ic('pin',14)} <span>${ev&&x.loc?esc(x.loc+' · '+(x.mun||'')):cardLoc(x)}</span></div>`,TR=`<div class="trust"><span class="sn">${u?esc(u.name):''}</span>${admB(u)}${sr.n?`<span class="st">${ic('star',14,'currentColor')} ${sr.a.toFixed(1)} <small>(${sr.n})</small></span>`:''}</div>`;
+const secBadge=S.tab==='home'&&S.sec==='all'?(em?'<span class="tag t-emp">Empresa</span>':sv?`<span class="tag t-srv">${x.c==='emp'?'Empleo':'Servicio'}</span>`:ev?'<span class="tag t-evt">Evento</span>':''):'';
 /* En Promociones la tarjeta sigue el orden de una oferta: vendedor, precio con el anterior tachado, hasta cuándo y el botón */
-return `<article class="card${inP||inE?' pm':''}" tabindex="0" style="animation-delay:${Math.min(i,11)*35}ms" onclick="open_(${x.id})" onkeydown="if(event.key==='Enter'&&event.target===this)open_(${x.id})">${imgBox(x,52)}<div class="tags">${pr?`<span class="pct">-${dsc(x)}%</span>`:''}${inP?'':`<span class="tag">${inE?evK(x.et)[1]:cat(x.c)[1]}</span>`}${nw&&!pr?'<span class="nw">Nuevo hoy</span>':''}</div><button class="fav ${on?'on':''}" aria-label="${on?'Quitar de favoritos':'Guardar en favoritos'}" onclick="event.stopPropagation();fv(${x.id})">${ic('heart',20,on?'currentColor':'none')}</button><div class="info"><h3><a href="${listingPath(x,x.id)}" onclick="event.preventDefault()" style="color:inherit;text-decoration:none">${esc(x.t)}</a></h3>${inP?TR+P+UN+WH+LOC+'<span class="cbtn" aria-hidden="true">Ver oferta</span>':inE?TR+P+UN+WH+LOC+'<span class="cbtn" aria-hidden="true">Ver evento</span>':P+UN+WH+LOC+TR+(sv?`<span class="cbtn" aria-hidden="true">${x.c==='emp'?'Ver oferta':'Ver servicio'}</span>`:'')}</div></article>`}
+return `<article class="card${inP||inE?' pm':''}" tabindex="0" style="animation-delay:${Math.min(i,11)*35}ms" onclick="open_(${x.id})" onkeydown="if(event.key==='Enter'&&event.target===this)open_(${x.id})">${imgBox(x,52)}<div class="tags">${pr?`<span class="pct">-${dsc(x)}%</span>`:''}${secBadge}${inP?'':(!secBadge?`<span class="tag${em?' t-emp':''}">${inE?evK(x.et)[1]:em?'Empresa · '+cat(x.c)[1]:cat(x.c)[1]}</span>`:'')}${nw&&!pr?'<span class="nw">Nuevo hoy</span>':''}</div><button class="fav ${on?'on':''}" aria-label="${on?'Quitar de favoritos':'Guardar en favoritos'}" onclick="event.stopPropagation();fv(${x.id})">${ic('heart',20,on?'currentColor':'none')}</button><div class="info"><h3><a href="${listingPath(x,x.id)}" onclick="event.preventDefault()" style="color:inherit;text-decoration:none">${esc(x.t)}</a></h3>${inP?TR+P+UN+WH+LOC+'<span class="cbtn" aria-hidden="true">Ver oferta</span>':inE?TR+P+UN+WH+LOC+'<span class="cbtn" aria-hidden="true">Ver evento</span>':P+UN+WH+LOC+TR+(em?'<span class="cbtn" aria-hidden="true">Ver de empresa</span>':sv?`<span class="cbtn" aria-hidden="true">${x.c==='emp'?'Ver vacante':'Ver servicio'}</span>`:'')}</div></article>`}
 function feed(list){return list.length?list.map(card).join(''):'<div class="empty">No encontramos nada por aquí.<br>Sé el primero en publicar.</div>'}
 const nz=x=>String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const STOP=new Set(['de','el','la','los','las','en','un','una','con','para','y','a','por','del','al','que','se','mi','busco','quiero','necesito']);
@@ -67,18 +68,25 @@ T.forEach(t=>{let v=0;if(txt.includes(t))v=3;else{const m=t.length>=7?2:t.length
 return{ex:sc.filter(o=>o.all).sort((a,b)=>b.tot-a.tot).map(o=>o.x),near:sc.filter(o=>!o.all&&o.tot>0).sort((a,b)=>b.tot-a.tot).map(o=>o.x)}}
 let FM='';
 const sortL=l=>{const o=S.f.ord;if(o==='menor')return l.slice().sort((a,b)=>(a.p||9e15)-(b.p||9e15));if(o==='mayor')return l.slice().sort((a,b)=>b.p-a.p);if(o==='desc')return l.slice().sort((a,b)=>dsc(b)-dsc(a));if(o==='fin')return l.slice().sort((a,b)=>(a.pu||'9').localeCompare(b.pu||'9'));if(o==='prox')return l.slice().sort((a,b)=>(a.ea||'9').localeCompare(b.ea||'9'));return l};
-/* ===== Secciones del inicio (v4): Productos · Servicios y empleos · Empresas (la publicidad activa) ===== */
-const SRVC=['srv','emp'],SECS=[['prod','Productos'],['srv','Servicios y empleos'],['emp','Empresas'],['evt','Eventos'],['promo','Promociones']],SECSH={srv:'Servicios',promo:'Ofertas'};   /* SECSH: rótulo corto de la pestaña en celular */
+/* ===== Secciones del inicio (v5): Todo (portada unificada) · Productos · Servicios y empleos · Empresas · Eventos · Ofertas ===== */
+const SRVC=['srv','emp'],SECS=[['all','Todo','grid'],['prod','Productos','bag'],['srv','Servicios y empleos','wrench'],['emp','Empresas','building'],['evt','Eventos','cal'],['promo','Promociones','tag']],SECSH={all:'Todo',srv:'Servicios',promo:'Ofertas'};   /* SECSH: rótulo corto en celular */
 const secOf=c=>c==='evt'?'evt':SRVC.includes(c)?'srv':'prod';
-const secCats=()=>catsOn().filter(c=>secOf(c[0])===S.sec);
+const lSec=x=>(x&&['prod','srv','emp','evt'].includes(x.sec))?x.sec:secOf(x?x.c:'');
+const secLbl=s=>({all:'Todo',prod:'Productos',srv:'Servicios y empleos',emp:'Empresas',evt:'Eventos',promo:'Ofertas'})[s]||'Productos';
+const secCats=()=>S.sec==='all'?catsOn():S.sec==='emp'?catsOn().filter(c=>c[0]!=='evt'):catsOn().filter(c=>secOf(c[0])===S.sec);
 const secsOn=()=>SECS.filter(s=>(s[0]!=='srv'||catsOn().some(c=>SRVC.includes(c[0])))&&(s[0]!=='evt'||catsOn().some(c=>c[0]==='evt')));
-const pTypes=()=>[['prod','Productos'],['srv','Servicios']].concat(secsOn().some(s=>s[0]==='evt')?[['evt','Eventos']]:[]);
-const secTabs=()=>secsOn().map(s=>{const on=S.tab==='home'&&S.sec===s[0];const sh=SECSH[s[0]]||s[1];return `<button class="${on?'on':''}" data-t="${s[1]}" data-s="${sh}" aria-label="${s[1]}" ${on?'aria-current="page" ':''}onclick="setSec('${s[0]}')"><span class="tl">${s[1]}</span><span class="ts" aria-hidden="true">${sh}</span></button>`}).join('');
+const pTypes=()=>[['prod','Productos'],['srv','Servicios'],['emp','Empresas']].concat(secsOn().some(s=>s[0]==='evt')?[['evt','Eventos']]:[]);
+const secTabs=()=>secsOn().map(s=>{const on=S.tab==='home'&&S.sec===s[0];const sh=SECSH[s[0]]||s[1];return `<button class="${on?'on':''}" data-t="${s[1]}" data-s="${sh}" aria-label="${s[1]}" ${on?'aria-current="page" ':''}onclick="setSec('${s[0]}')"><i class="mti" aria-hidden="true">${ic(s[2],17)}</i><span class="tl">${s[1]}</span><span class="ts" aria-hidden="true">${sh}</span></button>`}).join('');
 /* Al cambiar de sección se sueltan los filtros propios de la anterior (la ubicación y lo escrito se conservan) */
 function secReset(s){if(s===S.sec)return;const o=(S.f&&S.f.ord)||'rec';S.f={min:'',max:'',barrio:'',foto:false,vf:false,ord:s==='promo'?'desc':s==='evt'?'prox':(['desc','fin','prox'].includes(o)?'rec':o)};S.pT=[];S.pD=0;S.pH=false;S.eT=[];S.eW='';S.eG=false}
 function setSec(s){secReset(s);S.sec=s;S.cs=[];S.lim=48;if(S.tab!=='home')return go('home');render();$('#m').scrollTop=0}
 function flt(){const f=S.f,q=S.q.trim(),on=secCats().map(c=>c[0]);let mn=+f.min||0,mx=+f.max||0;if(mn&&mx&&mn>mx)[mn,mx]=[mx,mn];S.cs=S.cs.filter(c=>on.includes(c));
-let l=L.filter(x=>live(x)&&!bl(x.uid)&&!bx(x.uid)&&(!S.mun||x.mc===S.mun)&&(!S.dep||String(x.mc||'').slice(0,2)===S.dep)&&(S.sec==='promo'?isPromo(x)&&(x.c!=='evt'||evOn(x))&&(!S.pT.length||S.pT.includes(secOf(x.c)))&&(!S.pD||dsc(x)>=S.pD)&&(!S.pH||x.pu===today()):S.sec==='evt'?x.c==='evt'&&evOn(x)&&(!S.eT.length||S.eT.includes(x.et))&&evIn(x,S.eW)&&(!S.eG||!x.p):secOf(x.c)===S.sec)&&(!S.cs.length||S.cs.includes(x.c)));
+let l=L.filter(x=>{if(!live(x)||bl(x.uid)||bx(x.uid))return false;if(S.mun&&x.mc!==S.mun)return false;if(S.dep&&String(x.mc||'').slice(0,2)!==S.dep)return false;const sx=lSec(x),isEv=sx==='evt'||x.c==='evt';
+if(S.sec==='all'){if(isEv&&!evOn(x))return false}
+else if(S.sec==='promo'){if(!isPromo(x)||(isEv&&!evOn(x)))return false;if(S.pT.length&&!S.pT.includes(sx))return false;if(S.pD&&dsc(x)<S.pD)return false;if(S.pH&&x.pu!==today())return false}
+else if(S.sec==='evt'){if(!isEv||!evOn(x))return false;if(S.eT.length&&!S.eT.includes(x.et))return false;if(!evIn(x,S.eW))return false;if(S.eG&&x.p)return false}
+else if(sx!==S.sec)return false;
+return !S.cs.length||S.cs.includes(x.c)});
 if(mn||mx)l=l.filter(x=>x.p>0&&(!mn||x.p>=mn)&&(!mx||x.p<=mx));
 if(f.barrio)l=l.filter(x=>nz(x.loc).includes(nz(f.barrio)));
 if(f.foto)l=l.filter(x=>x.ph&&x.ph.length);
@@ -87,29 +95,33 @@ FM='';
 if(q){const r=srch(l,q);if(r.ex.length){l=r.ex;FM='ok'}else if(r.near.length){l=r.near;FM='near'}else{l=[];FM='none'}if(f.ord!=='rec')l=sortL(l)}else l=sortL(l);
 return l}
 const nF=()=>{const f=S.f;return (S.dep||S.mun?1:0)+(f.min?1:0)+(f.max?1:0)+(f.barrio?1:0)+(f.foto?1:0)+(f.vf?1:0)+S.cs.length+S.pT.length+(S.pD?1:0)+(S.pH?1:0)+S.eT.length+(S.eW?1:0)+(S.eG?1:0)};
-function fChips(){const f=S.f,m=n=>'$'+(+n).toLocaleString('es-CO'),c=S.cs.map(k=>['c:'+k,cat(k)[1]]);if(S.dep||S.mun)c.unshift(['loc',esc(S.mun?munTxt((munBy(S.mun)||[''])[0],S.mun):depN(S.dep))]);if(f.min)c.push(['min','Desde '+m(f.min)]);if(f.max)c.push(['max','Hasta '+m(f.max)]);if(f.barrio)c.push(['barrio','Barrio: '+esc(f.barrio)]);if(f.foto)c.push(['foto','Con fotos']);if(f.vf)c.push(['vf','Vendedor verificado']);S.pT.forEach(t=>c.push(['pt:'+t,({prod:'Productos',srv:'Servicios',evt:'Eventos'})[t]]));if(S.pD)c.push(['pd',S.pD+' % o más']);if(S.pH)c.push(['ph','Termina hoy']);S.eT.forEach(t=>c.push(['et:'+t,evK(t)[1]]));if(S.eW)c.push(['ew',(EVW.find(w=>w[0]===S.eW)||['',''])[1]]);if(S.eG)c.push(['eg','Entrada libre']);
+function fChips(){const f=S.f,m=n=>'$'+(+n).toLocaleString('es-CO'),c=S.cs.map(k=>['c:'+k,cat(k)[1]]);if(S.dep||S.mun)c.unshift(['loc',esc(S.mun?munTxt((munBy(S.mun)||[''])[0],S.mun):depN(S.dep))]);if(f.min)c.push(['min','Desde '+m(f.min)]);if(f.max)c.push(['max','Hasta '+m(f.max)]);if(f.barrio)c.push(['barrio','Barrio: '+esc(f.barrio)]);if(f.foto)c.push(['foto','Con fotos']);if(f.vf)c.push(['vf','Vendedor verificado']);S.pT.forEach(t=>c.push(['pt:'+t,({prod:'Productos',srv:'Servicios',emp:'Empresas',evt:'Eventos'})[t]]));if(S.pD)c.push(['pd',S.pD+' % o más']);if(S.pH)c.push(['ph','Termina hoy']);S.eT.forEach(t=>c.push(['et:'+t,evK(t)[1]]));if(S.eW)c.push(['ew',(EVW.find(w=>w[0]===S.eW)||['',''])[1]]);if(S.eG)c.push(['eg','Entrada libre']);
 return c.length?c.map(x=>`<button class="fc" onclick="fx('${x[0]}')">${x[1]} ${ic('x',12)}</button>`).join('')+'<button class="fc cl" onclick="fclear()">Limpiar</button>':''}
 let FL=[],RN=0;   /* última lista filtrada y cuántos resultados hay (para «Ver más» y el contador) */
-const cntL=()=>RN.toLocaleString('es-CO')+(RN===1?' resultado':' resultados'),secT=()=>S.sec==='emp'?'Directorio de empresas':(SECS.find(s=>s[0]===S.sec)||SECS[0])[1];
+const cntL=()=>RN.toLocaleString('es-CO')+(RN===1?' resultado':' resultados'),secT=()=>S.sec==='all'?'Explora todo en Easify Go':S.sec==='emp'?'Publicaciones de empresas':(SECS.find(s=>s[0]===S.sec)||SECS[0])[1];
 /* ---- Búsqueda en todo el país ----
    El arranque trae solo los anuncios más recientes. Cada combinación de filtros se consulta también en el servidor (listings.page):
    lo que devuelve se suma a L y el contador pasa a ser el total real. Mientras tanto la lista se pinta al instante con lo que ya hay. */
 let SRV={k:'',total:null,n:0,busy:0};
 function srvQ(){const f=S.f;let mn=+f.min||0,mx=+f.max||0;if(mn&&mx&&mn>mx)[mn,mx]=[mx,mn];return {sec:S.sec,q:S.q.trim(),cats:S.cs.slice(),dep:S.mun?'':S.dep,mun:S.mun,min:mn,max:mx,barrio:f.barrio||'',foto:f.foto?1:0,vf:f.vf?1:0,ord:f.ord||'rec',tipos:S.sec==='promo'?S.pT.slice():[],disc:S.sec==='promo'?S.pD:0,hoy:S.sec==='promo'&&S.pH?1:0,etipos:S.sec==='evt'?S.eT.slice():[],cuando:S.sec==='evt'?S.eW:'',gratis:S.sec==='evt'&&S.eG?1:0}}
-const srvOn=()=>S.tab==='home'&&S.sec!=='emp'&&!!(window.DB&&DB.listings&&DB.listings.page);
+const srvOn=()=>S.tab==='home'&&!!(window.DB&&DB.listings&&DB.listings.page);
 const srvWait=()=>srvOn()&&(!!SRV.busy||JSON.stringify(srvQ())!==SRV.k);
 const srvMoreOk=()=>srvOn()&&!srvWait()&&SRV.total!=null&&SRV.n<SRV.total;
 function srvGo(){if(!srvOn())return;const o=srvQ(),k=JSON.stringify(o);if(k===SRV.k)return;SRV={k,total:null,n:0,busy:1};clearTimeout(srvGo.t);srvGo.t=setTimeout(()=>srvGet(o,k,0),250)}
 function srvGet(o,k,off){SRV.busy=1;DB.listings.page(Object.assign({limit:96,offset:off},o)).then(r=>{if(k!==SRV.k)return;const it=(r&&r.items)||[];it.forEach(x=>{const l=Store.listing(x);if(!L.some(a=>a.id===l.id))L.push(l);if(x.seller&&!U.some(u=>u.id===l.uid))U.push(Store.user(x.seller))});SRV.total=(r&&r.total)||0;SRV.n=off+it.length;if(!it.length)SRV.n=SRV.total;SRV.busy=0;hl()}).catch(()=>{if(k===SRV.k){SRV.busy=0;SRV.total=null;hl()}})}
 const moreHTML=()=>(FL.length>S.lim||srvMoreOk())?`<div class="more" id="mr"><span>Mostrando ${Math.min(S.lim,FL.length).toLocaleString('es-CO')} de ${RN.toLocaleString('es-CO')}</span><button class="btn b4" onclick="more()">Ver más anuncios</button></div>`:'';
 function more(){const g=$('#gr'),m=$('#mr');if(!g)return;const a=S.lim,ok=srvMoreOk();S.lim+=48;g.insertAdjacentHTML('beforeend',FL.slice(a,S.lim).map(card).join(''));if(m)m.outerHTML=moreHTML();if(ok&&S.lim+48>SRV.n)srvGet(srvQ(),SRV.k,SRV.n)}
-function empCard(a,i){const ph=(a.ph&&a.ph[0])||a.img,cf=!ph&&a.f!=null;return `<article class="card emp" tabindex="0" style="animation-delay:${Math.min(i,11)*35}ms" onclick="adv('${a.id}')" onkeydown="if(event.key==='Enter')adv('${a.id}')"><div class="img${cf?' cf'+a.f:''}" style="${ph||cf?'':bg()}">${ph?`<img class="pi" loading="lazy" decoding="async" src="${ph}" alt="${esc(a.t)}">`:cf?'':ic('megaphone',52)}</div><div class="info"><h3>${esc(a.t)}</h3>${a.m?`<p class="sub">${esc(a.m)}</p>`:''}${a.addr?`<div class="loc">${ic('pin',14)} <span>${esc(a.addr)}</span></div>`:''}<span class="cbtn" aria-hidden="true">Ver empresa</span></div></article>`}
+function empCard(a,i){const ph=(a.ph&&a.ph[0])||a.img,cf=!ph&&a.f!=null;return `<article class="card emp" tabindex="0" style="animation-delay:${Math.min(i,11)*35}ms" onclick="adv('${a.id}')" onkeydown="if(event.key==='Enter')adv('${a.id}')"><div class="img${cf?' cf'+a.f:''}" style="${ph||cf?'':bg()}">${ph?`<img class="pi" loading="lazy" decoding="async" src="${ph}" alt="${esc(a.t)}">`:cf?'':ic('megaphone',52)}</div><div class="tags"><span class="tag t-emp">Negocio destacado</span></div><div class="info"><h3>${esc(a.t)}</h3>${a.m?`<p class="sub">${esc(a.m)}</p>`:''}${a.addr?`<div class="loc">${ic('pin',14)} <span>${esc(a.addr)}</span></div>`:''}<span class="cbtn" aria-hidden="true">Ver empresa</span></div></article>`}
+function empDirMatches(q){const T=nz(q||'');return ADS.filter(a=>a.on&&!dEx(a)&&(!T||nz([a.t,a.m,a.d,a.addr].filter(Boolean).join(' ')).includes(T)))}
 function resHTML(){const q=S.q.trim();
-if(S.sec==='emp'){const T=nz(q),l=ADS.filter(a=>a.on&&!dEx(a)&&(!T||nz([a.t,a.m,a.d,a.addr].filter(Boolean).join(' ')).includes(T)));FL=[];RN=l.length;return l.length?`<div class="grid" id="gr">${l.map(empCard).join('')}</div>`:`<div class="nofd"><b>${q?'No encontramos esa empresa':'Aún no hay empresas publicadas'}</b><span>${q?`No hay resultados para «${esc(q)}». Prueba con otro nombre o sector.`:'Cuando un negocio se anuncie en Easify Go aparecerá aquí.'}</span>${q?'<button class="btn b3" onclick="clearAll()">Limpiar búsqueda</button>':''}</div>`}
-const l=flt(),act=fChips(),w=srvWait();FL=l;RN=(w||SRV.total==null||SRV.n>=SRV.total||FM==='near')?l.length:Math.max(SRV.total,l.length);let body;
-if(!l.length&&w)body=`<div class="nofd"><b>Buscando en todo el país…</b><span>Estamos consultando los anuncios que cumplen estos filtros.</span></div>`;
-else if(!l.length)body=`<div class="nofd"><b>${q?'No se encontró lo buscado':S.sec==='promo'?'No hay promociones con estos filtros':S.sec==='evt'?'No hay eventos con estos filtros':'No hay anuncios con estos filtros'}</b><span>${q?`No hay resultados para «${esc(q)}». Prueba con otra palabra, quita los filtros o explora una categoría.`:(S.sec==='promo'?'Prueba con otro descuento u otra ubicación, o quita «Termina hoy».':S.sec==='evt'?'Prueba con otra fecha, otro tipo de evento u otra ubicación.':'Prueba cambiando la ubicación, el precio o la categoría.')}</span><button class="btn b3" onclick="clearAll()">Limpiar búsqueda y filtros</button></div>`;
-else body=(FM==='near'?`<div class="nres">${ic('search',18)}<div><b>No encontramos «${esc(q)}» exactamente</b><span>Te mostramos opciones parecidas o cercanas.</span></div></div>`:'')+`<div class="grid" id="gr">${l.slice(0,S.lim).map(card).join('')}</div>${moreHTML()}`;
+const l=flt(),act=fChips(),w=srvWait();
+const empAds=(S.sec==='emp'||(S.sec==='all'&&!nF()))?empDirMatches(q):[];
+FL=l;const baseN=(w||SRV.total==null||SRV.n>=SRV.total||FM==='near')?l.length:Math.max(SRV.total,l.length);
+RN=baseN+(S.sec==='emp'?empAds.length:0);let body;
+const empStrip=empAds.length&&S.sec==='emp'?`<div class="grid" style="margin-bottom:${l.length?'18px':'0'}">${empAds.map(empCard).join('')}</div>`:'';
+if(!l.length&&!empStrip&&w)body=`<div class="nofd"><b>Buscando en todo el país…</b><span>Estamos consultando los anuncios que cumplen estos filtros.</span></div>`;
+else if(!l.length&&!empStrip)body=`<div class="nofd"><b>${q?'No se encontró lo buscado':S.sec==='promo'?'No hay ofertas con estos filtros':S.sec==='evt'?'No hay eventos con estos filtros':S.sec==='emp'?'Aún no hay publicaciones de empresas con estos filtros':'No hay anuncios con estos filtros'}</b><span>${q?`No hay resultados para «${esc(q)}». Prueba con otra palabra, quita los filtros o explora todo.`:(S.sec==='promo'?'Prueba con otro descuento u otra ubicación, o quita «Termina hoy».':S.sec==='evt'?'Prueba con otra fecha, otro tipo de evento u otra ubicación.':S.sec==='emp'?'Aquí aparecen las publicaciones de cuentas verificadas como Empresa.':'Prueba cambiando la ubicación, el precio o la categoría.')}</span>${q||nF()||S.sec!=='all'?`<button class="btn b3" onclick="${S.sec!=='all'&&!q&&!nF()?"setSec('all')":'clearAll()'}">${S.sec!=='all'&&!q&&!nF()?'Ver todo en Easify Go':'Limpiar búsqueda y filtros'}</button>`:''}</div>`;
+else body=(FM==='near'?`<div class="nres">${ic('search',18)}<div><b>No encontramos «${esc(q)}» exactamente</b><span>Te mostramos opciones parecidas o cercanas.</span></div></div>`:'')+empStrip+(l.length?`<div class="grid" id="gr">${l.slice(0,S.lim).map(card).join('')}</div>${moreHTML()}`:'');
 return `${act?`<div class="fch">${act}</div>`:''}${body}`}
 function fx(k){if(k==='loc'){S.dep='';S.mun=''}else if(k.indexOf('et:')===0)S.eT=S.eT.filter(t=>t!==k.slice(3));else if(k==='ew')S.eW='';else if(k==='eg')S.eG=false;else if(k.indexOf('pt:')===0)S.pT=S.pT.filter(t=>t!==k.slice(3));else if(k==='pd')S.pD=0;else if(k==='ph')S.pH=false;else if(k.indexOf('c:')===0)S.cs=S.cs.filter(c=>c!==k.slice(2));else S.f[k]=(k==='foto'||k==='vf')?false:'';S.lim=48;fsync()}
 function tgPT(t){S.pT=t?(S.pT.includes(t)?S.pT.filter(x=>x!==t):S.pT.concat(t)):[];if(S.pT.length>=pTypes().length)S.pT=[];S.lim=48;fsync()}
@@ -156,21 +168,21 @@ return `<section class="pbn" id="hb" aria-roledescription="carrusel" aria-label=
 function hbGo(i,user){const el=$('#hb');if(!el)return;const it=el.querySelectorAll('.hbi'),n=it.length;if(!n)return;S.hs=((i%n)+n)%n;it.forEach((e,k)=>{e.classList.toggle('on',k===S.hs);if(k===S.hs)e.removeAttribute('aria-hidden');else e.setAttribute('aria-hidden','true')});el.querySelectorAll('.hbd button').forEach((e,k)=>{e.classList.toggle('on',k===S.hs);if(k===S.hs)e.setAttribute('aria-current','true');else e.removeAttribute('aria-current')});if(user)hbT0=Date.now()+9000}
 function hbTick(){if(hbP||document.hidden||Date.now()<hbT0||S.tab!=='home'||$('#md')||($('#ov')&&$('#ov').firstChild))return;hbGo((S.hs||0)+1)}
 function hbSw(e){const d=e.changedTouches[0].clientX-hbX;if(Math.abs(d)>40)hbGo(S.hs+(d<0?1:-1),1)}
-function hbCat(sec,cs){const t=secsOn().some(s=>s[0]===sec)?sec:'prod';secReset(t);S.sec=t;S.cs=cs.filter(c=>secCats().some(x=>x[0]===c));S.lim=48;render();const r=$('.rh');if(r)r.scrollIntoView({behavior:'smooth',block:'start'})}
+function hbCat(sec,cs){const t=secsOn().some(s=>s[0]===sec)?sec:'all';secReset(t);S.sec=t;S.cs=cs.filter(c=>secCats().some(x=>x[0]===c));S.lim=48;render();const r=$('.rh');if(r)r.scrollIntoView({behavior:'smooth',block:'start'})}
 function hbAd(){location.href='mailto:'+CONTACT_MAIL+'?subject='+encodeURIComponent('Quiero anunciar mi negocio en Easify Go')}
 if(!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches))setInterval(hbTick,5500);
-function home(){if(!secsOn().some(s=>s[0]===S.sec))S.sec='prod';const emp=S.sec==='emp',H={prod:['¿Qué estás buscando?','Buscar arriendos, motos, solares...'],srv:['Encuentra un servicio','¿Qué servicio o empleo necesitas?'],emp:['Encuentra empresas','Nombre o sector'],evt:['Encuentra eventos','Concierto, feria, taller...'],promo:['Encuentra ofertas','¿Qué estás buscando?']}[S.sec],body=resHTML(),n=nF();setTimeout(()=>{srvGo();const e=$('.mtabs .on'),w=$('.mtabs');if(e&&w)w.scrollLeft=Math.max(0,e.offsetLeft-w.clientWidth/2+e.offsetWidth/2)},0);
+function home(){if(!secsOn().some(s=>s[0]===S.sec))S.sec='all';const H={all:['¿Qué necesitas hoy?','Busca productos, servicios, empresas o eventos...'],prod:['¿Qué producto buscas?','Buscar arriendos, motos, solares...'],srv:['Encuentra un servicio','¿Qué servicio o empleo necesitas?'],emp:['Publicaciones de empresas','Nombre del negocio, producto o servicio...'],evt:['Encuentra eventos','Concierto, feria, taller...'],promo:['Encuentra ofertas','¿Qué estás buscando con descuento?']}[S.sec],body=resHTML(),n=nF();setTimeout(()=>srvGo(),0);
 return `<div class="mtop"><div class="logo">${LOGO}<span>Easify <b>Go</b></span></div><button class="pill2" aria-label="Cambiar entre tema claro y oscuro" onclick="theme()">${ic(S.dark?'sun':'moon',16)}</button></div><div class="mtabs" role="navigation" aria-label="Secciones">${secTabs()}</div>
-${hbHTML()}<div class="cw sbw"><div class="sbox"><h1 class="bh">${H[0]}</h1><form class="sbar" role="search" onsubmit="event.preventDefault();S.lim=48;hl();document.getElementById('q').blur()"><span class="si">${ic('search',22)}</span><input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="${H[1]}" aria-label="${H[1]}" value="${esc(S.q)}" oninput="S.q=this.value;S.lim=48;hl()">${emp?'':`<label class="sloc">${ic('pin',20)}<select id="qd" data-loc="dep" aria-label="Departamento" onchange="setDep(this.value)">${depOpts(S.dep,'Todos los departamentos')}</select></label><label class="sloc smun" ${S.dep?'':'hidden'}><select id="qm" data-loc="mun" aria-label="Municipio" onchange="setMun(this.value)">${munOpts(S.dep,S.mun,'Todos los municipios')}</select></label>`}<button class="sgo" type="submit">Buscar</button></form></div></div>
-<div class="cw lay${emp?' nos':''}">${emp?'':`<aside class="side" aria-label="Filtros"><h2>Filtros</h2>${filtersHTML()}<button class="lnk fcl" ${n?'':'hidden'} onclick="fclear()">Limpiar filtros</button></aside>`}<section class="res">${avisosHTML()}<div class="rh"><div class="rt"><h2 class="rtt">${secT()}</h2><span id="rc">${cntL()}</span></div>${emp?'':`<button class="fbtn" onclick="fopen()">${ic('filter',17)} Filtros<i ${n?'':'hidden'}>${n}</i></button><label class="ord"><span>Ordenar por:</span>${sortSel()}</label>`}</div>
+${hbHTML()}<div class="cw sbw"><div class="sbox"><h1 class="bh">${H[0]}</h1><form class="sbar" role="search" onsubmit="event.preventDefault();S.lim=48;hl();document.getElementById('q').blur()"><span class="si">${ic('search',22)}</span><input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="${H[1]}" aria-label="${H[1]}" value="${esc(S.q)}" oninput="S.q=this.value;S.lim=48;hl()"><label class="sloc">${ic('pin',20)}<select id="qd" data-loc="dep" aria-label="Departamento" onchange="setDep(this.value)">${depOpts(S.dep,'Todos los departamentos')}</select></label><label class="sloc smun" ${S.dep?'':'hidden'}><select id="qm" data-loc="mun" aria-label="Municipio" onchange="setMun(this.value)">${munOpts(S.dep,S.mun,'Todos los municipios')}</select></label><button class="sgo" type="submit">Buscar</button></form></div></div>
+<div class="cw lay"><aside class="side" aria-label="Filtros"><h2>Filtros</h2>${filtersHTML()}<button class="lnk fcl" ${n?'':'hidden'} onclick="fclear()">Limpiar filtros</button></aside><section class="res">${avisosHTML()}<div class="rh"><div class="rt"><h2 class="rtt">${secT()}</h2><span id="rc">${cntL()}</span></div><button class="fbtn" onclick="fopen()">${ic('filter',17)} Filtros<i ${n?'':'hidden'}>${n}</i></button><label class="ord"><span>Ordenar por:</span>${sortSel()}</label></div>
 <div id="rs">${body}</div></section></div>`}
 function hl(){const r=$('#rs');if(!r)return;r.innerHTML=resHTML();const c=$('#rc'),n=nF();if(c)c.textContent=cntL();document.querySelectorAll('.fbtn i').forEach(e=>{e.textContent=n;e.hidden=!n});document.querySelectorAll('.fcl').forEach(e=>e.hidden=!n);srvGo()}
 function fv(id){if(!S.me){toast('Crea tu cuenta para guardar favoritos');return needAcc('home')}const _x=L.find(a=>a.id===id),on=S.fav.has(id);if(on){S.fav.delete(id);if(_x&&_x.fv>0)_x.fv--}else{S.fav.add(id);track('f');if(_x)_x.fv=(_x.fv||0)+1}const o=S.ovId;render();if(o)open_(o,1);(on?DB.favorites.remove(id):DB.favorites.add(id)).catch(e=>{if(on){S.fav.add(id);if(_x)_x.fv=(_x.fv||0)+1}else{S.fav.delete(id);if(_x&&_x.fv>0)_x.fv--}const o2=S.ovId;render();if(o2)open_(o2,1);toast((e&&e.message)||'No se pudo guardar el favorito')})}
 function favs(){return `<div class="pad"><h1>Favoritos</h1><p>Lo que te gustó, siempre a la mano.</p></div><div class="grid">${feed(L.filter(x=>S.fav.has(x.id)&&live(x)))}</div>`}
-function open_(id,re){const x=L.find(a=>a.id===id);S.ovId=id;if(x){document.title=x.t+(x.mun?' en '+x.mun:'')+' · Easify Go';if(!re&&live(x)){try{const np=listingPath(x,x.id);if(location.pathname!==np)history.replaceState(null,'',np+location.search)}catch(e){}}}if(!re){if(x&&!(S.me&&x.uid===S.me.id)){x.vw=(x.vw||0)+1;if(live(x))DB.listings.bumpView(x.id)}track('a');if(!S.oa){S.oa=1;track('ao')}ST.set('cm_opens',(+ST.get('cm_opens',0)||0)+1)}const sel=U.find(u=>u.id===x.uid),mineL=!!S.me&&x.uid===S.me.id;const st={ok:['Anuncio revisado','check'],pend:['En revisión','clock'],rej:['Rechazado','x']}[x.s];
+function open_(id,re){const x=L.find(a=>a.id===id);if(!re)S._pvBack=null;S.pvId=null;S.ovId=id;if(x){document.title=x.t+(x.mun?' en '+x.mun:'')+' · Easify Go';if(!re&&live(x)){try{const np=listingPath(x,x.id);if(location.pathname!==np)history.replaceState(null,'',np+location.search)}catch(e){}}}if(!re){if(x&&!(S.me&&x.uid===S.me.id)){x.vw=(x.vw||0)+1;if(live(x))DB.listings.bumpView(x.id)}track('a');if(!S.oa){S.oa=1;track('ao')}ST.set('cm_opens',(+ST.get('cm_opens',0)||0)+1)}const sel=U.find(u=>u.id===x.uid),mineL=!!S.me&&x.uid===S.me.id;const st={ok:['Anuncio revisado','check'],pend:['En revisión','clock'],rej:['Rechazado','x']}[x.s];
 const chat=mineL?'':`<button class="btn b1" onclick="openChat(${x.id})">${ic('chat',18)} ${S.role==='admin'?'Escribir al vendedor':'Chatear con el vendedor'}</button>`;
 $('#ov').innerHTML=`<div class="sheet"><button class="back" onclick="ov()" aria-label="Cerrar">${ic('back',20)}</button><div class="dg"><div class="gl">${carHTML(x)}</div><div class="body">
-<div class="chips0"><span class="chip">${cat(x.c)[1]}</span><span class="chip ${x.s}">${ic(st[1],12)} ${st[0]}</span></div>
+<div class="chips0">${lSec(x)==='emp'?'<span class="chip ok">Empresa</span>':lSec(x)==='srv'?'<span class="chip">Servicio</span>':lSec(x)==='evt'?'<span class="chip">Evento</span>':''}<span class="chip">${cat(x.c)[1]}</span><span class="chip ${x.s}">${ic(st[1],12)} ${st[0]}</span></div>
 <h1>${esc(x.t)}</h1><div class="price">${fmt(x.p,x.c)}${oldP(x)}</div>${isPromo(x)?`<div class="until"><span class="pct">-${dsc(x)}%</span>${ic('clock',14)} <span>${untilT(x.pu)}</span></div>`:''}${x.c==='evt'&&x.ea?`<div class="until">${ic('cal',14)} <span>${evT(x,1)}${evOn(x)?'':' · Este evento ya pasó'}</span></div>`:''}<div class="loc">${ic('pin',13)} ${esc([x.loc,munTxt(x.mun,x.mc)].filter(Boolean).join(', '))}</div>
 <div class="box"><b class="bt">Descripción</b>${esc(x.d)}</div>
 <div class="box seller"${sel?` onclick="pv('${sel.id}')" style="cursor:pointer"`:''}>${avh(sel||{name:x.o},44)}<div style="flex:1;min-width:0"><b>${esc(x.o)}</b>${admB(sel)}${sel?` ${stars(sel.id)}`:''}<small style="color:var(--mut)">${sel?esc([sel.barrio,munTxt(sel.mun,sel.mc)].filter(Boolean).join(', ')):'Vendedor en Easify Go'}</small>${sel&&sel.bio?`<br><small>${esc(sel.bio)}</small>`:''}</div><button class="fav ${S.fav.has(x.id)?'on':''}" style="position:static;box-shadow:var(--sh)" onclick="event.stopPropagation();fv(${x.id})">${ic('heart',16,S.fav.has(x.id)?'currentColor':'none')}</button></div>
@@ -207,14 +219,21 @@ return `<div class="pad"><h1>Verificación de vendedores</h1><p>Confirma la iden
 <div class="stats"><div class="stat"><b>${ok.length}</b><small>Verificados</small></div><div class="stat"><b>${pe.length}</b><small>Solicitudes</small></div><div class="stat"><b>${un}</b><small>Sin verificar</small></div></div>
 <label class="sq">${ic('search',18)}<input readonly onfocus="this.removeAttribute('readonly')" id="vf_q" type="search" placeholder="Buscar por nombre, correo o teléfono" value="${esc(S.vq||'')}" oninput="vfSearch(this.value)" autocomplete="off"></label><div id="vfl">${vrfList()}</div></div>`}
 function vfRej(id){const m=$('#vr_'+id).value;if(!m)return toast('Elige un motivo');vfSet(id,'rej',m)}
-function ov(){const had=!!S.ovId;document.title=PAGE_T;S.pvId=null;S.ovId=null;$('#ov').innerHTML='';if(had&&/\/anuncio\/\d+/.test(location.pathname)){try{history.replaceState(null,'',(APP_BASE||'/')+location.search)}catch(e){}}}
-/* ---- Borrador local de publicación (por usuario) + elección de portada y municipio por anuncio ---- */
+function ov(force){if(!force&&S.pvId&&S._pvBack){const lid=S._pvBack;S._pvBack=null;S.pvId=null;if(L.some(a=>a.id===lid)){open_(lid,1);return}}const had=!!S.ovId;document.title=PAGE_T;S._pvBack=null;S.pvId=null;S.ovId=null;$('#ov').innerHTML='';if(had&&/\/anuncio\/\d+/.test(location.pathname)){try{history.replaceState(null,'',(APP_BASE||'/')+location.search)}catch(e){}}}
+/* ---- Borrador local de publicación (por usuario) + elección de sección, portada y municipio por anuncio ---- */
 let _pd=-1;
-function emptyForm(){const mc=(S.me&&S.me.mc)||'27001';return{c:'arr',ph:[],t:'',p:'',pp:'',pu:'',et:'',ea:'',l:'',d:'',dep:String(mc).slice(0,2),mc,_du:S.me?S.me.id:''}}
-function draftHas(f){if(!f)return false;const defMc=(S.me&&S.me.mc)||'27001';return !!((Array.isArray(f.ph)&&f.ph.length)||(f.t&&f.t.trim())||f.p||f.pp||f.pu||f.et||f.ea||(f.l&&f.l.trim())||(f.d&&f.d.trim())||(f.c&&f.c!=='arr')||(f.mc&&f.mc!==defMc))}
+const isEmpAcc=()=>!!(S.me&&(S.role==='admin'||S.me.tp==='empresa'));
+const pubCatsFor=sec=>{const all=catsOn();if(sec==='evt')return [['evt','Eventos','cal']];if(sec==='srv')return all.filter(c=>SRVC.includes(c[0]));if(sec==='emp')return all.filter(c=>c[0]!=='evt');return all.filter(c=>!SRVC.includes(c[0])&&c[0]!=='evt')};
+const defCatFor=sec=>{const cs=pubCatsFor(sec);return cs.length?cs[0][0]:(sec==='evt'?'evt':sec==='srv'?'srv':'arr')};
+function emptyForm(){const mc=(S.me&&S.me.mc)||'27001',sec=isEmpAcc()?'emp':'prod';return{sec,c:defCatFor(sec),promo:0,ph:[],t:'',p:'',pp:'',pu:'',et:'',ea:'',l:'',d:'',dep:String(mc).slice(0,2),mc,_du:S.me?S.me.id:''}}
+function draftHas(f){if(!f)return false;const defMc=(S.me&&S.me.mc)||'27001',defSec=isEmpAcc()?'emp':'prod';return !!((Array.isArray(f.ph)&&f.ph.length)||(f.t&&f.t.trim())||f.p||f.pp||f.pu||f.et||f.ea||(f.l&&f.l.trim())||(f.d&&f.d.trim())||(f.sec&&f.sec!==defSec)||(f.c&&f.c!==defCatFor(f.sec||'prod'))||(f.mc&&f.mc!==defMc))}
 function draftBarUpd(){const b=$('#drbar');if(b)b.hidden=!!S.edit||!draftHas(S.form)}
-function draftSave(){if(!S.me||S.edit)return;const k='cm_draft_'+S.me.id,f=S.form;if(!draftHas(f)){try{localStorage.removeItem(k)}catch(e){}draftBarUpd();return}const o={c:f.c||'arr',ph:Array.isArray(f.ph)?f.ph:[],t:f.t||'',p:f.p||'',pp:f.pp||'',pu:f.pu||'',et:f.et||'',ea:f.ea||'',l:f.l||'',d:f.d||'',dep:f.dep||'',mc:f.mc||''};try{localStorage.setItem(k,JSON.stringify(o))}catch(e){const ph=o.ph.slice();while(ph.length){ph.pop();try{localStorage.setItem(k,JSON.stringify(Object.assign({},o,{ph})));break}catch(_){}}}draftBarUpd()}
-function draftLoad(){const base=emptyForm();if(!S.me)return base;try{const raw=localStorage.getItem('cm_draft_'+S.me.id);if(!raw)return base;const d=JSON.parse(raw);if(!d||typeof d!=='object')return base;const hasMc=!!(d.mc&&munBy(d.mc)),dep=hasMc?String(d.mc).slice(0,2):(DEPS.some(x=>x[0]===d.dep)?d.dep:base.dep),mc=hasMc?d.mc:(dep===base.dep?base.mc:''),c=catsOn().some(x=>x[0]===d.c)?d.c:'arr';return Object.assign(base,{c,ph:Array.isArray(d.ph)?d.ph.slice(0,maxPh(c)):[],t:String(d.t||''),p:String(d.p||''),pp:String(d.pp||''),pu:String(d.pu||''),et:String(d.et||''),ea:String(d.ea||''),l:String(d.l||''),d:String(d.d||''),dep,mc})}catch(e){return base}}
+function draftSave(){if(!S.me||S.edit)return;const k='cm_draft_'+S.me.id,f=S.form;if(!draftHas(f)){try{localStorage.removeItem(k)}catch(e){}draftBarUpd();return}const o={sec:f.sec||'prod',c:f.c||'arr',promo:f.promo?1:0,ph:Array.isArray(f.ph)?f.ph:[],t:f.t||'',p:f.p||'',pp:f.pp||'',pu:f.pu||'',et:f.et||'',ea:f.ea||'',l:f.l||'',d:f.d||'',dep:f.dep||'',mc:f.mc||''};try{localStorage.setItem(k,JSON.stringify(o))}catch(e){const ph=o.ph.slice();while(ph.length){ph.pop();try{localStorage.setItem(k,JSON.stringify(Object.assign({},o,{ph})));break}catch(_){}}}draftBarUpd()}
+function draftLoad(){const base=emptyForm();if(!S.me)return base;try{const raw=localStorage.getItem('cm_draft_'+S.me.id);if(!raw)return base;const d=JSON.parse(raw);if(!d||typeof d!=='object')return base;const hasMc=!!(d.mc&&munBy(d.mc)),dep=hasMc?String(d.mc).slice(0,2):(DEPS.some(x=>x[0]===d.dep)?d.dep:base.dep),mc=hasMc?d.mc:(dep===base.dep?base.mc:'');
+let sec=['prod','srv','emp','evt'].includes(d.sec)?d.sec:(d.c==='evt'?'evt':SRVC.includes(d.c)?'srv':'prod');
+if(sec==='emp'&&!isEmpAcc())sec='prod';
+const cs=pubCatsFor(sec),c=cs.some(x=>x[0]===d.c)?d.c:defCatFor(sec),pp=String(d.pp||''),pu=String(d.pu||'');
+return Object.assign(base,{sec,c,promo:(d.promo||pp||pu)?1:0,ph:Array.isArray(d.ph)?d.ph.slice(0,maxPh(c)):[],t:String(d.t||''),p:String(d.p||''),pp,pu,et:String(d.et||''),ea:String(d.ea||''),l:String(d.l||''),d:String(d.d||''),dep,mc})}catch(e){return base}}
 function draftClear(ask){if(ask&&!confirm('¿Limpiar el formulario? Se borrarán los textos y fotos del borrador actual.'))return;clearTimeout(S._drT);if(S.me){try{localStorage.removeItem('cm_draft_'+S.me.id)}catch(e){}}S.form=emptyForm();if(S.tab==='pub')render();if(ask)toast('Borrador descartado')}
 function draftHit(){clearTimeout(S._drT);S._drT=setTimeout(()=>{if(S.tab==='pub'&&!S.edit){keep();draftSave()}},250)}
 const draftFlush=()=>{if(S.me&&S.tab==='pub'&&!S.edit&&$('#f_t')){keep();draftSave()}};
@@ -226,32 +245,64 @@ function pbPick(c){const m=munBy(c);if(!m)return;keep();S.form.mc=c;S.form.dep=S
 function covPh(i){keep();const a=S.form.ph;if(!Array.isArray(a)||i<=0||i>=a.length)return;const it=a.splice(i,1)[0];a.unshift(it);draftSave();render();toast('Foto elegida como portada')}
 function mvPh(i,d){keep();const a=S.form.ph,j=i+d;if(!Array.isArray(a)||i<0||j<0||i>=a.length||j>=a.length)return;const t=a[i];a[i]=a[j];a[j]=t;draftSave();render()}
 function ptDrop(j){if(_pd<0||_pd===j||!Array.isArray(S.form.ph))return;keep();const a=S.form.ph,it=a.splice(_pd,1)[0];a.splice(j,0,it);_pd=-1;draftSave();render()}
+function pubSecPick(sec){
+  if(sec==='emp'&&!isEmpAcc()){
+    accMd(`<span class="acic">${ic('building',26)}</span><h3>Sección exclusiva para cuentas de Empresa</h3><p>En <b>Empresas</b> solo pueden publicar negocios registrados con cuenta de Empresa (con NIT y responsable). Tu cuenta actual es de <b>${actN(S.me&&S.me.tp)}</b>.</p><button class="btn b3" onclick="accEdit()">Cambiar mi cuenta a Empresa</button>${accX('Seguir publicando en otra sección')}`);
+    return;
+  }
+  keep();
+  S.form.sec=sec;
+  const cs=pubCatsFor(sec);
+  if(!cs.some(x=>x[0]===S.form.c))S.form.c=defCatFor(sec);
+  if(S.form.c==='emp'){S.form.promo=0;S.form.pp='';S.form.pu=''}
+  draftSave();render();
+}
+function pubPromoTog(on){keep();S.form.promo=on?1:0;if(!on){S.form.pp='';S.form.pu=''}draftSave();render()}
 
 function pub(){if(!S.edit&&S.me&&S.form._du!==S.me.id)S.form=draftLoad();
-const f=S.form,sv=f.c==='srv',ev=f.c==='evt',mx=maxPh(f.c),ph=Array.isArray(f.ph)?f.ph:[],ed=S.edit?L.find(a=>a.id===S.edit):null,edOk=!!(ed&&ed.s==='ok');
+const f=S.form;
+if(!['prod','srv','emp','evt'].includes(f.sec))f.sec=f.c==='evt'?'evt':SRVC.includes(f.c)?'srv':'prod';
+if(f.sec==='emp'&&!isEmpAcc())f.sec='prod';
+const cs=pubCatsFor(f.sec);if(!cs.some(x=>x[0]===f.c))f.c=defCatFor(f.sec);
+if(f.promo===undefined)f.promo=(f.pp||f.pu)?1:0;
+const psec=f.sec,sv=psec==='srv',em=psec==='emp',ev=psec==='evt',mx=maxPh(f.c),ph=Array.isArray(f.ph)?f.ph:[],ed=S.edit?L.find(a=>a.id===S.edit):null,edOk=!!(ed&&ed.s==='ok'),empOk=isEmpAcc();
 if(f.dep===undefined){const def=(S.me&&S.me.mc)||'27001';f.mc=(f.mc&&munBy(f.mc))?f.mc:def;f.dep=String(f.mc).slice(0,2)}
 const dp=f.dep||'';
-return `<div class="pad"><h1>${S.edit?'Editar anuncio':'Publicar gratis'}</h1><p>${S.edit?(sv?'Los cambios en tu servicio se publican al instante.':edOk?'Si solo bajas el precio, activas una promoción o cambias el orden de tus fotos actuales, seguirá publicado al instante. Otros cambios pasan por revisión.':'Al guardar, el administrador lo revisará antes de publicarlo.'):(sv?'Tu servicio quedará publicado al instante.':'El administrador lo revisará antes de salir en la app.')}</p>
+const secCards=[
+  ['prod','bag','Productos','Vende o arrienda artículos, vehículos, inmuebles y más.',1],
+  ['srv','wrench','Servicios','Ofrece tu oficio, negocio técnico o publica una vacante.',1],
+  ['emp','building','Empresas',empOk?'Publica a nombre de tu empresa verificada.':'Exclusivo para cuentas de Empresa.',empOk],
+  ['evt','cal','Eventos','Conciertos, ferias, cursos, talleres y actividades.',1]
+];
+const discPct=(+f.p>0&&+f.pp>0&&+f.pp<+f.p)?Math.max(1,Math.round((+f.p-+f.pp)/+f.p*100)):0;
+return `<div class="pad"><h1>${S.edit?'Editar anuncio':'Publicar gratis'}</h1><p>${S.edit?(sv&&f.c==='srv'?'Los cambios en tu servicio se publican al instante.':edOk?'Si solo bajas el precio, activas un descuento o cambias el orden de tus fotos actuales, seguirá publicado al instante. Otros cambios pasan por revisión.':'Al guardar, el administrador lo revisará antes de publicarlo.'):(sv&&f.c==='srv'?'Tu servicio quedará publicado al instante en Inicio y en Servicios.':'Tu publicación saldrá en la portada principal («Todo») y en la sección que elijas una vez aprobada.')}</p>
 ${S.edit?'':`<div class="drbar" id="drbar" ${draftHas(f)?'':'hidden'}><span>${ic('check',14)} Borrador guardado en este dispositivo</span><button type="button" class="lnk" onclick="draftClear(1)">Limpiar formulario</button></div>`}
-<label>CATEGORÍA</label><div class="chips">${catsOn().map(c=>`<button class="${f.c===c[0]?'on':''}" onclick="pubCat('${c[0]}')">${c[1]}</button>`).join('')}</div>${sv?`<div class="box safe" style="margin:10px 0 0">${ic('wrench',22)}<span><b>Muestra tu trabajo o tu negocio.</b> Cuéntanos qué haces, cuánta experiencia tienes, tus horarios y en qué zonas atiendes. Sube entre ${MIN_PH} y ${mx} fotos: trabajos terminados, tu local, tus herramientas.</span></div>`:''}
-<label>${sv?'FOTOS DE TU TRABAJO O NEGOCIO':ev?'FOTOS O AFICHE DEL EVENTO':'FOTOS REALES DEL PRODUCTO'} (mínimo ${MIN_PH}, máximo ${mx})</label><div class="pgrid">${ph.map((p,i)=>`<div class="pt${i===0?' cov':''}" draggable="true" ondragstart="_pd=${i}" ondragover="event.preventDefault()" ondrop="event.preventDefault();ptDrop(${i})"><img src="${p}" alt="Foto ${i+1}">${i===0?'<span class="ptb">Portada</span>':`<button type="button" class="ptc" title="Usar como foto principal" onclick="covPh(${i})">Portada</button>`}<button type="button" class="ptx" aria-label="Quitar foto" onclick="delPh(${i})">${ic('x',12)}</button>${ph.length>1?`<div class="ptnav">${i>0?`<button type="button" class="ptm" aria-label="Mover antes" title="Mover antes" onclick="mvPh(${i},-1)">${ic('back',12)}</button>`:'<span></span>'}${i<ph.length-1?`<button type="button" class="ptm r" aria-label="Mover después" title="Mover después" onclick="mvPh(${i},1)">${ic('back',12)}</button>`:'<span></span>'}</div>`:''}</div>`).join('')}${ph.length<mx?`<button class="pt add" onclick="$('#ph').click()">${ic('camera',22)}<span>Agregar</span></button>`:''}</div>${ph.length>1?'<small class="fnote" style="margin:6px 0 0">La primera foto es la portada del anuncio. Toca «Portada» o usa las flechas para ordenarlas.</small>':''}<input type="file" id="ph" accept="image/*" multiple hidden onchange="addPh(this)">
-<label>TÍTULO</label><input autocomplete="off" class="in" id="f_t" oninput="draftHit()" placeholder="${sv?'Ej: Plomería y reparaciones a domicilio':ev?'Ej: Festival de música del Pacífico':'Ej: Casa 3 hab. en Cabí'}" value="${esc(f.t||'')}">
-${ev?`<label>TIPO DE EVENTO</label><div class="chips">${EVT.map(t=>`<button class="${f.et===t[0]?'on':''}" onclick="keep();S.form.et='${t[0]}';draftSave();render()">${t[1]}</button>`).join('')}</div><label>FECHA Y HORA DE INICIO</label><input class="in" id="f_ea" type="datetime-local" min="${today()}T00:00" value="${f.ea||''}" oninput="draftHit()">`:''}<label>${sv?'DESDE CUÁNTO COBRAS (COP) · OPCIONAL':ev?'VALOR DE LA ENTRADA (COP)':'PRECIO (COP)'}</label><input autocomplete="off" class="in" id="f_p" type="number" inputmode="numeric" oninput="draftHit()" placeholder="${ev?'0 = entrada libre':'0 = a convenir'}" value="${f.p||''}">${f.c==='emp'?'':`<label>PRECIO EN PROMOCIÓN (COP) · OPCIONAL</label><input autocomplete="off" class="in" id="f_pp" type="number" inputmode="numeric" oninput="draftHit()" placeholder="Déjalo vacío si no tiene descuento" value="${f.pp||''}"><label>LA PROMOCIÓN VALE HASTA</label><input class="in" id="f_pu" type="date" min="${today()}" value="${f.pu||''}" oninput="draftHit()"><small class="fnote">Con un precio en promoción, el anuncio sale en Promociones con su descuento hasta ese día. Después vuelve solo al precio normal.</small>`}
+<label>1. ¿EN QUÉ SECCIÓN QUIERES PUBLICAR?</label><div class="psecg" role="radiogroup" aria-label="Sección del anuncio">${secCards.map(s=>`<button type="button" role="radio" aria-checked="${psec===s[0]}" class="psecc${psec===s[0]?' on':''}${s[4]?'':' lock'}" onclick="pubSecPick('${s[0]}')"><span class="pseci">${ic(s[1],20)}</span><div class="psect"><b>${s[2]}${s[4]?'':' <span class="pseclk">Solo Empresa</span>'}</b><small>${s[3]}</small></div></button>`).join('')}</div>
+${ev?'':`<label>2. CATEGORÍA ${em?'DE LO QUE OFRECE TU EMPRESA':sv?'DEL SERVICIO O EMPLEO':'DEL PRODUCTO'}</label><div class="chips">${cs.map(c=>`<button type="button" class="${f.c===c[0]?'on':''}" onclick="pubCat('${c[0]}')">${c[1]}</button>`).join('')}</div>`}
+${sv?`<div class="box safe" style="margin:10px 0 0">${ic('wrench',22)}<span><b>Muestra tu trabajo o tu negocio.</b> Cuéntanos qué haces, tu experiencia, horarios y zonas donde atiendes. Sube entre ${MIN_PH} y ${mx} fotos reales.</span></div>`:em?`<div class="box safe" style="margin:10px 0 0">${ic('building',22)}<span><b>Publicando como Empresa (${esc(S.me.name)}).</b> Este anuncio aparecerá en la portada <b>Todo</b> y en la sección <b>Empresas</b>${f.promo?' (y también en <b>Ofertas</b>)':''}.</span></div>`:''}
+<label>${sv?'FOTOS DE TU TRABAJO O NEGOCIO':em?'FOTOS DE TU EMPRESA, PRODUCTO O SERVICIO':ev?'FOTOS O AFICHE DEL EVENTO':'FOTOS REALES DEL PRODUCTO'} (mínimo ${MIN_PH}, máximo ${mx})</label><div class="pgrid">${ph.map((p,i)=>`<div class="pt${i===0?' cov':''}" draggable="true" ondragstart="_pd=${i}" ondragover="event.preventDefault()" ondrop="event.preventDefault();ptDrop(${i})"><img src="${p}" alt="Foto ${i+1}">${i===0?'<span class="ptb">Portada</span>':`<button type="button" class="ptc" title="Usar como foto principal" onclick="covPh(${i})">Portada</button>`}<button type="button" class="ptx" aria-label="Quitar foto" onclick="delPh(${i})">${ic('x',12)}</button>${ph.length>1?`<div class="ptnav">${i>0?`<button type="button" class="ptm" aria-label="Mover antes" title="Mover antes" onclick="mvPh(${i},-1)">${ic('back',12)}</button>`:'<span></span>'}${i<ph.length-1?`<button type="button" class="ptm r" aria-label="Mover después" title="Mover después" onclick="mvPh(${i},1)">${ic('back',12)}</button>`:'<span></span>'}</div>`:''}</div>`).join('')}${ph.length<mx?`<button class="pt add" onclick="$('#ph').click()">${ic('camera',22)}<span>Agregar</span></button>`:''}</div>${ph.length>1?'<small class="fnote" style="margin:6px 0 0">La primera foto es la portada del anuncio. Toca «Portada» o usa las flechas para ordenarlas.</small>':''}<input type="file" id="ph" accept="image/*" multiple hidden onchange="addPh(this)">
+<label>TÍTULO</label><input autocomplete="off" class="in" id="f_t" oninput="draftHit()" placeholder="${sv?'Ej: Plomería y reparaciones a domicilio':em?'Ej: Ferretería El Pacífico · Materiales y herramientas':ev?'Ej: Festival de música del Pacífico':'Ej: Casa 3 hab. en Cabí'}" value="${esc(f.t||'')}">
+${ev?`<label>TIPO DE EVENTO</label><div class="chips">${EVT.map(t=>`<button type="button" class="${f.et===t[0]?'on':''}" onclick="keep();S.form.et='${t[0]}';draftSave();render()">${t[1]}</button>`).join('')}</div><label>FECHA Y HORA DE INICIO</label><input class="in" id="f_ea" type="datetime-local" min="${today()}T00:00" value="${f.ea||''}" oninput="draftHit()">`:''}<label>${sv?'DESDE CUÁNTO COBRAS (COP) · OPCIONAL':ev?'VALOR DE LA ENTRADA (COP)':'PRECIO NORMAL (COP)'}</label><input autocomplete="off" class="in" id="f_p" type="number" inputmode="numeric" oninput="draftHit()" placeholder="${ev?'0 = entrada libre':'0 = a convenir'}" value="${f.p||''}">${f.c==='emp'?'':`<div class="pdisc"><label class="chk" style="margin:0"><input type="checkbox" id="f_pon" ${f.promo?'checked':''} onchange="pubPromoTog(this.checked)"> <span><b>¿Tiene descuento / oferta?</b> <small style="display:block;color:var(--mut)">Si activas un descuento, se publica automáticamente en <b>${secLbl(psec)}</b> y también en <b>Ofertas</b>.</small></span></label>${f.promo?`<div class="pdiscf"><div class="row2" style="margin-top:10px"><div><label style="margin-top:0">PRECIO CON DESCUENTO (COP)</label><input autocomplete="off" class="in" id="f_pp" type="number" inputmode="numeric" oninput="draftHit()" placeholder="Menor al precio normal" value="${f.pp||''}"></div><div><label style="margin-top:0">VÁLIDO HASTA</label><input class="in" id="f_pu" type="date" min="${today()}" value="${f.pu||''}" oninput="draftHit()"></div></div><small class="fnote" style="margin:8px 0 0">${discPct?`<b style="color:var(--ga)">-${discPct}% de descuento</b> · Saldrá en <b>Todo</b>, en <b>${secLbl(psec)}</b> y en <b>Ofertas</b> hasta esa fecha.`:'Cuando pase la fecha límite, el anuncio seguirá activo en su sección con su precio normal.'}</small></div>`:''}</div>`}
 <label>UBICACIÓN DEL ANUNCIO (DEPARTAMENTO Y MUNICIPIO)</label><input class="in" id="f_ms" placeholder="Busca tu municipio (ej: Quibdó)" aria-label="Buscar municipio" autocomplete="off" autocapitalize="words" value="${f.mc&&munBy(f.mc)?esc(munTxt(munBy(f.mc)[0],f.mc)):''}" oninput="pbSug()"><div id="f_mss" class="gms"></div>${APPMODE?`<small class="fnote" id="f_sel" style="margin:6px 0 0">${f.mc&&munBy(f.mc)?'Departamento: <b>'+esc(depN(f.mc))+'</b>':'Escribe el municipio y elígelo de la lista: el departamento se completa solo.'}</small>`:`<div class="row2" style="margin-top:8px"><select class="in" id="f_dp" aria-label="Departamento del anuncio" onchange="pubDep(this.value)">${depOpts(dp,'Elige el departamento')}</select><select class="in" id="f_m" aria-label="Municipio del anuncio" ${dp?'':'disabled'} onchange="keep();draftSave()">${munOpts(dp,f.mc||'',dp?'Elige el municipio':'Elige primero el departamento')}</select></div>`}
-<label>${sv?'BARRIO O SECTOR DONDE ATIENDES':ev?'LUGAR DEL EVENTO':'BARRIO O SECTOR'}</label><input class="in" id="f_l" oninput="draftHit()" placeholder="${ev?'Ej: Coliseo cubierto, parque principal':'Escribe el barrio o sector'}" value="${esc(f.l||'')}" autocomplete="off">
-<label>${sv?'CUÉNTANOS SOBRE TU TRABAJO':ev?'DESCRIPCIÓN DEL EVENTO':'DESCRIPCIÓN'}</label><textarea autocomplete="off" class="in" id="f_d" rows="${sv?8:4}" oninput="draftHit()" placeholder="${sv?'Qué haces, años de experiencia, horarios, zonas donde trabajas, cómo contactarte...':ev?'Programa, invitados, cómo llegar, dónde se consigue la entrada...':'Cuéntanos los detalles...'}">${esc(f.d||'')}</textarea>
-<button class="btn b3" style="margin-top:20px" onclick="send()">${S.edit?'Guardar cambios':(sv?'Publicar servicio':'Enviar a revisión')}</button>${S.edit?`<button class="btn b4" style="margin-top:8px" onclick="go('profile')">Cancelar edición</button>`:''}</div>`}
+<label>${sv?'BARRIO O SECTOR DONDE ATIENDES':em?'DIRECCIÓN, BARRIO O SEDE':ev?'LUGAR DEL EVENTO':'BARRIO O SECTOR'}</label><input class="in" id="f_l" oninput="draftHit()" placeholder="${ev?'Ej: Coliseo cubierto, parque principal':em?'Ej: Calle 25 # 3-14, Centro':'Escribe el barrio o sector'}" value="${esc(f.l||'')}" autocomplete="off">
+<label>${sv?'CUÉNTANOS SOBRE TU TRABAJO':em?'DESCRIPCIÓN DE LO QUE OFRECE TU EMPRESA':ev?'DESCRIPCIÓN DEL EVENTO':'DESCRIPCIÓN'}</label><textarea autocomplete="off" class="in" id="f_d" rows="${sv||em?6:4}" oninput="draftHit()" placeholder="${sv?'Qué haces, años de experiencia, horarios, zonas donde trabajas, cómo contactarte...':em?'Describe tus productos o servicios, horarios de atención, garantías, entregas...':ev?'Programa, invitados, cómo llegar, dónde se consigue la entrada...':'Cuéntanos los detalles...'}">${esc(f.d||'')}</textarea>
+<button class="btn b3" style="margin-top:20px" onclick="send()">${S.edit?'Guardar cambios':(sv&&f.c==='srv'?'Publicar servicio':'Publicar en '+secLbl(psec)+(f.promo&&+f.pp>0?' y Ofertas':''))}</button>${S.edit?`<button class="btn b4" style="margin-top:8px" onclick="go('profile')">Cancelar edición</button>`:''}</div>`}
 /* Cambiar de categoría en el formulario; si ya hay más fotos de las que admite la nueva, se recortan */
-function pubCat(id){keep();S.form.c=id;const m=maxPh(id);if((S.form.ph||[]).length>m){S.form.ph=S.form.ph.slice(0,m);toast('Esta categoría admite hasta '+m+' fotos')}draftSave();render()}
-function keep(){const g=i=>document.getElementById(i);if(g('f_t')){Object.assign(S.form,{t:g('f_t').value,p:g('f_p').value,l:g('f_l').value,d:g('f_d').value});if(g('f_pp'))Object.assign(S.form,{pp:g('f_pp').value,pu:g('f_pu').value});if(g('f_ea'))S.form.ea=g('f_ea').value;if(g('f_dp'))S.form.dep=g('f_dp').value;if(g('f_m'))S.form.mc=g('f_m').value}}
-function send(){keep();const f=S.form;if(!f.t||!f.t.trim())return toast('Ponle un título al anuncio');if(!Array.isArray(f.ph)||f.ph.length<MIN_PH)return toast('Agrega mínimo '+MIN_PH+' fotos reales (llevas '+(Array.isArray(f.ph)?f.ph.length:0)+')');
+function pubCat(id){keep();S.form.c=id;if(id==='emp'){S.form.promo=0;S.form.pp='';S.form.pu=''}const m=maxPh(id);if((S.form.ph||[]).length>m){S.form.ph=S.form.ph.slice(0,m);toast('Esta categoría admite hasta '+m+' fotos')}draftSave();render()}
+function keep(){const g=i=>document.getElementById(i);if(g('f_t')){Object.assign(S.form,{t:g('f_t').value,p:g('f_p').value,l:g('f_l').value,d:g('f_d').value});if(g('f_pon'))S.form.promo=g('f_pon').checked?1:0;if(g('f_pp'))Object.assign(S.form,{pp:g('f_pp').value,pu:g('f_pu').value});if(g('f_ea'))S.form.ea=g('f_ea').value;if(g('f_dp'))S.form.dep=g('f_dp').value;if(g('f_m'))S.form.mc=g('f_m').value}}
+function send(){keep();const f=S.form,psec=['prod','srv','emp','evt'].includes(f.sec)?f.sec:'prod';
+if(psec==='emp'&&!isEmpAcc())return pubSecPick('emp');
+if(!f.t||!f.t.trim())return toast('Ponle un título al anuncio');if(!Array.isArray(f.ph)||f.ph.length<MIN_PH)return toast('Agrega mínimo '+MIN_PH+' fotos reales (llevas '+(Array.isArray(f.ph)?f.ph.length:0)+')');
 if(!f.mc||!munBy(f.mc)){const mi=document.getElementById('f_ms'),mm=mi&&mnFind(mi.value);if(mm){f.mc=mm[3];f.dep=String(mm[3]).slice(0,2)}}
 if(!f.mc||!munBy(f.mc))return toast(APPMODE?'Busca tu municipio y elígelo de la lista':'Elige el departamento y el municipio del anuncio');
-const pp=f.c==='emp'?0:(+f.pp||0);if(pp){if(!(+f.p>0)||pp>=+f.p)return toast('El precio en promoción debe ser menor que el precio normal');if(!f.pu)return toast('Indica hasta qué día vale la promoción');if(f.pu<today())return toast('La promoción debe terminar hoy o después')}
-const ev=f.c==='evt';if(ev){if(!f.et)return toast('Elige el tipo de evento');if(!f.ea)return toast('Indica la fecha y la hora del evento');if(new Date(f.ea)<new Date())return toast('La fecha del evento ya pasó');if(!f.l||!f.l.trim())return toast('Indica el lugar del evento')}
-const ed=S.edit?L.find(a=>a.id===S.edit):null;if(S.edit&&!ed)return toast('No encontramos el anuncio');const o={c:f.c,t:f.t.trim(),p:+f.p||0,pp:pp,pu:pp?f.pu:'',et:ev?f.et:'',ea:ev?f.ea:'',loc:f.l||BAR[0],d:f.d||'Sin descripción.',mun:f.mc,ph:(f.ph&&f.ph.length)?f.ph:(ed?ed.ph:[])};
+const wantPromo=f.c!=='emp'&&!!f.promo;
+if(wantPromo&&!(+f.pp>0))return toast('Escribe el precio con descuento o desactiva la casilla de oferta');
+const pp=wantPromo?(+f.pp||0):0;
+if(pp){if(!(+f.p>0)||pp>=+f.p)return toast('El precio con descuento debe ser menor que el precio normal');if(!f.pu)return toast('Indica hasta qué día vale el descuento');if(f.pu<today())return toast('El descuento debe terminar hoy o después')}
+const ev=psec==='evt';if(ev){if(!f.et)return toast('Elige el tipo de evento');if(!f.ea)return toast('Indica la fecha y la hora del evento');if(new Date(f.ea)<new Date())return toast('La fecha del evento ya pasó');if(!f.l||!f.l.trim())return toast('Indica el lugar del evento')}
+const ed=S.edit?L.find(a=>a.id===S.edit):null;if(S.edit&&!ed)return toast('No encontramos el anuncio');const o={sec:psec,c:ev?'evt':f.c,t:f.t.trim(),p:+f.p||0,pp:pp,pu:pp?f.pu:'',et:ev?f.et:'',ea:ev?f.ea:'',loc:f.l||BAR[0],d:f.d||'Sin descripción.',mun:f.mc,ph:(f.ph&&f.ph.length)?f.ph:(ed?ed.ph:[])};
 return busy(async()=>{if(ed){const wasOk=ed.s==='ok',r=Store.listing(await DB.listings.update(ed.id,o)),k=L.findIndex(a=>a.id===ed.id);if(k<0)L.unshift(r);else L[k]=r;S.edit=null;S.form=draftLoad();toast(r.s==='pend'?'Cambios enviados a revisión':(wasOk?'¡Cambios publicados al instante!':'Cambios guardados'));go('profile');return}
-track('p');const r=Store.listing(await DB.listings.create(o));L.unshift(r);draftClear(0);toast(r.s==='ok'?'¡Servicio publicado!':'Enviado, pendiente de aprobación');go('profile')})}
+track('p');const r=Store.listing(await DB.listings.create(o));L.unshift(r);draftClear(0);toast(r.s==='ok'?'¡Publicado en '+secLbl(psec)+(pp?' y en Ofertas':'')+'!':'Enviado a revisión para '+secLbl(psec)+(pp?' y Ofertas':''));go('profile')})}
 function prof(){const mine=L.filter(x=>x.uid===S.me.id),ad=S.role==='admin',sec=ad?null:(S.psec||null);
 if(sec){const xs=sec==='ps_nf'?nfBox():sec==='ps_legal'?legalBox():sec==='ps_del'?profDanger():'';
 return `<div class="pad"><div class="pmw">${pMenu()}</div><button class="btn b4" style="width:auto;padding:9px 16px;margin:0 0 6px" onclick="pSec(null)">${ic('back',16)} Regresar</button>${profForm(sec)}${xs}</div>`}
@@ -261,61 +312,270 @@ ${ad?`${nfBox()}<button class="btn b4" onclick="logout()">${ic('out',18)} Cerrar
 function adm(){adLc();const q=L.filter(x=>x.s==='pend').sort((a,b)=>(a.ts||0)-(b.ts||0));
 return `<div class="pad"><h1>Panel de revisión</h1><p>Verifica que cada anuncio sea real antes de publicarlo.</p>
 <div class="stats"><div class="stat"><b>${q.length}</b><small>Pendientes</small></div><div class="stat"><b>${S.lc?S.lc.ok:L.filter(x=>x.s==='ok').length}</b><small>Aprobados</small></div><div class="stat"><b>${S.lc?S.lc.rej:L.filter(x=>x.s==='rej').length}</b><small>Rechazados</small></div></div>
-${q.length?q.map(x=>`<div class="q"><div class="top2"><div class="mini" style="${bg(x.c)}">${x.ph&&x.ph.length?`<img class="pi" loading="lazy" decoding="async" src="${x.ph[0]}" alt="">`:ic(cat(x.c)[2],28)}</div><div><h3>${esc(x.t)}</h3><p>${cat(x.c)[1]} · ${fmt(x.p,x.c)} · ${esc(x.o)}</p>${x.ts?`<p style="color:var(--g);font-weight:700">En espera ${ageT(x.ts)}</p>`:''}</div></div>
+${q.length?q.map(x=>`<div class="q"><div class="top2"><div class="mini" style="${bg(x.c)}">${x.ph&&x.ph.length?`<img class="pi" loading="lazy" decoding="async" src="${x.ph[0]}" alt="">`:ic(cat(x.c)[2],28)}</div><div><h3>${esc(x.t)}</h3><p><b>${secLbl(lSec(x))}</b> · ${cat(x.c)[1]} · ${fmt(x.p,x.c)} · ${esc(x.o)}${isPromo(x)?` · <span style="color:var(--ga);font-weight:700">-${dsc(x)}% Oferta</span>`:''}</p>${x.ts?`<p style="color:var(--g);font-weight:700">En espera ${ageT(x.ts)}</p>`:''}</div></div>
 <div class="chk"><label><input type="checkbox"> Fotos reales y propias</label><label><input type="checkbox"> Vendedor contactado y confirmado</label><label><input type="checkbox"> Precio coherente con el mercado</label></div>
 <div class="acts">${x.uid?`<button class="btn b4" onclick="openChatUser('${x.uid}',${x.id})">${ic('chat',16)} Escribir</button>`:''}<button class="btn b4" onclick="dec(${x.id},'rej')">${ic('x',16)} Rechazar</button><button class="btn b3" onclick="dec(${x.id},'ok')">${ic('check',16)} Aprobar</button></div></div>`).join(''):'<div class="box" style="text-align:center">Todo al día. No hay anuncios pendientes.</div>'}</div>`}
 function dec(id,s){const _l=L.find(x=>x.id===id);if(!_l)return;busy(async()=>{await DB.listings.decide(id,s);if(S.lc){if(S.lc[_l.s]>0)S.lc[_l.s]--;S.lc[s]=(S.lc[s]||0)+1;S.lcK=JSON.stringify(S.lc)}_l.s=s;logAct(s==='ok'?'ok':'rej',(s==='ok'?'Aprobó':'Rechazó')+' el anuncio «'+_l.t+'»');toast(s==='ok'?'Anuncio aprobado y publicado':'Anuncio rechazado');render()})}
 function adLc(){if(S.lcT&&Date.now()-S.lcT<2e4)return;S.lcT=Date.now();DB.listings.counts().then(c=>{const k=JSON.stringify(c);if(k===S.lcK)return;S.lcK=k;S.lc=c;if(S.tab==='admin'&&S.role==='admin'&&!S.ovId)render()}).catch(()=>{})}
 let C=ST.get('cm_chats',[]);
+Object.assign(IC,{
+  reply:'<path d="M9 17l-5-5 5-5"/><path d="M4 12h11a5 5 0 0 1 5 5v2"/>',
+  fwd:'<path d="M15 17l5-5-5-5"/><path d="M20 12H9a5 5 0 0 0-5 5v2"/>',
+  copy:'<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  trash:'<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  smile:'<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/>',
+  mpin:'<path d="M12 17v5"/><path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z"/>',
+  chev:'<path d="m6 9 6 6 6-6"/>',
+  sel:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9 12 2 2 4-4"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'
+});
+const CH_EMOJIS=['👍','❤️','😂','😮','😢','🙏','🔥','👏'];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hm=t=>new Date(t).toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'});
 const avh=(u,s=40)=>u&&u.av?`<img src="${u.av}" width="${s}" height="${s}" style="border-radius:50%;object-fit:cover;flex:none" alt="">`:`<div class="av" style="width:${s}px;height:${s}px;font-size:${Math.round(s*.4)}px">${((u&&u.name)||'?')[0].toUpperCase()}</div>`;
 const oth=t=>t.a===S.me.id?[t.b,t.bn]:[t.a,t.an];
 const myT=()=>C.filter(t=>t.a===S.me.id||t.b===S.me.id);
-const nUn=t=>t.m.filter((m,i)=>m.u!==S.me.id&&i>=(t.seen[S.me.id]||0)).length;
+const nUn=t=>t.m.filter((m,i)=>m.u!==S.me.id&&!m.del&&i>=(t.seen[S.me.id]||0)).length;
 const unr=()=>myT().reduce((n,t)=>n+nUn(t),0);
+function chResetCtx(){S.chRp=null;S.chEd=null;S.chSel=null;S.chStOnly=0;chMenuClose()}
 function mkTh(a,an,b,bn,lid){let t=C.find(t=>t.lid===lid&&((t.a===a&&t.b===b)||(lid===null&&t.a===b&&t.b===a)));if(!t){t={id:'t'+Date.now(),lid,a,an,b,bn,m:[],seen:{}};C.unshift(t)}return t}
-function openChat(lid){if(!S.me)return needAcc('chat',lid);if(!accOk()){const _l=L.find(a=>a.id===lid),_o=_l&&U.find(u=>u.id===_l.uid);if(!_o||_o.role!=='admin')return accStop()}if(S.me.ob&&!$('#ob'))return obCheck(1);track('c');if(!S.oc){S.oc=1;track('co')}const x=L.find(a=>a.id===lid),sid=x.uid;if(sid===S.me.id)return toast('Este es tu anuncio');if(bx(sid))return toast('No puedes escribir a esta persona');const n0=C.length;return busy(async()=>{const t=await thOpen(sid,x.o,lid);if(C.length>n0)x.ch=(x.ch||0)+1;S.th=t.id;S.tab='chat';ov();render()})}
-function openChatUser(uid,lid){if(!S.me)return needAcc('chat');if(!accOk()){const _o=U.find(x=>x.id===uid);if(!_o||_o.role!=='admin')return accStop()}if(S.me.ob&&!$('#ob'))return obCheck(1);const u=U.find(x=>x.id===uid);if(bx(uid))return toast('No puedes escribir a esta persona');return busy(async()=>{const t=await thOpen(uid,u?u.name:'Usuario',lid||null);S.th=t.id;S.tab='chat';ov();render()})}
-function openTh(id){S.th=id;render()}
-function rr(){const i=$('#ci'),v=i?i.value:'',f=i&&document.activeElement===i;render();const j=$('#ci');if(j){if(v){j.value=v;chatBtn()}if(f)j.focus()}}
+function openChat(lid){if(!S.me)return needAcc('chat',lid);if(!accOk()){const _l=L.find(a=>a.id===lid),_o=_l&&U.find(u=>u.id===_l.uid);if(!_o||_o.role!=='admin')return accStop()}if(S.me.ob&&!$('#ob'))return obCheck(1);track('c');if(!S.oc){S.oc=1;track('co')}const x=L.find(a=>a.id===lid),sid=x.uid;if(sid===S.me.id)return toast('Este es tu anuncio');if(bx(sid))return toast('No puedes escribir a esta persona');const n0=C.length;return busy(async()=>{const t=await thOpen(sid,x.o,lid);if(C.length>n0)x.ch=(x.ch||0)+1;if(S.th!==t.id)chResetCtx();S.th=t.id;S.tab='chat';ov(1);render()})}
+function openChatUser(uid,lid){if(!S.me)return needAcc('chat');if(!accOk()){const _o=U.find(x=>x.id===uid);if(!_o||_o.role!=='admin')return accStop()}if(S.me.ob&&!$('#ob'))return obCheck(1);const u=U.find(x=>x.id===uid);if(bx(uid))return toast('No puedes escribir a esta persona');return busy(async()=>{const t=await thOpen(uid,u?u.name:'Usuario',lid||null);if(S.th!==t.id)chResetCtx();S.th=t.id;S.tab='chat';ov(1);render()})}
+function openTh(id){if(S.th!==id)chResetCtx();S.th=id;render()}
+function rr(){const i=$('#ci'),v=i?i.value:'',f=i&&document.activeElement===i,ms=$('#msgs'),atBot=!ms||(ms.scrollHeight-ms.clientHeight-ms.scrollTop<70),prevY=ms?ms.scrollTop:0;render();const ms2=$('#msgs');if(ms2&&!atBot)ms2.scrollTop=prevY;const j=$('#ci');if(j){if(v){j.value=v;chatBtn()}if(f)j.focus()}}
 function chGrow(){const i=$('#ci');if(!i)return;i.style.height='auto';i.style.height=Math.min(i.scrollHeight+3,135)+'px'}
-function chKey(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&window.matchMedia('(hover:hover) and (pointer:fine)').matches){e.preventDefault();sendMsg()}}
-function chatBtn(){const i=$('#ci'),b=$('#cbtn');if(!i||!b)return;chGrow();const tx=!!i.value.trim();b.innerHTML=ic(tx?'send':'image',18);b.setAttribute('aria-label',tx?'Enviar mensaje':'Enviar imagen');b.title=tx?'Enviar mensaje':'Enviar imagen'}
-function chatAct(){const i=$('#ci');if(i&&i.value.trim())sendMsg();else{const f=$('#cimg');if(f)f.click()}}
-const mmap=x=>{const o={id:x.id,u:String(x.u),t:x.t||'',ts:x.ts};if(x.img)o.img=x.img;return o};
-const seenOf=(m,un,me)=>{let k=un,i=m.length;while(i>0&&k>0){i--;if(m[i].u!==me)k--}return un>0?i:m.length};
-async function thOpen(b,bn,lid){const me=S.me.id;lid=lid||null;let t=C.find(x=>x.lid===lid&&x.a===me&&x.b===b&&/^\d+$/.test(x.id));if(t)return t;const id=String(await DB.chat.open(b,lid));t=C.find(x=>x.id===id);if(!t){const m=(await DB.chat.messages(id)).map(mmap);t={id,lid,a:me,an:S.me.name,b,bn,m,seen:{[me]:m.length}};C.unshift(t)}return t}
-function chSend(t,m,fn,txt){m.p=1;t.m.push(m);C.splice(C.indexOf(t),1);C.unshift(t);if(S.tab==='chat')rr();fn().then(id=>{delete m.p;const k=t.m.indexOf(m);if(t.m.some(x=>x!==m&&x.id===id)){if(k>-1)t.m.splice(k,1)}else m.id=id;if(S.tab==='chat')rr()}).catch(e=>{const k=t.m.indexOf(m);if(k>-1)t.m.splice(k,1);if(S.tab==='chat'){rr();if(txt){const j=$('#ci');if(j&&!j.value){j.value=txt;chatBtn()}}}toast((e&&e.message)||'No se pudo enviar el mensaje')})}
+function chKey(e){if(e.key==='Escape'&&(S.chEd||S.chRp)){e.preventDefault();chCancelCtx();return}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&window.matchMedia('(hover:hover) and (pointer:fine)').matches){e.preventDefault();sendMsg()}}
+function chatBtn(){const i=$('#ci'),b=$('#cbtn');if(!i||!b)return;chGrow();const ed=!!(S.chEd&&S.chEd.tid===S.th),tx=ed||!!i.value.trim();b.innerHTML=ic(ed?'check':tx?'send':'image',18);const lbl=ed?'Guardar edición':tx?'Enviar mensaje':'Enviar imagen';b.setAttribute('aria-label',lbl);b.title=lbl}
+function chatAct(){const i=$('#ci');if(S.chEd&&S.chEd.tid===S.th)return sendMsg();if(i&&i.value.trim())sendMsg();else{const f=$('#cimg');if(f)f.click()}}
+const mmap=x=>(window.Store&&Store.message)?Store.message(x):Object.assign({id:x.id,u:String(x.u),t:x.t||'',ts:x.ts},x.img?{img:x.img}:{});
+const seenOf=(m,un,me)=>{let k=un,i=m.length;while(i>0&&k>0){i--;if(m[i].u!==me&&!m[i].del)k--}return un>0?i:m.length};
+async function thOpen(b,bn,lid){const me=S.me.id;lid=lid||null;let t=C.find(x=>x.lid===lid&&((x.a===me&&x.b===b)||(x.b===me&&x.a===b))&&/^\d+$/.test(x.id));if(t)return t;const id=String(await DB.chat.open(b,lid));t=C.find(x=>x.id===id);if(!t){const m=(await DB.chat.messages(id)).map(mmap);t={id,lid,a:me,an:S.me.name,b,bn,m,pin:null,seen:{[me]:m.length}};C.unshift(t)}return t}
+function chSend(t,m,fn,txt){m.p=1;t.m.push(m);C.splice(C.indexOf(t),1);C.unshift(t);if(S.tab==='chat'){render();const ms=$('#msgs');if(ms)ms.scrollTop=ms.scrollHeight}fn().then(id=>{delete m.p;const k=t.m.indexOf(m);if(t.m.some(x=>x!==m&&x.id===id)){if(k>-1)t.m.splice(k,1)}else m.id=id;if(S.tab==='chat')chRdPaint()}).catch(e=>{const k=t.m.indexOf(m);if(k>-1)t.m.splice(k,1);if(S.tab==='chat'){rr();if(txt){const j=$('#ci');if(j&&!j.value){j.value=txt;chatBtn()}}}toast((e&&e.message)||'No se pudo enviar el mensaje')})}
 let CHS=null;const CHP={};
 function chatStop(){if(CHS){CHS();CHS=null}}
-function chatStart(){chatStop();if(S.me)CHS=DB.chat.subscribe(chatIn,chatRd)}
-/* "Visto": la otra persona abrió el chat. Se repinta solo la lista de mensajes para no mover la pantalla. */
-function chatRd(list){let ch=0;(list||[]).forEach(x=>{const t=C.find(z=>z.id===String(x.id));if(t&&x.rd>(t.rd||0)){t.rd=x.rd;ch=1}});if(ch)chRdPaint()}
-function chRdPaint(){if(S.tab!=='chat')return;const e=$('#cll');if(e)e.innerHTML=chList();const ms=$('#msgs'),cur=C.find(t=>t.id===S.th);if(!ms||!cur||!S.me)return;const ou=U.find(u=>u.id===oth(cur)[0])||{name:oth(cur)[1]},y=ms.scrollTop,bot=ms.scrollHeight-ms.clientHeight-y<60;ms.innerHTML=cur.m.length?msgsHTML(cur,S.me.id,ou):'<div class="empty">Escribe el primer mensaje.</div>';ms.scrollTop=bot?ms.scrollHeight:y}
+function chatStart(){chatStop();if(S.me)CHS=DB.chat.subscribe(chatIn,chatRd,chatUpd)}
+/* "Visto", mensajes fijados y ediciones/reacciones en vivo: se repinta sin mover la pantalla ni perder lo que se escribe. */
+function chatRd(list){let ch=0;(list||[]).forEach(x=>{const t=C.find(z=>z.id===String(x.id));if(!t)return;if(x.rd>(t.rd||0)){t.rd=x.rd;ch=1}const np=x.pin||null;if((t.pin||null)!==np){t.pin=np;ch=1}});if(ch)chRdPaint()}
+function chatUpd(items){if(!S.me)return;let ch=0;(items||[]).forEach(u=>{const cid=String(u.conversation_id),t=C.find(x=>x.id===cid);if(!t)return;const nm=mmap(u),k=t.m.findIndex(x=>x.id===nm.id);if(k>-1){const prevSt=t.m[k].st;t.m[k]=nm;if(prevSt&&!nm.del)t.m[k].st=prevSt;if(nm.del&&t.pin===nm.id)t.pin=null;ch=1}});if(ch)chRdPaint()}
+function chPinHTML(cur){if(!cur||!cur.pin)return '';const pm=cur.m.find(x=>x.id===cur.pin&&!x.del);if(!pm)return '';const who=pm.u===S.me.id?'Tú':oth(cur)[1],txt=pm.t?pm.t:(pm.img?'📷 Imagen':'Mensaje');return `<div class="cpin" id="cpin"><button type="button" class="cpinb" onclick="chJump('${cur.id}',${pm.id})"><span class="cpini">${ic('mpin',15)}</span><div class="cpint"><b>Mensaje fijado · ${esc(who)}</b><span>${esc(txt)}</span></div></button><button type="button" class="cpinx" title="Desfijar mensaje" aria-label="Desfijar mensaje" onclick="chPin('${cur.id}',0)">${ic('x',15)}</button></div>`}
+function chRdPaint(){if(S.tab!=='chat')return;const e=$('#cll');if(e)e.innerHTML=chList();const ms=$('#msgs'),cur=C.find(t=>t.id===S.th);if(!ms||!cur||!S.me)return;const pb=$('#cpinw');if(pb)pb.innerHTML=chPinHTML(cur);if($('#chmenu'))return;const ou=U.find(u=>u.id===oth(cur)[0])||{name:oth(cur)[1]},y=ms.scrollTop,bot=ms.scrollHeight-ms.clientHeight-y<60;ms.innerHTML=cur.m.length?msgsHTML(cur,S.me.id,ou):'<div class="empty">Escribe el primer mensaje.</div>';ms.scrollTop=bot?ms.scrollHeight:y}
 setInterval(()=>{if(S.me&&S.tab==='chat'&&S.th&&!document.hidden)chRdPaint()},30000);   /* "Visto hace X min" se mantiene al día */
 function admB(u){if(!u)return '';if(u.role==='admin')return '<img class="admb" src="'+(typeof APP_BASE==='string'?APP_BASE:'')+'logo-gold.png?v=3" alt="Administrador" title="Administrador de Easify Go" width="18" height="18">';return vfBadge(u)}
-function tkH(m,cur){if(m.p)return '';const sn=m.ts<=(cur.rd||0);return `<span class="rt${sn?' sn':''}" aria-label="${sn?'Visto':'Enviado'}">${ic('check',12)}${sn?ic('check',12):''}</span>`}
+function tkH(m,cur){if(m.p||m.del)return '';const sn=m.ts<=(cur.rd||0);return `<span class="rt${sn?' sn':''}" aria-label="${sn?'Visto':'Enviado'}">${ic('check',12)}${sn?ic('check',12):''}</span>`}
 function chatBadge(){const n=unr();document.querySelectorAll('#nav button').forEach(b=>{if((b.getAttribute('onclick')||'').indexOf("go('chat')")<0)return;let d=b.querySelector('i.dot');if(n){if(!d){d=document.createElement('i');d.className='dot';b.appendChild(d)}d.textContent=n}else if(d)d.remove()});nfBadge()}
 function chatIn(m){if(!S.me)return;const cid=String(m.conversation_id),t=C.find(x=>x.id===cid);if(!t){chatPull(cid);return}if(t.m.some(x=>x.id===m.id))return;t.m.push(mmap(m));C.splice(C.indexOf(t),1);C.unshift(t);if(S.tab==='chat')rr();else chatBadge()}
-async function chatPull(cid){if(CHP[cid])return;CHP[cid]=1;try{const li=await DB.chat.list(),c=li.find(x=>String(x.id)===cid);if(!c||!S.me||C.some(t=>t.id===cid))return;const m=(await DB.chat.messages(c.id)).map(mmap),me=S.me.id,o=String(c.other.id);if(!U.some(u=>u.id===o))U.push(Store.user(c.other));C.unshift({id:cid,lid:c.lid||null,a:me,an:S.me.name,b:o,bn:c.other.name||'Usuario',m,seen:{[me]:seenOf(m,c.unread,me)}});if(S.tab==='chat')rr();else chatBadge()}catch(e){}finally{delete CHP[cid]}}
-function sendMsg(){const i=$('#ci'),v=i.value.trim();if(!v)return;const t=C.find(t=>t.id===S.th);if(!t)return;if(bx(oth(t)[0]))return toast('No puedes escribir a esta persona');if(!/^\d+$/.test(t.id))return toast('Este chat es solo informativo');i.value='';i.style.height='';chSend(t,{u:S.me.id,t:v,ts:Date.now()+((window.Store&&Store.skew)||0)},()=>DB.chat.send(t.id,v),v);const j=$('#ci');if(j)j.focus()}
+async function chatPull(cid){if(CHP[cid])return;CHP[cid]=1;try{const li=await DB.chat.list(),c=li.find(x=>String(x.id)===cid);if(!c||!S.me||C.some(t=>t.id===cid))return;const m=(await DB.chat.messages(c.id)).map(mmap),me=S.me.id,o=String(c.other.id);if(!U.some(u=>u.id===o))U.push(Store.user(c.other));C.unshift({id:cid,lid:c.lid||null,a:me,an:S.me.name,b:o,bn:c.other.name||'Usuario',m,rd:c.rd||0,pin:c.pin||null,seen:{[me]:seenOf(m,c.unread,me)}});if(S.tab==='chat')rr();else chatBadge()}catch(e){}finally{delete CHP[cid]}}
+
+/* ---- Citas, respuestas, edición y acciones sobre mensajes ---- */
+function chReplyObj(t,mid){const m=t&&t.m.find(x=>x.id===mid);if(!m)return null;return{id:m.id,u:m.u,t:m.del?'':(m.t||'').slice(0,140),img:(!m.del&&m.img)||'',del:m.del?1:0}}
+function chWho(cur,uid){return uid===S.me.id?'Tú':(oth(cur)[1]||'Usuario')}
+function chPreviewTxt(m){if(!m)return 'Sin mensajes';if(m.del)return '🚫 Mensaje eliminado';if(m.img&&!m.t)return '📷 Imagen';return m.t||''}
+function chSetReply(tid,mid){const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);chMenuClose();if(!t||!m||m.del||m.p)return;S.chEd=null;S.chRp={tid:t.id,id:m.id};render();const i=$('#ci');if(i)i.focus()}
+function chStartEdit(tid,mid){const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);chMenuClose();if(!t||!m||m.del||m.p||m.u!==S.me.id||!m.t)return;S.chRp=null;S.chEd={tid:t.id,id:m.id};render();const i=$('#ci');if(i){i.value=m.t;chatBtn();i.focus();i.setSelectionRange(i.value.length,i.value.length)}}
+function chCancelCtx(){const wasEd=!!S.chEd;S.chRp=null;S.chEd=null;const i=$('#ci'),v=(!wasEd&&i)?i.value:'';render();const j=$('#ci');if(j){if(v){j.value=v;chatBtn()}j.focus()}}
+
+function sendMsg(){const i=$('#ci'),v=i?i.value.trim():'';if(!v)return;const t=C.find(t=>t.id===S.th);if(!t)return;if(bx(oth(t)[0]))return toast('No puedes escribir a esta persona');if(!/^\d+$/.test(t.id))return toast('Este chat es solo informativo');
+if(S.chEd&&S.chEd.tid===t.id){const mid=S.chEd.id,m=t.m.find(x=>x.id===mid);S.chEd=null;i.value='';i.style.height='';if(!m||m.del)return rr();if(m.t===v){rr();return}const oldT=m.t,oldEd=m.ed;m.t=v;m.ed=Date.now()+((window.Store&&Store.skew)||0);rr();DB.chat.edit(mid,v).then(r=>{if(r&&r.ed)m.ed=r.ed;chRdPaint()}).catch(e=>{m.t=oldT;if(oldEd)m.ed=oldEd;else delete m.ed;rr();toast((e&&e.message)||'No se pudo editar el mensaje','err')});return}
+const rp=(S.chRp&&S.chRp.tid===t.id)?S.chRp.id:null,rpo=rp?chReplyObj(t,rp):null;S.chRp=null;i.value='';i.style.height='';const msg={u:S.me.id,t:v,ts:Date.now()+((window.Store&&Store.skew)||0)};if(rp){msg.rp=rp;if(rpo)msg.rpo=rpo}chSend(t,msg,()=>DB.chat.send(t.id,v,{replyTo:rp}),v);const j=$('#ci');if(j)j.focus()}
 function sendImg(i){const f=i.files&&i.files[0];if(!f)return;const tid=S.th,t=C.find(x=>x.id===tid);i.value='';if(!t)return;if(bx(oth(t)[0]))return toast('No puedes escribir a esta persona');if(!/^\d+$/.test(t.id))return toast('Este chat es solo informativo');rs(f,720,.68).then(r=>{const th=C.find(x=>x.id===tid);if(!th||bx(oth(th)[0]))return;imgAsk(r,tid)}).catch(()=>toast('No se pudo leer la imagen'))}
 function imgAsk(r,tid){const old=$('#imgq');if(old)old.remove();const o=document.createElement('div');o.id='imgq';o.className='md';o.style.zIndex=210;o.onclick=e=>{if(e.target===o)imgNo()};o.innerHTML=`<div class="mdc"><h3>¿Enviar esta foto?</h3><p>Revisa que sea la correcta antes de enviarla.</p><img class="imgprev" alt="Vista previa de la foto"><div class="row2"><button class="btn b4" onclick="imgNo()">Cancelar</button><button class="btn b3" onclick="imgGo()">Enviar</button></div></div>`;o.querySelector('img').src=r;document.body.appendChild(o);S._img={r,tid}}
 function imgNo(){const o=$('#imgq');if(o)o.remove();S._img=null}
-function imgGo(){const x=S._img;imgNo();if(!x)return;const th=C.find(t=>t.id===x.tid);if(!th||bx(oth(th)[0]))return;chSend(th,{u:S.me.id,img:x.r,ts:Date.now()+((window.Store&&Store.skew)||0)},()=>DB.chat.sendImage(th.id,x.r))}
-function zoomChat(tid,idx){const t=C.find(x=>x.id===tid);if(!t)return;const imgs=[];let k=0;t.m.forEach((m,i)=>{if(m.img){if(i===idx)k=imgs.length;imgs.push(m.img)}});if(imgs.length){CUR=imgs;lb(k)}}
+function imgGo(){const x=S._img;imgNo();if(!x)return;const th=C.find(t=>t.id===x.tid);if(!th||bx(oth(th)[0]))return;const rp=(S.chRp&&S.chRp.tid===th.id)?S.chRp.id:null,rpo=rp?chReplyObj(th,rp):null;S.chRp=null;const msg={u:S.me.id,img:x.r,ts:Date.now()+((window.Store&&Store.skew)||0)};if(rp){msg.rp=rp;if(rpo)msg.rpo=rpo}chSend(th,msg,()=>DB.chat.sendImage(th.id,x.r,{replyTo:rp}))}
+function zoomChat(tid,idx){if(S.chSel&&S.chSel.tid===String(tid)){const t0=C.find(x=>x.id===String(tid)),m0=t0&&t0.m[idx];if(m0&&!m0.p)chSelTog(tid,m0.id);return}const t=C.find(x=>x.id===tid);if(!t)return;const imgs=[];let k=0;t.m.forEach((m,i)=>{if(m.img&&!m.del){if(i===idx)k=imgs.length;imgs.push(m.img)}});if(imgs.length){CUR=imgs;lb(k)}}
+
+/* ---- Acciones del menú desplegable de mensaje ---- */
+function chMenuClose(){const o=$('#chmenu');if(o)o.remove();document.querySelectorAll('.bub.mopen').forEach(b=>b.classList.remove('mopen'))}
+function chJump(tid,mid){const t=C.find(x=>x.id===String(tid));if(!t)return;if(S.chStOnly){S.chStOnly=0;render()}const el=document.getElementById('cm_'+mid);if(!el){toast('Ese mensaje es anterior a los cargados en pantalla');return}el.scrollIntoView({behavior:'smooth',block:'center'});const b=el.querySelector('.bub');if(b){b.classList.remove('flash');void b.offsetWidth;b.classList.add('flash');setTimeout(()=>b.classList.remove('flash'),1500)}}
+function chCopyText(texts){chMenuClose();const s=(Array.isArray(texts)?texts:[texts]).filter(Boolean).join('\n').trim();if(!s)return toast('No hay texto para copiar');const ok=()=>toast('Texto copiado');const fb=()=>{try{const ta=document.createElement('textarea');ta.value=s;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();ok()}catch(_){toast('No se pudo copiar el texto','err')}};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(s).then(ok,fb);else fb()}
+function chCopy(tid,mid){const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);if(!m||!m.t||m.del)return chMenuClose();chCopyText(m.t)}
+function chDlImg(tid,mid){chMenuClose();const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);if(!m||!m.img||m.del)return;const u=m.img.indexOf('api.php?')>-1?(m.img+'&dl=1'):m.img;const a=document.createElement('a');a.href=u;a.download='easifygo-chat-'+m.id+'.jpg';document.body.appendChild(a);a.click();a.remove();toast('Descargando imagen…')}
+function chReact(tid,mid,em){chMenuClose();const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);if(!t||!m||m.del||m.p)return;const me=S.me.id,prev=Array.isArray(m.rx)?m.rx.slice():[];const mine=prev.find(r=>r.u===me), rest=prev.filter(r=>r.u!==me);m.rx=(em&&(!mine||mine.e!==em))?rest.concat({u:me,e:em}):rest;chRdPaint();DB.chat.react(m.id,em).then(r=>{if(r&&Array.isArray(r.rx))m.rx=r.rx.map(x=>({u:String(x.u),e:x.e}));chRdPaint()}).catch(e=>{m.rx=prev;chRdPaint();toast((e&&e.message)||'No se pudo guardar la reacción','err')})}
+function chStar(tid,mids,force){chMenuClose();const t=C.find(x=>x.id===String(tid));if(!t)return;const ids=(Array.isArray(mids)?mids:[+mids]).filter(Boolean),ms=t.m.filter(x=>ids.includes(x.id)&&!x.del&&!x.p);if(!ms.length)return;const next=force!==undefined?!!force:!ms.every(x=>x.st);const prev=new Map(ms.map(x=>[x.id,!!x.st]));ms.forEach(x=>{if(next)x.st=1;else delete x.st});if(S.chSel)S.chSel=null;rr();toast(next?(ms.length>1?'Mensajes destacados':'Mensaje destacado'):(ms.length>1?'Quitados de destacados':'Quitado de destacados'));DB.chat.star(ms.map(x=>x.id),next).catch(e=>{ms.forEach(x=>{if(prev.get(x.id))x.st=1;else delete x.st});rr();toast((e&&e.message)||'No se pudo actualizar destacado','err')})}
+function chPin(tid,mid){chMenuClose();const t=C.find(x=>x.id===String(tid));if(!t)return;const next=(+mid&&t.pin!==+mid)?+mid:null,old=t.pin||null;t.pin=next;chRdPaint();toast(next?'Mensaje fijado en el chat':'Mensaje desfijado');DB.chat.pin(t.id,next).catch(e=>{t.pin=old;chRdPaint();toast((e&&e.message)||'No se pudo fijar el mensaje','err')})}
+function chDelAsk(tid,mids,prefMode){chMenuClose();const t=C.find(x=>x.id===String(tid));if(!t)return;const ids=(Array.isArray(mids)?mids:[+mids]).filter(Boolean),ms=t.m.filter(x=>ids.includes(x.id)&&!x.p);if(!ms.length)return;const canAll=ms.every(x=>x.u===S.me.id&&!x.del);S._chDel={tid:t.id,ids:ms.map(x=>x.id)};
+let o=$('#md');if(o)o.remove();o=document.createElement('div');o.id='md';o.className='md';document.body.appendChild(o);o.onclick=e=>{if(e.target===o)o.remove()};
+const n=ms.length,ttl=n>1?`¿Eliminar ${n} mensajes?`:'¿Eliminar mensaje?';
+if(prefMode==='me'&&!canAll){o.innerHTML=`<div class="mdc"><h3>${ttl}</h3><p>Se quitará de tu vista en este chat. La otra persona seguirá viéndolo.</p><div class="row2"><button class="btn b4" onclick="$('#md').remove()">Cancelar</button><button class="btn b3" onclick="chDelGo('me')">Eliminar para mí</button></div></div>`;return}
+if(prefMode==='all'&&canAll){o.innerHTML=`<div class="mdc"><h3>${ttl}</h3><p>Se eliminará para todas las personas de esta conversación. Esta acción no se puede deshacer.</p><div class="row2"><button class="btn b4" onclick="$('#md').remove()">Cancelar</button><button class="btn b3 chdanger" onclick="chDelGo('all')">Eliminar para todos</button></div></div>`;return}
+o.innerHTML=`<div class="mdc"><h3>${ttl}</h3><p>${canAll?'Elige cómo quieres eliminarlo de esta conversación.':'Se quitará únicamente de tu vista en este chat.'}</p><div class="chdacts">${canAll?`<button class="btn b3 chdanger" onclick="chDelGo('all')">${ic('trash',16)} Eliminar para todos</button>`:''}<button class="btn ${canAll?'b4':'b3'}" onclick="chDelGo('me')">${ic('trash',16)} Eliminar para mí</button><button class="btn b4" onclick="$('#md').remove()">Cancelar</button></div></div>`}
+function chDelGo(mode){const ctx=S._chDel;S._chDel=null;const md=$('#md');if(md)md.remove();if(!ctx)return;const t=C.find(x=>x.id===ctx.tid);if(!t)return;return busy(async()=>{const r=await DB.chat.delete(ctx.ids,mode);const done=(r&&r.ids)||ctx.ids;if(mode==='all'){t.m.forEach(x=>{if(done.includes(x.id)){x.del=1;x.t='';delete x.img;delete x.rx;delete x.st;delete x.rp;delete x.rpo;delete x.ed;delete x.fw}if(x.rpo&&done.includes(x.rpo.id)){x.rpo.del=1;x.rpo.t='';x.rpo.img=''}});if(t.pin&&done.includes(t.pin))t.pin=null}else{t.m=t.m.filter(x=>!done.includes(x.id));if(t.pin&&done.includes(t.pin))t.pin=null;t.seen[S.me.id]=t.m.length}if(S.chRp&&done.includes(S.chRp.id))S.chRp=null;if(S.chEd&&done.includes(S.chEd.id))S.chEd=null;if(S.chSel)S.chSel=null;render();toast(mode==='all'?(done.length>1?'Mensajes eliminados para todos':'Mensaje eliminado para todos'):(done.length>1?'Mensajes eliminados para ti':'Mensaje eliminado para ti'))})}
+
+/* ---- Información detallada del mensaje ---- */
+function fmtFullDt(ts){if(!ts)return '—';return new Date(ts).toLocaleString('es-CO',{weekday:'short',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}
+function chInfo(tid,mid){chMenuClose();const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);if(!t||!m||m.p)return;
+return busy(async()=>{const inf=await DB.chat.info(m.id);let o=$('#md');if(o)o.remove();o=document.createElement('div');o.id='md';o.className='md';document.body.appendChild(o);o.onclick=e=>{if(e.target===o)o.remove()};
+const mi=m.u===S.me.id,ou=U.find(u=>u.id===oth(t)[0])||{name:oth(t)[1]};
+o.innerHTML=`<div class="mdc"><h3>Info del mensaje</h3><div class="chinf-prev"><div class="bub ${mi?'me':''}${m.img?' imgm':''}">${m.img?`<img class="cimg" src="${m.img}" alt="">`:''}${m.t?esc(m.t):''}<small>${hm(m.ts)}${mi?tkH(m,t):''}</small></div></div>
+<div class="box chinf-box"><div class="chinf-row"><span>${ic('send',15)} Enviado</span><b>${esc(fmtFullDt(inf.sentTs))}</b></div>
+<div class="chinf-row"><span>${ic('check',15)}${inf.seenTs?ic('check',15):''} ${mi?'Visto por '+esc(ou.name.split(' ')[0]):'Leído'}</span><b>${inf.seenTs?esc(fmtFullDt(inf.seenTs)):'Aún sin leer'}</b></div>
+${inf.editedTs?`<div class="chinf-row"><span>${ic('edit',15)} Editado</span><b>${esc(fmtFullDt(inf.editedTs))}</b></div>`:''}
+${inf.forwarded?`<div class="chinf-row"><span>${ic('fwd',15)} Origen</span><b>Mensaje reenviado</b></div>`:''}
+${inf.starred?`<div class="chinf-row"><span>${ic('star',15,'currentColor')} Destacado</span><b>Sí (solo visible para ti)</b></div>`:''}
+${inf.pinned?`<div class="chinf-row"><span>${ic('mpin',15)} Fijado</span><b>Fijado en esta conversación</b></div>`:''}</div>
+${inf.reactions&&inf.reactions.length?`<div class="box chinf-box"><b class="bt">Reacciones (${inf.reactions.length})</b>${inf.reactions.map(r=>`<div class="chinf-row"><span>${esc(r.u==+S.me.id?'Tú':r.name)}</span><b style="font-size:18px">${esc(r.e)}</b></div>`).join('')}</div>`:''}
+<button class="btn b3" onclick="$('#md').remove()">Cerrar</button></div>`})}
+
+/* ---- Reenviar uno o varios mensajes a otras conversaciones ---- */
+function chFwdOpen(tid,mids){chMenuClose();const t=C.find(x=>x.id===String(tid));if(!t)return;const ids=(Array.isArray(mids)?mids:[+mids]).filter(Boolean),ms=t.m.filter(x=>ids.includes(x.id)&&!x.del&&!x.p&&(x.t||x.img));if(!ms.length)return toast('No se puede reenviar este mensaje');
+const targets=myT().filter(x=>/^\d+$/.test(x.id)&&!bx(oth(x)[0]));
+if(!targets.length)return toast('No tienes conversaciones activas para reenviar');
+S._chFwd={tid:t.id,ids:ms.map(x=>x.id),sel:new Set(),q:''};
+let o=$('#md');if(o)o.remove();o=document.createElement('div');o.id='md';o.className='md';document.body.appendChild(o);o.onclick=e=>{if(e.target===o){S._chFwd=null;o.remove()}};
+chFwdPaint()}
+function chFwdListHTML(){const st=S._chFwd;if(!st)return '';const q=nrm(st.q),targets=myT().filter(x=>/^\d+$/.test(x.id)&&!bx(oth(x)[0])).filter(x=>{if(!q)return true;const on=oth(x)[1],l=L.find(a=>a.id===x.lid);return nrm([on,l&&l.t].filter(Boolean).join(' ')).includes(q)});
+if(!targets.length)return '<div class="empty" style="padding:18px 8px">Ninguna conversación coincide.</div>';
+return targets.map(x=>{const [oid,on]=oth(x),u=U.find(z=>z.id===oid)||{name:on},l=L.find(a=>a.id===x.lid),onS=st.sel.has(x.id);return `<button type="button" class="chfwi${onS?' on':''}" onclick="chFwdTog('${x.id}')">${avh(u,40)}<div class="chfwm"><b>${esc(on)}${admB(u)}</b><small>${l?esc(l.t):'Mensaje directo'}</small></div><span class="chfwc">${onS?ic('check',14):''}</span></button>`}).join('')}
+function chFwdPaint(){const o=$('#md'),st=S._chFwd;if(!o||!st)return;const n=st.ids.length;o.innerHTML=`<div class="mdc"><h3>Reenviar ${n>1?n+' mensajes':'mensaje'}</h3><p>Elige a qué conversación quieres enviarlo${n>1?'s':''}.</p><label class="sq" style="margin:0 0 10px">${ic('search',17)}<input type="search" autocomplete="off" placeholder="Buscar contacto o anuncio" value="${esc(st.q)}" oninput="S._chFwd.q=this.value;$('#chfwl').innerHTML=chFwdListHTML()"></label><div class="chfwl" id="chfwl">${chFwdListHTML()}</div><div class="row2"><button class="btn b4" onclick="S._chFwd=null;$('#md').remove()">Cancelar</button><button class="btn b3" id="chfwgo" ${st.sel.size?'':'disabled'} onclick="chFwdGo()">${ic('send',16)} Enviar${st.sel.size?' ('+st.sel.size+')':''}</button></div></div>`}
+function chFwdTog(cid){const st=S._chFwd;if(!st)return;if(st.sel.has(cid))st.sel.delete(cid);else if(st.sel.size>=15)return toast('Máximo 15 conversaciones a la vez');else st.sel.add(cid);const l=$('#chfwl');if(l)l.innerHTML=chFwdListHTML();const b=$('#chfwgo');if(b){b.disabled=!st.sel.size;b.innerHTML=ic('send',16)+' Enviar'+(st.sel.size?' ('+st.sel.size+')':'')}}
+function chFwdGo(){const st=S._chFwd;if(!st||!st.sel.size)return;const tids=[...st.sel],mids=st.ids;S._chFwd=null;const md=$('#md');if(md)md.remove();
+return busy(async()=>{const r=await DB.chat.forward(mids,tids.map(Number));const sent=(r&&r.sent)||{};Object.keys(sent).forEach(cid=>{const t=C.find(x=>x.id===String(cid));if(!t)return;(sent[cid]||[]).forEach(raw=>{const nm=mmap(raw);if(!t.m.some(x=>x.id===nm.id))t.m.push(nm)});t.seen[S.me.id]=t.m.length;C.splice(C.indexOf(t),1);C.unshift(t)});if(S.chSel)S.chSel=null;if(tids.length===1)S.th=String(tids[0]);render();toast(tids.length>1?'Reenviado a '+tids.length+' conversaciones':'Mensaje reenviado')})}
+
+/* ---- Selección múltiple de mensajes ---- */
+function chSelStart(tid,mid){chMenuClose();const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);if(!t||!m||m.p)return;S.chSel={tid:t.id,ids:new Set([m.id])};render()}
+function chSelTog(tid,mid){if(!S.chSel||S.chSel.tid!==String(tid))return;const id=+mid;if(S.chSel.ids.has(id))S.chSel.ids.delete(id);else S.chSel.ids.add(id);if(!S.chSel.ids.size)S.chSel=null;rr()}
+function chSelExit(){S.chSel=null;rr()}
+function chSelIds(cur){return (S.chSel&&cur&&S.chSel.tid===cur.id)?[...S.chSel.ids]:[]}
+function chSelCopy(tid){const t=C.find(x=>x.id===String(tid));if(!t)return;const ids=chSelIds(t),txts=t.m.filter(x=>ids.includes(x.id)&&!x.del&&x.t).map(x=>x.t);S.chSel=null;rr();chCopyText(txts)}
+
+/* ---- Menú desplegable del mensaje (clic derecho en PC, mantener pulsado en móvil, flechita ▾) ---- */
+function chMenuOpen(tid,mid,anchorEl,cx,cy){if(S.chSel)return;const t=C.find(x=>x.id===String(tid)),m=t&&t.m.find(x=>x.id===+mid);if(!t||!m||m.p)return;
+chMenuClose();
+const mi=m.u===S.me.id,del=!!m.del,blk=bx(oth(t)[0]),isReal=/^\d+$/.test(t.id),pinned=t.pin===m.id;
+const bub=(anchorEl&&anchorEl.closest&&anchorEl.closest('.bub'))||document.querySelector('#cm_'+m.id+' .bub');
+if(bub)bub.classList.add('mopen');
+const myRx=(Array.isArray(m.rx)&&m.rx.find(r=>r.u===S.me.id))?.e||'';
+const items=[];
+if(!del){
+  if(isReal&&!blk)items.push(['reply','Responder',`chSetReply('${t.id}',${m.id})`]);
+  if(m.t)items.push(['copy','Copiar texto',`chCopy('${t.id}',${m.id})`]);
+  if(m.img)items.push(['dl','Descargar imagen',`chDlImg('${t.id}',${m.id})`]);
+  if(mi&&m.t&&isReal&&!blk)items.push(['edit','Editar mensaje',`chStartEdit('${t.id}',${m.id})`]);
+  if(isReal)items.push(['fwd','Reenviar',`chFwdOpen('${t.id}',[${m.id}])`]);
+  if(isReal)items.push(['star',m.st?'Quitar destacado':'Destacar mensaje',`chStar('${t.id}',[${m.id}])`]);
+  if(isReal)items.push(['mpin',pinned?'Desfijar mensaje':'Fijar mensaje',`chPin('${t.id}',${pinned?0:m.id})`]);
+  if(isReal)items.push(['info','Info del mensaje',`chInfo('${t.id}',${m.id})`]);
+}
+if(isReal)items.push(['sel','Seleccionar varios',`chSelStart('${t.id}',${m.id})`]);
+if(!mi&&!del&&isReal&&S.role!=='admin'){const ou=U.find(u=>u.id===oth(t)[0]);if(!ou||ou.role!=='admin')items.push(['flag','Reportar mensaje',`chMenuClose();rpt('msg',${m.id})`,1])}
+if(isReal){
+  items.push(['trash','Eliminar para mí',`chDelAsk('${t.id}',[${m.id}],'me')`,1]);
+  if(mi&&!del)items.push(['trash','Eliminar para todos',`chDelAsk('${t.id}',[${m.id}],'all')`,1]);
+}
+const wrap=document.createElement('div');wrap.id='chmenu';wrap.className='chmw';
+wrap.onclick=e=>{if(e.target===wrap)chMenuClose()};
+wrap.oncontextmenu=e=>{e.preventDefault();if(e.target===wrap)chMenuClose()};
+wrap.innerHTML=`<div class="chmn" id="chmn" role="menu" aria-label="Opciones del mensaje">${!del&&isReal?`<div class="chrxbar" role="group" aria-label="Reaccionar con emoji">${CH_EMOJIS.map(em=>`<button type="button" class="${myRx===em?'on':''}" aria-label="Reaccionar con ${em}" onclick="chReact('${t.id}',${m.id},'${em}')">${em}</button>`).join('')}</div>`:''}<div class="chml">${items.map(it=>`<button type="button" role="menuitem" class="${it[3]?'dng':''}" onclick="${it[2]}">${ic(it[0],17)}<span>${it[1]}</span></button>`).join('')}</div></div>`;
+document.body.appendChild(wrap);
+const mn=$('#chmn'),mob=window.innerWidth<640;
+if(!mob&&mn){
+  const rect=mn.getBoundingClientRect(),vw=window.innerWidth,vh=window.innerHeight;
+  let x=typeof cx==='number'?cx:0,y=typeof cy==='number'?cy:0;
+  if(!x&&!y&&anchorEl){const ar=anchorEl.getBoundingClientRect();x=mi?ar.right-rect.width:ar.left;y=ar.bottom+6}
+  else if(x||y){if(mi&&x-rect.width>12)x=x-rect.width}
+  x=Math.max(12,Math.min(vw-rect.width-12,x));
+  if(y+rect.height>vh-12)y=Math.max(12,(anchorEl?anchorEl.getBoundingClientRect().top-rect.height-6:vh-rect.height-12));
+  mn.style.left=x+'px';mn.style.top=Math.max(12,y)+'px';
+}}
+
+/* ---- Gestos globales en la lista de mensajes: clic derecho (PC), mantener pulsado (móvil) y deslizar para responder ---- */
+(function(){
+  let lpTimer=0,pt=null;
+  const cancelLp=()=>{if(lpTimer){clearTimeout(lpTimer);lpTimer=0}};
+  const resetSwipe=()=>{if(pt&&pt.row){pt.row.style.transition='transform .18s ease';pt.row.style.transform='';const ico=pt.row.querySelector('.mswi');if(ico)ico.classList.remove('on','go');const r=pt.row;setTimeout(()=>{if(r)r.style.transition=''},200)}};
+
+  document.addEventListener('contextmenu',e=>{
+    const bub=e.target.closest&&e.target.closest('#msgs .bub');
+    if(!bub)return;
+    const row=bub.closest('.mr[data-mid]');
+    if(!row||S.chSel)return;
+    e.preventDefault();
+    chMenuOpen(row.dataset.tid,row.dataset.mid,bub,e.clientX,e.clientY);
+  });
+
+  document.addEventListener('touchstart',e=>{
+    if(e.touches.length!==1||S.chSel||$('#chmenu'))return;
+    const t0=e.touches[0];
+    if(t0.clientX<=28)return;   /* borde izquierdo reservado al gesto de retroceder tipo iPhone */
+    const row=e.target.closest&&e.target.closest('#msgs .mr[data-mid]');
+    if(!row)return;
+    if(e.target.closest('.bchev,.mrx button,.mrq'))return;
+    const bub=e.target.closest('.bub');
+    pt={row,bub,tid:row.dataset.tid,mid:+row.dataset.mid,del:row.dataset.del==='1',x0:t0.clientX,y0:t0.clientY,dx:0,swiping:0,fired:0};
+    if(bub){
+      cancelLp();
+      lpTimer=setTimeout(()=>{
+        lpTimer=0;
+        if(!pt||pt.swiping)return;
+        pt.fired=1;
+        try{if(navigator.vibrate)navigator.vibrate(14)}catch(_){}
+        chMenuOpen(pt.tid,pt.mid,pt.bub);
+      },460);
+    }
+  },{passive:true});
+
+  document.addEventListener('touchmove',e=>{
+    if(!pt||pt.fired||e.touches.length!==1)return;
+    const t0=e.touches[0],dx=t0.clientX-pt.x0,dy=t0.clientY-pt.y0;
+    if(Math.abs(dx)>10||Math.abs(dy)>10)cancelLp();
+    if(!pt.swiping){
+      if(Math.abs(dy)>Math.abs(dx)||dx<12||pt.del)return;
+      const th=C.find(x=>x.id===String(pt.tid));
+      if(!th||!/^\d+$/.test(th.id)||bx(oth(th)[0]))return;
+      pt.swiping=1;
+      pt.row.style.transition='none';
+    }
+    if(pt.swiping){
+      if(e.cancelable)e.preventDefault();
+      const pull=Math.max(0,Math.min(76,dx-8));
+      pt.dx=pull;
+      pt.row.style.transform=`translateX(${pull}px)`;
+      const ico=pt.row.querySelector('.mswi');
+      if(ico){ico.classList.toggle('on',pull>10);ico.classList.toggle('go',pull>=54)}
+    }
+  },{passive:false});
+
+  const endTouch=e=>{
+    cancelLp();
+    if(!pt)return;
+    const cur=pt;pt=null;
+    if(cur.fired){if(e&&e.cancelable)e.preventDefault();return}
+    if(cur.swiping){
+      const trigger=cur.dx>=54;
+      cur.row.style.transition='transform .18s ease';
+      cur.row.style.transform='';
+      const ico=cur.row.querySelector('.mswi');if(ico)ico.classList.remove('on','go');
+      setTimeout(()=>{if(cur.row)cur.row.style.transition=''},200);
+      if(trigger){try{if(navigator.vibrate)navigator.vibrate(10)}catch(_){}chSetReply(cur.tid,cur.mid)}
+    }
+  };
+  document.addEventListener('touchend',endTouch);
+  document.addEventListener('touchcancel',()=>{cancelLp();resetSwipe();pt=null});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#chmenu')){e.stopPropagation();chMenuClose()}},true);
+})();
+
 const dkey=t=>{const d=new Date(t);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()};
 function dayLbl(t){const d=new Date(t),n=new Date();if(dkey(t)===dkey(n))return 'Hoy';if(dkey(t)===dkey(Date.now()-864e5))return 'Ayer';const o={weekday:'long',day:'numeric',month:'long'};if(d.getFullYear()!==n.getFullYear())o.year='numeric';const x=d.toLocaleDateString('es-CO',o);return x.charAt(0).toUpperCase()+x.slice(1)}
 const shortT=t=>dkey(t)===dkey(Date.now())?hm(t):dkey(t)===dkey(Date.now()-864e5)?'Ayer':new Date(t).toLocaleDateString('es-CO',{day:'2-digit',month:'2-digit'});
-function msgsHTML(cur,me,ou){let h='',pd='';cur.m.forEach((m,i)=>{const k=dkey(m.ts);if(k!==pd){h+=`<div class="dsep"><span>${dayLbl(m.ts)}</span></div>`;pd=k}if(m.k==='rv')return;const mi=m.u===me,nx=cur.m[i+1],last=!nx||nx.u!==m.u||dkey(nx.ts)!==k;
-h+=`<div class="mr ${mi?'me':''}">${last?`<button class="mav" onclick="pv('${m.u}')">${avh(mi?S.me:ou,28)}</button>`:'<span class="mav"></span>'}<div class="bub ${mi?'me':''}${m.img?' imgm':''}">${m.img?`<img class="cimg" src="${m.img}" alt="Imagen" onclick="zoomChat('${cur.id}',${i})">`:''}${m.t?esc(m.t):''}<small>${hm(m.ts)}${mi?tkH(m,cur):''}</small></div></div>`});const lm=cur.m.filter(x=>x.k!=='rv').pop();if(lm&&lm.u===me&&!lm.p&&lm.ts<=(cur.rd||0))h+=`<div class="seenl">Visto ${ageT(cur.rd-((window.Store&&Store.skew)||0))}</div>`;return h}
-function chList(){const ts=myT(),q=nrm(S.cq),fl=q?ts.filter(t=>{const on=oth(t)[1],l=L.find(x=>x.id===t.lid);return nrm([on,l&&l.t].concat(t.m.map(m=>m.t)).filter(Boolean).join(' ')).includes(q)}):ts;return fl.length?fl.map(t=>{const [oid,on]=oth(t),last=t.m[t.m.length-1],n=nUn(t),l=L.find(x=>x.id===t.lid);return `<div class="ci ${t.id===S.th?'on':''}" onclick="openTh('${t.id}')">${avh(U.find(u=>u.id===oid)||{name:on},46)}<div class="cm"><b>${esc(on)}${admB(U.find(u=>u.id===oid))}</b><small>${l?esc(l.t):'Mensaje directo'}</small><span>${last&&last.u===S.me.id&&!last.p?`<i class="rt${last.ts<=(t.rd||0)?' sn':''}">${ic('check',12)}${last.ts<=(t.rd||0)?ic('check',12):''}</i>`:''}${last?(last.img&&!last.t?`${ic('image',12)} Imagen`:esc(last.t)):'Sin mensajes'}</span></div><div class="cr">${last?`<time>${shortT(last.ts)}</time>`:''}${n?`<i class="dot2">${n}</i>`:''}</div></div>`}).join(''):(q?'<div class="empty">Ninguna conversación coincide con la búsqueda.</div>':'<div class="empty">Aún no tienes conversaciones.<br>Entra a un anuncio y toca Chatear con el vendedor.</div>')}
+function chRxHTML(cur,m){if(m.del||!Array.isArray(m.rx)||!m.rx.length)return '';const g=new Map();m.rx.forEach(r=>{const a=g.get(r.e)||{n:0,mine:0};a.n++;if(r.u===S.me.id)a.mine=1;g.set(r.e,a)});return `<div class="mrx">${[...g.entries()].map(([em,v])=>`<button type="button" class="${v.mine?'on':''}" onclick="event.stopPropagation();chReact('${cur.id}',${m.id},'${em}')" title="${v.mine?'Toca para quitar tu reacción':'Reaccionar con '+em}"><span>${em}</span>${v.n>1?`<i>${v.n}</i>`:''}</button>`).join('')}</div>`}
+function chQuoteHTML(cur,m){if(m.del||!m.rp)return '';const src=cur.m.find(x=>x.id===m.rp)||m.rpo;if(!src)return '';const who=chWho(cur,src.u),txt=src.del?'🚫 Mensaje eliminado':(src.t||(src.img?'📷 Imagen':'Mensaje'));return `<button type="button" class="mrq" onclick="event.stopPropagation();chJump('${cur.id}',${src.id||m.rp})"><b>${esc(who)}</b><span>${esc(txt)}</span></button>`}
+function msgsHTML(cur,me,ou){let h='',pd='';const selMode=!!(S.chSel&&S.chSel.tid===cur.id),list=S.chStOnly?cur.m.filter(x=>x.st&&!x.del):cur.m;
+if(S.chStOnly&&!list.length)return '<div class="empty">Aún no tienes mensajes destacados en esta conversación.<br><button class="lnk" onclick="S.chStOnly=0;render()">Ver todos los mensajes</button></div>';
+list.forEach((m)=>{const i=cur.m.indexOf(m),k=dkey(m.ts);if(k!==pd){h+=`<div class="dsep"><span>${dayLbl(m.ts)}</span></div>`;pd=k}if(m.k==='rv')return;const mi=m.u===me,nx=list[list.indexOf(m)+1],last=!nx||nx.u!==m.u||dkey(nx.ts)!==k,onSel=selMode&&S.chSel.ids.has(m.id),pinned=!m.del&&cur.pin===m.id;
+h+=`<div class="mr ${mi?'me':''}${selMode?' selm':''}${onSel?' sel':''}" id="cm_${m.id||('p'+i)}" ${m.id&&!m.p?`data-tid="${cur.id}" data-mid="${m.id}" data-del="${m.del?1:0}"`:''} ${selMode&&m.id&&!m.p?`onclick="chSelTog('${cur.id}',${m.id})"`:''}><span class="mswi" aria-hidden="true">${ic('reply',16)}</span>${selMode?`<span class="mselc">${onSel?ic('check',13):''}</span>`:''}${last?`<button class="mav" onclick="event.stopPropagation();pv('${m.u}')">${avh(mi?S.me:ou,28)}</button>`:'<span class="mav"></span>'}<div class="mbw"><div class="bub ${mi?'me':''}${m.img&&!m.del?' imgm':''}${m.del?' delm':''}">${m.id&&!m.p&&!selMode?`<button type="button" class="bchev" aria-label="Opciones del mensaje" title="Opciones" onclick="event.stopPropagation();chMenuOpen('${cur.id}',${m.id},this)">${ic('chev',14)}</button>`:''}${m.del?`<span class="mdelt">${ic('ban',13)} ${mi?'Eliminaste este mensaje':'Este mensaje fue eliminado'}</span>`:`${m.fw?`<span class="mfw">${ic('fwd',12)} Reenviado</span>`:''}${chQuoteHTML(cur,m)}${m.img?`<img class="cimg" src="${m.img}" alt="Imagen" onclick="event.stopPropagation();zoomChat('${cur.id}',${i})">`:''}${m.t?`<span class="mtxt">${esc(m.t)}</span>`:''}`}<small>${pinned?`<i class="mpic" title="Fijado">${ic('mpin',11)}</i>`:''}${!m.del&&m.st?`<i class="mstc" title="Destacado">${ic('star',11,'currentColor')}</i>`:''}${!m.del&&m.ed?'<em class="medt">editado</em> · ':''}${hm(m.ts)}${mi?tkH(m,cur):''}</small></div>${chRxHTML(cur,m)}</div></div>`});
+const lm=cur.m.filter(x=>x.k!=='rv'&&!x.del).pop();if(!S.chStOnly&&lm&&lm.u===me&&!lm.p&&lm.ts<=(cur.rd||0))h+=`<div class="seenl">Visto ${ageT(cur.rd-((window.Store&&Store.skew)||0))}</div>`;return h}
+function chList(){const ts=myT(),q=nrm(S.cq),fl=q?ts.filter(t=>{const on=oth(t)[1],l=L.find(x=>x.id===t.lid);return nrm([on,l&&l.t].concat(t.m.filter(m=>!m.del).map(m=>m.t)).filter(Boolean).join(' ')).includes(q)}):ts;return fl.length?fl.map(t=>{const [oid,on]=oth(t),last=t.m[t.m.length-1],n=nUn(t),l=L.find(x=>x.id===t.lid);return `<div class="ci ${t.id===S.th?'on':''}" onclick="openTh('${t.id}')">${avh(U.find(u=>u.id===oid)||{name:on},46)}<div class="cm"><b>${esc(on)}${admB(U.find(u=>u.id===oid))}</b><small>${l?esc(l.t):'Mensaje directo'}</small><span>${last&&last.u===S.me.id&&!last.p&&!last.del?`<i class="rt${last.ts<=(t.rd||0)?' sn':''}">${ic('check',12)}${last.ts<=(t.rd||0)?ic('check',12):''}</i>`:''}${last?(last.del?'🚫 Mensaje eliminado':(last.img&&!last.t?`${ic('image',12)} Imagen`:esc(last.t))):'Sin mensajes'}</span></div><div class="cr">${last?`<time>${shortT(last.ts)}</time>`:''}${n?`<i class="dot2">${n}</i>`:''}</div></div>`}).join(''):(q?'<div class="empty">Ninguna conversación coincide con la búsqueda.</div>':'<div class="empty">Aún no tienes conversaciones.<br>Entra a un anuncio y toca Chatear con el vendedor.</div>')}
 function chSearch(v){S.cq=v;const e=$('#cll');if(e)e.innerHTML=chList()}
+function chCtxBarHTML(cur){if(!cur)return '';if(S.chEd&&S.chEd.tid===cur.id){const m=cur.m.find(x=>x.id===S.chEd.id);if(!m||m.del){S.chEd=null;return ''}return `<div class="cctx ed"><span class="cctxi">${ic('edit',16)}</span><div class="cctxt"><b>Editando mensaje</b><span>${esc(m.t)}</span></div><button type="button" class="cctxb" aria-label="Cancelar edición" onclick="chCancelCtx()">${ic('x',16)}</button></div>`}
+if(S.chRp&&S.chRp.tid===cur.id){const m=cur.m.find(x=>x.id===S.chRp.id);if(!m||m.del){S.chRp=null;return ''}return `<div class="cctx"><span class="cctxi">${ic('reply',16)}</span><div class="cctxt"><b>Respondiendo a ${esc(chWho(cur,m.u))}</b><span>${esc(chPreviewTxt(m))}</span></div>${m.img?`<img class="cctximg" src="${m.img}" alt="">`:''}<button type="button" class="cctxb" aria-label="Cancelar respuesta" onclick="chCancelCtx()">${ic('x',16)}</button></div>`}return ''}
+function chSelBarHTML(cur){const ids=chSelIds(cur);if(!ids.length)return '';const ms=cur.m.filter(x=>ids.includes(x.id)),hasTxt=ms.some(x=>!x.del&&x.t),canFwd=ms.some(x=>!x.del&&(x.t||x.img)),canStar=ms.some(x=>!x.del);
+return `<div class="cselbar"><button type="button" class="hb" onclick="chSelExit()" aria-label="Cancelar selección">${ic('x',18)}</button><b>${ids.length} seleccionado${ids.length===1?'':'s'}</b><div class="cselacts">${hasTxt?`<button type="button" class="hb" title="Copiar texto" aria-label="Copiar texto" onclick="chSelCopy('${cur.id}')">${ic('copy',18)}</button>`:''}${canStar?`<button type="button" class="hb" title="Destacar" aria-label="Destacar" onclick="chStar('${cur.id}',[${ids.join(',')}])">${ic('star',18)}</button>`:''}${canFwd?`<button type="button" class="hb" title="Reenviar" aria-label="Reenviar" onclick="chFwdOpen('${cur.id}',[${ids.join(',')}])">${ic('fwd',18)}</button>`:''}<button type="button" class="hb dng" title="Eliminar" aria-label="Eliminar" onclick="chDelAsk('${cur.id}',[${ids.join(',')}])">${ic('trash',18)}</button></div></div>`}
 function chatV(){const me=S.me.id,ts=myT(),cur=ts.find(t=>t.id===S.th);
 const list=chList();
 let cv='<div class="empty" style="margin:auto">Selecciona una conversación</div>';
-if(cur){if(nUn(cur)>0&&/^\d+$/.test(cur.id))DB.chat.markRead(cur.id).catch(()=>{});cur.seen[me]=cur.m.length;const [oid,on]=oth(cur),l=L.find(x=>x.id===cur.lid),ou=U.find(u=>u.id===oid)||{name:on};cv=`<div class="ch"><button class="bk" onclick="S.th=null;render()">${ic('back',20)}</button><button class="ph" onclick="pv('${oid}')">${avh(ou,40)}<div><div class="nm"><b>${esc(on)}</b>${admB(ou)}${stars(oid)}</div><small>${l?esc(l.t):'Mensaje directo'}</small></div></button>${ou.id&&ou.role==='user'&&S.role!=='admin'?`<button class="hb" onclick="rpt('user','${oid}')">${ic('flag',18)}</button><button class="hb" onclick="blkU('${oid}')">${ic('ban',18)}</button>`:''}</div><div class="msgs" id="msgs">${cur.m.length?msgsHTML(cur,me,ou):'<div class="empty">Escribe el primer mensaje.</div>'}</div>${bx(oid)?`<div class="cin"><div class="bxn">${(S.me.blk||[]).includes(oid)?'Bloqueaste a esta persona.':'No puedes escribir a esta persona.'}${(S.me.blk||[]).includes(oid)?` <button class="lnk" style="margin:0" onclick="blkU('${oid}')">Desbloquear</button>`:''}</div></div>`:`<div class="cin"><textarea autocomplete="off" class="in" id="ci" rows="1" placeholder="Escribe un mensaje..." oninput="chatBtn()" onkeydown="chKey(event)"></textarea><input type="file" id="cimg" accept="image/*" hidden onchange="sendImg(this)"><button class="btn b3" id="cbtn" onclick="chatAct()" aria-label="Enviar imagen" title="Enviar imagen">${ic('image',18)}</button></div>`}`}
+if(cur){if(nUn(cur)>0&&/^\d+$/.test(cur.id))DB.chat.markRead(cur.id).catch(()=>{});cur.seen[me]=cur.m.length;const [oid,on]=oth(cur),l=L.find(x=>x.id===cur.lid),ou=U.find(u=>u.id===oid)||{name:on},selMode=!!(S.chSel&&S.chSel.tid===cur.id),nStars=cur.m.filter(x=>x.st&&!x.del).length;
+cv=`${selMode?chSelBarHTML(cur):`<div class="ch"><button class="bk" onclick="chResetCtx();S.th=null;render()">${ic('back',20)}</button><button class="ph" onclick="pv('${oid}')">${avh(ou,40)}<div><div class="nm"><b>${esc(on)}</b>${admB(ou)}${stars(oid)}</div><small>${l?esc(l.t):'Mensaje directo'}</small></div></button>${(nStars||S.chStOnly)?`<button class="hb${S.chStOnly?' on':''}" title="${S.chStOnly?'Ver todos los mensajes':'Ver mensajes destacados ('+nStars+')'}" aria-label="Mensajes destacados" onclick="S.chStOnly=S.chStOnly?0:1;render()">${ic('star',18,S.chStOnly?'currentColor':'none')}</button>`:''}${ou.id&&ou.role==='user'&&S.role!=='admin'?`<button class="hb" title="Reportar usuario" onclick="rpt('user','${oid}')">${ic('flag',18)}</button><button class="hb" title="Bloquear usuario" onclick="blkU('${oid}')">${ic('ban',18)}</button>`:''}</div>`}<div id="cpinw">${chPinHTML(cur)}</div><div class="msgs" id="msgs">${cur.m.length?msgsHTML(cur,me,ou):'<div class="empty">Escribe el primer mensaje.</div>'}</div>${bx(oid)?`<div class="cin"><div class="bxn">${(S.me.blk||[]).includes(oid)?'Bloqueaste a esta persona.':'No puedes escribir a esta persona.'}${(S.me.blk||[]).includes(oid)?` <button class="lnk" style="margin:0" onclick="blkU('${oid}')">Desbloquear</button>`:''}</div></div>`:`${chCtxBarHTML(cur)}<div class="cin"><textarea autocomplete="off" class="in" id="ci" rows="1" placeholder="${S.chEd&&S.chEd.tid===cur.id?'Edita tu mensaje...':'Escribe un mensaje...'}" oninput="chatBtn()" onkeydown="chKey(event)"></textarea><input type="file" id="cimg" accept="image/*" hidden onchange="sendImg(this)"><button class="btn b3" id="cbtn" onclick="chatAct()" aria-label="Enviar imagen" title="Enviar imagen">${ic('image',18)}</button></div>`}`}
 return `<div class="chat ${cur?'open':''}"><div class="cl"><h2 style="margin:0 0 12px">Mensajes</h2>${ts.length?`<label class="sq">${ic('search',18)}<input id="ch_q" type="search" autocomplete="off" placeholder="Buscar conversaciones o mensajes" value="${esc(S.cq||'')}" oninput="chSearch(this.value)"></label>`:''}<div id="cll">${list}</div></div><div class="cv">${cv}</div></div>`}
 function profForm(sec){const u=S.me,ad=S.role==='admin',sh=id=>ad||sec===id,mine=L.filter(x=>x.uid===u.id),r=rt(u.id),pw=(id,ph)=>`<div class="pw"><input class="in" id="${id}" type="password" placeholder="${ph}" autocomplete="new-password"><button type="button" onclick="const p=$('#${id}');p.type=p.type==='password'?'text':'password'">${ic('eye',18)}</button></div>`;
 return `${sec&&!ad?'':`<div class="box"><div class="seller">${avh(u,64)}<div style="min-width:0"><b>${esc(u.name)}${admB(u)}</b><br><small style="color:var(--mut)">${u.uname?'@'+esc(u.uname)+' · ':''}${esc(u.mail)}</small><br><span class="chip ${ad?'pend':'ok'}" style="margin:6px 6px 0 0">${ic(ad?'shield':(ACT[u.tp]||ACT.persona)[1],12)} ${ad?'Administrador':actN(u.tp)}</span>${vfOk(u)?`<span class="chip ok" style="margin:6px 6px 0 0">${ic('check',12)} Verificado</span>`:''}${u.ts?`<small style="color:var(--mut)">Desde ${new Date(u.ts).toLocaleDateString('es-CO',{month:'short',year:'numeric'})}</small>`:''}</div></div>
@@ -333,8 +593,8 @@ function lStat(x){return x.sold?['Vendido','ok']:x.paused?['Pausado','pend']:[st
 function lPause(id){const x=L.find(a=>a.id===id);if(!x)return;const v=!x.paused;x.paused=v;toast(v?'Anuncio pausado: ya no se muestra':'Anuncio reactivado');render();DB.listings.setPaused(id,v).catch(e=>{x.paused=!v;render();toast((e&&e.message)||'No se pudo cambiar el estado')})}
 function lSold(id){const x=L.find(a=>a.id===id);if(!x)return;const v=!x.sold,p=x.paused;x.sold=v;x.paused=false;toast(v?'Marcado como vendido':'Anuncio vuelto a publicar');render();DB.listings.setSold(id,v).catch(e=>{x.sold=!v;x.paused=p;render();toast((e&&e.message)||'No se pudo cambiar el estado')})}
 function lDel(id){const x=L.find(a=>a.id===id);if(!x||!confirm('¿Eliminar «'+x.t+'»? No se puede deshacer.'))return;busy(async()=>{await DB.listings.remove(id);L=L.filter(a=>a.id!==id);S.fav.delete(id);toast('Anuncio eliminado');render()})}
-function lEdit(id){const x=L.find(a=>a.id===id);if(!x)return;if(S.tab==='pub'&&!S.edit){keep();draftSave()}const fd=(x.mc&&munBy(x.mc))||(x.mun&&mnFind(x.mun)),mc=fd?fd[3]:((S.me&&S.me.mc)||'27001');S.edit=id;S.form={c:x.c,ph:(x.ph||[]).slice(),t:x.t,p:(isPromo(x)?x.op:x.p)||'',pp:isPromo(x)?x.p:'',pu:isPromo(x)?x.pu:'',et:x.et||'',ea:x.ea?x.ea.replace(' ','T'):'',l:x.loc,d:x.d,dep:String(mc).slice(0,2),mc};go('pub')}
-function myL(x){const st=lStat(x),ok=x.s==='ok';return `<div class="mine2"><div class="mine" style="margin:0" onclick="open_(${x.id})"><div class="mini" style="${bg(x.c)}">${x.ph&&x.ph.length?`<img class="pi" loading="lazy" decoding="async" src="${x.ph[0]}" alt="">`:ic(cat(x.c)[2],24)}</div><div style="flex:1;min-width:0"><b style="font-size:13px">${esc(x.t)}</b><br><span class="chip ${st[1]}" style="margin:4px 0 0">${st[0]}</span>${ok?`<small class="lst">${x.vw||0} vistas · ${x.ch||0} chats · ${x.fv||0} favoritos</small>`:''}</div></div>
+function lEdit(id){const x=L.find(a=>a.id===id);if(!x)return;if(S.tab==='pub'&&!S.edit){keep();draftSave()}const fd=(x.mc&&munBy(x.mc))||(x.mun&&mnFind(x.mun)),mc=fd?fd[3]:((S.me&&S.me.mc)||'27001'),pr=isPromo(x);S.edit=id;S.form={sec:lSec(x),c:x.c,promo:pr?1:0,ph:(x.ph||[]).slice(),t:x.t,p:(pr?x.op:x.p)||'',pp:pr?x.p:'',pu:pr?x.pu:'',et:x.et||'',ea:x.ea?x.ea.replace(' ','T'):'',l:x.loc,d:x.d,dep:String(mc).slice(0,2),mc};go('pub')}
+function myL(x){const st=lStat(x),ok=x.s==='ok',sx=lSec(x),pr=isPromo(x);return `<div class="mine2"><div class="mine" style="margin:0" onclick="open_(${x.id})"><div class="mini" style="${bg(x.c)}">${x.ph&&x.ph.length?`<img class="pi" loading="lazy" decoding="async" src="${x.ph[0]}" alt="">`:ic(cat(x.c)[2],24)}</div><div style="flex:1;min-width:0"><b style="font-size:13px">${esc(x.t)}</b><br><span class="chip ${st[1]}" style="margin:4px 4px 0 0">${st[0]}</span><span class="chip" style="margin:4px 4px 0 0">${secLbl(sx)}</span>${pr?'<span class="chip ok" style="margin:4px 0 0">En Ofertas (-'+dsc(x)+'%)</span>':''}${ok?`<small class="lst">${x.vw||0} vistas · ${x.ch||0} chats · ${x.fv||0} favoritos</small>`:''}</div></div>
 <div class="lact"><button onclick="lEdit(${x.id})">Editar</button>${ok&&!x.sold?`<button onclick="lPause(${x.id})">${x.paused?'Reactivar':'Pausar'}</button>`:''}${ok?`<button onclick="lSold(${x.id})">${x.sold?'Republicar':'Vendido'}</button>`:''}<button class="del" onclick="lDel(${x.id})">Eliminar</button></div></div>`}
 function perfBox(){const m=L.filter(x=>x.uid===S.me.id),t=k=>m.reduce((a,x)=>a+(x[k]||0),0),top=m.filter(x=>x.vw).sort((a,b)=>b.vw-a.vw).slice(0,3);
 return `<div class="box" id="ps_rend"><b class="bt">Rendimiento de mis anuncios</b><div class="stats" style="margin:8px 0 0"><div class="stat"><b>${t('vw')}</b><small>Vistas</small></div><div class="stat"><b>${t('ch')}</b><small>Chats</small></div><div class="stat"><b>${t('fv')}</b><small>Favoritos</small></div></div>${top.length?'<small class="fnote">Tus anuncios más vistos</small>'+top.map(x=>`<div class="prow"><span>${esc(x.t)}</span><b>${x.vw} vistas</b></div>`).join(''):'<small class="fnote">Cuando los compradores vean tus anuncios, aquí verás vistas, chats y favoritos.</small>'}</div>`}
@@ -469,7 +729,7 @@ const me=S.me?S.me.id:null;for(let k=R.length-1;k>=0;k--)if(R[k].to===id)R.splic
 return pvSig(id)!==a}
 function pv(id){if(U.find(x=>x.id===id)){pvR(id);pvCr(id);pvLoad(id).then(ch=>{if(ch&&S.pvId===id&&$('#ov').firstChild){const sh=$('#ov .sheet'),y=sh?sh.scrollTop:0,t=$('#r_t'),tv=t?t.value:'';pvR(id);const s2=$('#ov .sheet');if(s2)s2.scrollTop=y;const t2=$('#r_t');if(t2&&tv)t2.value=tv}}).catch(()=>{});return}
 return busy(async()=>{if(!(await pvLoad(id)))return toast('Este vendedor aún no tiene perfil');pvR(id)})}
-function pvR(id){const u=U.find(x=>x.id===id);if(!u)return toast('Este vendedor aún no tiene perfil');S.pvId=id;
+function pvR(id){const u=U.find(x=>x.id===id);if(!u)return toast('Este vendedor aún no tiene perfil');if(S.ovId&&!S.pvId){S._pvBack=S.ovId;S.ovId=null}S.pvId=id;
 const r=rt(id),rs=R.filter(x=>x.to===id).sort((a,b)=>b.ts-a.ts),mine=S.me&&R.find(x=>x.to===id&&x.from===S.me.id),own=!!S.me&&id===S.me.id,ls=L.filter(x=>x.uid===id&&live(x)),adm=S.role==='admin';
 S.rvN=mine?mine.n:0;
 const form=own||adm||!S.me||u.role==='admin'?'':canRate(id)?`<div class="box"><b>${mine?'Tu calificación':'Califica a '+esc(u.name.split(' ')[0])}</b><small class="fnote">Es anónima: la otra persona no verá quién la dio.</small><div class="rin" id="rin">${rinH()}</div><textarea autocomplete="off" class="in" id="r_t" rows="3" placeholder="Cuenta cómo fue tu experiencia (opcional)" style="margin-top:10px">${esc(mine?mine.t:'')}</textarea><button class="btn b3" style="margin-top:12px" onclick="rate('${id}')">${mine?'Actualizar calificación':'Enviar calificación'}</button></div>`:'<div class="box" style="font-size:13px;color:var(--mut)">Para calificar a esta persona primero conversa con ella en el chat.</div>';
@@ -487,17 +747,17 @@ const bx=id=>{if(!id||!S.me||S.role==='admin')return false;const u=U.find(z=>z.i
 function blkU(id){const me=S.me;me.blk=me.blk||[];const had=me.blk.includes(id);return busy(async()=>{await (had?DB.profiles.unblock(id):DB.profiles.block(id));if(had)me.blk.splice(me.blk.indexOf(id),1);else me.blk.push(id);toast(had?'Persona desbloqueada':'Persona bloqueada');const o=S.pvId===id&&$('#ov').firstChild;render();if(o)pv(id)})}
 const REAS=['Estafa o fraude','Anuncio falso o engañoso','Producto o servicio prohibido','Lenguaje ofensivo o acoso','Spam o publicidad','Otro motivo'];
 function teamBox(id,own){return `<div class="box team"><span class="tic">${ic('shield',26)}</span><div><b>Equipo Easify Go</b><p>Los administradores revisan cada anuncio, verifican a los vendedores y atienden los reportes para que la comunidad sea segura.</p></div></div>${own||!S.me||S.role==='admin'?'':`<button class="btn b4" onclick="rpt('app',0)">${ic('flag',18)} Reportar un problema</button>`}`}
-function rpt(type,target){if(!S.me)return needAcc();const nm=type==='app'?'':type==='ad'?(L.find(x=>x.id===target)||{}).t:(U.find(u=>u.id===target)||{}).name;S.rp={type,target,i:-1};let o=$('#md');if(!o){o=document.createElement('div');o.id='md';o.className='md';document.body.appendChild(o)}
-o.innerHTML=`<div class="mdc"><h3>${type==='app'?'Reportar un problema':type==='ad'?'Reportar anuncio':'Reportar a '+esc(nm||'esta persona')}</h3><p>Cuéntanos por qué. Un administrador lo revisará.</p><div class="rsn">${REAS.map((r,i)=>`<button id="rs${i}" onclick="rsel(${i})">${r}</button>`).join('')}</div><textarea autocomplete="off" class="in" id="rp_d" rows="3" maxlength="400" placeholder="Explica qué pasó (obligatorio)"></textarea>${type==='user'?'<label class="chk2"><input type="checkbox" id="rp_b"> Bloquear también a esta persona</label>':''}<div class="row2"><button class="btn b4" onclick="rpClose()">Cancelar</button><button class="btn b3" onclick="rpSend()">Enviar reporte</button></div></div>`}
+function rpt(type,target){if(!S.me)return needAcc();let msgOwner='';if(type==='msg'){myT().forEach(t=>{const m=t.m.find(x=>x.id===+target);if(m)msgOwner=m.u})}const nm=type==='app'?'':type==='ad'?(L.find(x=>x.id===target)||{}).t:type==='msg'?(U.find(u=>u.id===msgOwner)||{}).name:(U.find(u=>u.id===target)||{}).name;S.rp={type,target,owner:msgOwner,i:-1};let o=$('#md');if(!o){o=document.createElement('div');o.id='md';o.className='md';document.body.appendChild(o)}
+o.innerHTML=`<div class="mdc"><h3>${type==='app'?'Reportar un problema':type==='ad'?'Reportar anuncio':type==='msg'?'Reportar mensaje'+(nm?' de '+esc(nm):''):'Reportar a '+esc(nm||'esta persona')}</h3><p>Cuéntanos por qué. Un administrador lo revisará.</p><div class="rsn">${REAS.map((r,i)=>`<button id="rs${i}" onclick="rsel(${i})">${r}</button>`).join('')}</div><textarea autocomplete="off" class="in" id="rp_d" rows="3" maxlength="400" placeholder="Explica qué pasó (obligatorio)"></textarea>${(type==='user'||type==='msg')?'<label class="chk2"><input type="checkbox" id="rp_b"> Bloquear también a esta persona</label>':''}<div class="row2"><button class="btn b4" onclick="rpClose()">Cancelar</button><button class="btn b3" onclick="rpSend()">Enviar reporte</button></div></div>`}
 function rsel(i){S.rp.i=i;REAS.forEach((r,j)=>$('#rs'+j).classList.toggle('on',j===i))}
 function rpClose(){const o=$('#md');if(o)o.remove();S.rp=null}
-function rpSend(){const p=S.rp,d=($('#rp_d').value||'').trim();if(p.i<0)return toast('Elige un motivo');if(d.length<10)return toast('Cuéntanos qué pasó (mínimo 10 letras)');const owner=p.type==='ad'?(L.find(x=>x.id===p.target)||{}).uid:p.target,b=$('#rp_b'),bk=!!(b&&b.checked&&owner&&p.type==='user'),why=REAS[p.i];return busy(async()=>{await DB.reports.create(p.type,p.type==='app'?0:p.target,why,d.slice(0,400));if(bk){try{await DB.profiles.block(owner);S.me.blk=S.me.blk||[];if(!S.me.blk.includes(owner))S.me.blk.push(owner)}catch(e){}}rpClose();toast('Reporte enviado a los administradores');render()})}
+function rpSend(){const p=S.rp,d=($('#rp_d').value||'').trim();if(p.i<0)return toast('Elige un motivo');if(d.length<10)return toast('Cuéntanos qué pasó (mínimo 10 letras)');const owner=p.type==='ad'?(L.find(x=>x.id===p.target)||{}).uid:p.type==='msg'?p.owner:p.target,b=$('#rp_b'),bk=!!(b&&b.checked&&owner&&(p.type==='user'||p.type==='msg')),why=REAS[p.i];return busy(async()=>{await DB.reports.create(p.type,p.type==='app'?0:p.target,why,d.slice(0,400));if(bk){try{await DB.profiles.block(owner);S.me.blk=S.me.blk||[];if(!S.me.blk.includes(owner))S.me.blk.push(owner)}catch(e){}}rpClose();toast('Reporte enviado a los administradores');render()})}
 function rpDone(id){const r=RP.find(x=>x.id===id);if(!r)return;const done=r.s==='open';return busy(async()=>{await DB.reports.setDone(id,done);r.s=done?'done':'open';logAct('rep',(done?'Resolvió':'Reabrió')+' un reporte');render()})}
 function rmAd(id){const x=L.find(a=>a.id===id);if(!x)return;return busy(async()=>{await DB.call('listings.decide',{id,status:'rej',retired:true});if(S.lc){if(S.lc[x.s]>0)S.lc[x.s]--;S.lc.rej=(S.lc.rej||0)+1;S.lcK=JSON.stringify(S.lc)}x.s='rej';logAct('rej','Retiró el anuncio «'+x.t+'»');toast('Anuncio retirado');render()})}
 function repV(){const l2=RP.slice().sort((a,b)=>(a.s==='open'?0:1)-(b.s==='open'?0:1)||b.ts-a.ts),no=openRep();
-return `<div class="pad"><h1>Reportados</h1><p>Reportes de usuarios sobre personas y anuncios.</p><div class="stats"><div class="stat"><b>${no}</b><small>Abiertos</small></div><div class="stat"><b>${RP.length-no}</b><small>Resueltos</small></div><div class="stat"><b>${RP.length}</b><small>Total</small></div></div>
+return `<div class="pad"><h1>Reportados</h1><p>Reportes de usuarios sobre personas, mensajes y anuncios.</p><div class="stats"><div class="stat"><b>${no}</b><small>Abiertos</small></div><div class="stat"><b>${RP.length-no}</b><small>Resueltos</small></div><div class="stat"><b>${RP.length}</b><small>Total</small></div></div>
 ${l2.length?l2.map(r=>{const by=U.find(u=>u.id===r.by)||{name:'Usuario'},ow=U.find(u=>u.id===r.owner),ad=r.type==='ad'?L.find(x=>x.id===r.target):null,n=RP.filter(z=>z.type===r.type&&z.target===r.target).length;
-return `<div class="q"><div class="top2"><div style="flex:1;min-width:0"><span class="chip ${r.s==='open'?'rej':'ok'}">${r.s==='open'?'Abierto':'Resuelto'}</span><span class="chip">${r.type==='ad'?'Anuncio':r.type==='app'?'Problema':'Persona'}</span>${n>1?`<span class="chip pend">${n} reportes</span>`:''}<h3 style="margin-top:4px">${r.type==='ad'?esc(ad?ad.t:'Anuncio eliminado'):r.type==='app'?'Problema en Easify Go':esc(ow?ow.name:'Usuario')}</h3><p>Reportado por ${esc(by.name)} · ${dayLbl(r.ts)}, ${hm(r.ts)}</p></div></div><div class="chk" style="padding-bottom:8px"><b>${esc(r.reason)}</b><br><span style="color:var(--mut)">${esc(r.detail)}</span></div><div class="acts">${ow?`<button class="btn b4" onclick="pv('${ow.id}')">Ver perfil</button><button class="btn b4" onclick="openChatUser('${ow.id}')">Escribir</button>${ow.role==='user'?`<button class="btn ${ow.blocked?'b1':'b4'}" onclick="blk('${ow.id}')">${ow.blocked?'Desbloquear cuenta':'Bloquear cuenta'}</button>`:''}`:''}${ad&&live(ad)?`<button class="btn b4" onclick="open_(${ad.id})">Ver anuncio</button><button class="btn b4" onclick="rmAd(${ad.id})">Quitar anuncio</button>`:''}<button class="btn b3" onclick="rpDone('${r.id}')">${r.s==='open'?'Marcar resuelto':'Reabrir'}</button></div></div>`}).join(''):'<div class="box" style="text-align:center;color:var(--mut)">No hay reportes. Todo tranquilo.</div>'}</div>`}
+return `<div class="q"><div class="top2"><div style="flex:1;min-width:0"><span class="chip ${r.s==='open'?'rej':'ok'}">${r.s==='open'?'Abierto':'Resuelto'}</span><span class="chip">${r.type==='ad'?'Anuncio':r.type==='app'?'Problema':r.type==='msg'?'Mensaje':'Persona'}</span>${n>1?`<span class="chip pend">${n} reportes</span>`:''}<h3 style="margin-top:4px">${r.type==='ad'?esc(ad?ad.t:'Anuncio eliminado'):r.type==='app'?'Problema en Easify Go':r.type==='msg'?'Mensaje de '+esc(ow?ow.name:'Usuario'):esc(ow?ow.name:'Usuario')}</h3><p>Reportado por ${esc(by.name)} · ${dayLbl(r.ts)}, ${hm(r.ts)}</p></div></div><div class="chk" style="padding-bottom:8px"><b>${esc(r.reason)}</b><br><span style="color:var(--mut);white-space:pre-wrap">${esc(r.detail)}</span></div><div class="acts">${ow?`<button class="btn b4" onclick="pv('${ow.id}')">Ver perfil</button><button class="btn b4" onclick="openChatUser('${ow.id}')">Escribir</button>${ow.role==='user'?`<button class="btn ${ow.blocked?'b1':'b4'}" onclick="blk('${ow.id}')">${ow.blocked?'Desbloquear cuenta':'Bloquear cuenta'}</button>`:''}`:''}${ad&&live(ad)?`<button class="btn b4" onclick="open_(${ad.id})">Ver anuncio</button><button class="btn b4" onclick="rmAd(${ad.id})">Quitar anuncio</button>`:''}<button class="btn b3" onclick="rpDone('${r.id}')">${r.s==='open'?'Marcar resuelto':'Reabrir'}</button></div></div>`}).join(''):'<div class="box" style="text-align:center;color:var(--mut)">No hay reportes. Todo tranquilo.</div>'}</div>`}
 function avisosHTML(){const l=AV.filter(a=>!dEx(a));if(!l.length)return '';const m=l.length>1;return `<div class="avw" onpointerdown="avPause=Date.now()+10000" onmouseenter="avPause=Date.now()+8000"><div class="avs" id="avs" onscroll="avSc()">${l.map(a=>`<div class="av2" data-id="${a.id}">${ic('megaphone',20)}<div><b>${esc(a.t)}</b><span>${esc(a.m)}</span><button class="avm" hidden onclick="avFull('${a.id}')">Ver más</button></div></div>`).join('')}</div>${m?`<div class="avnav"><button class="avbtn" type="button" aria-label="Aviso anterior" onclick="avStep(-1)">${ic('back',13)}</button><div class="adots" id="avdots">${l.map((a,i)=>`<button type="button" aria-label="Aviso ${i+1}" class="${i?'':'on'}" onclick="avGo(${i},1)"></button>`).join('')}</div><button class="avbtn avnxt" type="button" aria-label="Siguiente aviso" onclick="avStep(1)">${ic('back',13)}</button></div>`:''}</div>`}
 function adsHTML(){const l=ADS.filter(a=>a.on&&!dEx(a));if(!l.length)return '';return `<div class="adw" onpointerdown="adPause=Date.now()+10000" onmouseenter="adPause=Date.now()+8000"><div class="ads" id="ads" onscroll="adSc()">${l.map(a=>{const ph=(a.ph&&a.ph[0])||a.img,im=ph?`<img loading="lazy" decoding="async" src="${ph}" alt="">`:a.f!=null?`<span class="adi cf${a.f}"></span>`:'';return `<button class="ad" onclick="adv('${a.id}')">${im}<span class="adt">Publicidad</span><div class="adx"><b>${esc(a.t)}</b><span>${esc(a.m)}</span></div><span class="adm">Ver más ${ic('back',11)}</span></button>`}).join('')}</div>${l.length>1?`<div class="adots" id="adots">${l.map((a,i)=>`<i class="${i?'':'on'}"></i>`).join('')}</div>`:''}</div>`}
 function adv(id){const a=ADS.find(x=>x.id===id);if(!a)return;a.v=(a.v||0)+1;DB.content.bumpAd(id);
@@ -654,7 +914,7 @@ function admRef(){if(S.admRef)return;S.admRef=1;admSync().then(()=>{if(S.me&&S.r
 /** Tras entrar o registrarse: trae TODO lo de esa persona y abre la app. */
 async function enter(){await Store.boot();sync();const u=U.find(x=>x.id===Store.meId());if(!u)throw new Error('No se pudo iniciar la sesión. Inténtalo de nuevo.');start(u)}
 /** Deja la app como visitante y recarga los datos públicos. */
-async function out(msg){chatStop();clearTimeout(S._drT);S.psec=null;S.emPend=null;S.sess=null;S.sessAt=0;S.edit=null;S.form={c:'arr',ph:false};rqClose();fgReset0();$('#ob')&&$('#ob').remove();S.me=null;S.nfS=null;S.guest=true;S.auth='in';S.tab='home';S.role='user';ov();try{await Store.boot();sync()}catch(e){location.reload();return}render();if(msg)toast(msg)}
+async function out(msg){chatStop();if(typeof chResetCtx==='function')chResetCtx();clearTimeout(S._drT);S.psec=null;S.emPend=null;S.sess=null;S.sessAt=0;S.edit=null;S.form={sec:'prod',c:'arr',ph:false};rqClose();fgReset0();$('#ob')&&$('#ob').remove();S.me=null;S.nfS=null;S.guest=true;S.auth='in';S.tab='home';S.role='user';ov();try{await Store.boot();sync()}catch(e){location.reload();return}render();if(msg)toast(msg)}
 /** Actualiza S.me con lo que guardó el servidor (mismo objeto que está en U). */
 async function refreshMe(p){p=p||await DB.profiles.me();if(!p)return;const n=Store.user(p),b=S.me.blk;Object.keys(S.me).forEach(k=>delete S.me[k]);Object.assign(S.me,n);if(b)S.me.blk=b}
 /** Disponibilidad del nombre de usuario mientras se escribe (espera 350 ms al dejar de teclear). */
@@ -728,8 +988,9 @@ return busy(async()=>{await DB.auth.resetPasswordWithCode(f.q,c,p);const m=f.q.i
 function logout(){return busy(async()=>{await nfUnsub();await DB.auth.signOut();await out()})}
 /* Cabecera (PC): logo, secciones y acciones. En celular y tablet solo se ve la barra inferior (.nbtm). */
 function navHTML(tabs,guest){const ad=!guest&&S.role==='admin',cnt=t=>guest?0:t==='admin'?pend()+openRep()+vfPend()+accPend():t==='chat'?unr():0,dot=t=>{const n=cnt(t);return n?`<i class="dot">${n}</i>`:''},ib=(t,i,l)=>`<button class="nib ${S.tab===t?'on':''}" onclick="go('${t}')" aria-label="${l}" title="${l}">${ic(i,22)}${dot(t)}</button>`;
-return `<div class="nin"><button class="nlogo" onclick="setSec('prod')" aria-label="Easify Go, ir al inicio">${LOGO}<span>Easify <b>Go</b></span></button><div class="ntabs" role="navigation" aria-label="Secciones">${secTabs()}</div><div class="nbtm" role="navigation" aria-label="Menú principal">${tabs.map(t=>`<button class="nb ${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[1],22)}<span>${t[2]}</span>${dot(t[0])}</button>`).join('')}</div><div class="nuser">${ad?`<button class="nlk ${S.tab==='admin'?'on':''}" onclick="go('admin')">Panel${dot('admin')}</button>`:''}${ib('chat','chat','Mensajes')}${ad?'':ib('favs','heart','Favoritos')}<button class="nib" onclick="theme()" aria-label="Cambiar entre tema claro y oscuro" title="Tema claro u oscuro">${ic(S.dark?'sun':'moon',20)}</button>${guest?'<button class="nlk" onclick="needAcc()">Ingresar</button>':`<button class="nav-av ${S.tab==='profile'?'on':''}" onclick="go('profile')" aria-label="Mi perfil" title="Mi perfil">${avh(S.me,36)}</button>`}${ad||(!guest&&S.me&&S.me.tp==='limitado')?'':`<button class="npub" onclick="go('pub')">${ic('plus',18)} Publicar</button>`}</div></div>`}
+return `<div class="nin"><button class="nlogo" onclick="setSec('all')" aria-label="Easify Go, ir al inicio">${LOGO}<span>Easify <b>Go</b></span></button><div class="ntabs" role="navigation" aria-label="Secciones">${secTabs()}</div><div class="nbtm" role="navigation" aria-label="Menú principal">${tabs.map(t=>`<button class="nb ${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[1],22)}<span>${t[2]}</span>${dot(t[0])}</button>`).join('')}</div><div class="nuser">${ad?`<button class="nlk ${S.tab==='admin'?'on':''}" onclick="go('admin')">Panel${dot('admin')}</button>`:''}${ib('chat','chat','Mensajes')}${ad?'':ib('favs','heart','Favoritos')}<button class="nib" onclick="theme()" aria-label="Cambiar entre tema claro y oscuro" title="Tema claro u oscuro">${ic(S.dark?'sun':'moon',20)}</button>${guest?'<button class="nlk" onclick="needAcc()">Ingresar</button>':`<button class="nav-av ${S.tab==='profile'?'on':''}" onclick="go('profile')" aria-label="Mi perfil" title="Mi perfil">${avh(S.me,36)}</button>`}${ad||(!guest&&S.me&&S.me.tp==='limitado')?'':`<button class="npub" onclick="go('pub')">${ic('plus',18)} Publicar</button>`}</div></div>`}
 function render(){
+chMenuClose();
 document.body.classList.toggle('auth',!S.me&&!S.guest);
 if(!S.me&&S.guest){guestRender();return}
 if(!S.me){$('#nav').innerHTML='';$('#m').innerHTML=authView();gInit();$('#m').style.padding=0;$('#m').style.overflow='hidden';return}
@@ -931,8 +1192,193 @@ function netBar(){let b=$('#netb');if(navigator.onLine){if(b){b.remove();toast('
 addEventListener('offline',netBar);addEventListener('online',netBar);if(navigator.onLine===false)netBar();
 
 /* Las ventanas se cierran con Escape o tocando fuera del panel */
-$('#ov').addEventListener('click',e=>{if(e.target.id==='ov')ov()});
-document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#lb')||$('#imgq')||$('#ob')||$('#pwam'))return;const md=$('#md');if(md){if(!md.dataset.lock)md.remove();return}if($('#ov').firstChild)ov()});
+$('#ov').addEventListener('click',e=>{if(e.target.id==='ov')ov(1)});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||$('#lb')||$('#imgq')||$('#ob')||$('#pwam'))return;if($('#chmenu')){chMenuClose();return}const md=$('#md');if(md){if(!md.dataset.lock)md.remove();return}if(S.tab==='chat'&&S.chSel){chSelExit();return}if($('#ov').firstChild)ov()});
+
+/* ---- Retroceder deslizando desde el borde izquierdo (gesto nativo tradicional de iPhone / iOS) ----
+   Permite arrastrar la vista activa con el dedo desde el margen izquierdo de la pantalla (con sombra, vista de abajo
+   y retorno elástico si se suelta antes) en: visor de fotos, detalle de anuncio / perfil de vendedor / publicidad,
+   conversación abierta del chat (en celular), subsección o edición en Mi perfil / Publicar, pasos de ingreso / registro
+   y para volver al inicio desde otra pestaña. */
+(function(){
+  const EDGE=28;
+  let g=null;
+
+  function resolveBackTarget(){
+    if(window.innerWidth>=900)return null;
+    if($('#avc')||$('#ob'))return null;
+    if($('#chmenu'))return {el:$('#chmn')||$('#chmenu'),back:()=>chMenuClose()};
+    if($('#imgq'))return {el:$('#imgq .mdc')||$('#imgq'),back:()=>imgNo()};
+    if($('#pwam'))return {el:$('#pwam .mdc')||$('#pwam'),back:()=>pwaAskClose(1)};
+    const md=$('#md');
+    if(md){
+      if(md.dataset.lock)return null;
+      return {el:md.querySelector('.mdc')||md,back:()=>md.remove()};
+    }
+    if($('#lb'))return {el:$('#lb'),back:()=>lbClose()};
+    const sh=$('#ov .sheet');
+    if(sh)return {el:sh,back:()=>ov()};
+    if(!S.me&&!S.guest){
+      const ar=$('.au .ar');
+      if(S.auth==='forgot')return {el:ar,back:()=>{if(S.fg&&S.fg.step===2){S.fg.step=1;render()}else fgClose()}};
+      if(S.auth==='tf')return {el:ar,back:()=>{S.auth='in';render()}};
+      if(S.auth==='reg'&&S.geo)return {el:ar,back:()=>{S.geo=null;render()}};
+      if(S.auth==='reg')return {el:ar,back:()=>{S.auth='in';render()}};
+      return null;
+    }
+    if(S.tab==='chat'&&S.th&&window.innerWidth<700){
+      const cv=$('.chat.open .cv');
+      if(cv){
+        if(S.chSel)return {el:cv,back:()=>chSelExit()};
+        if(S.chStOnly)return {el:cv,back:()=>{S.chStOnly=0;render()}};
+        return {el:cv,back:()=>{chResetCtx();S.th=null;render()},under:'.chat.open .cl'};
+      }
+    }
+    if(S.tab==='profile'&&S.role!=='admin'&&S.psec){
+      return {el:$('#m .wrap'),back:()=>pSec(null)};
+    }
+    if(S.tab==='pub'&&S.edit){
+      return {el:$('#m .wrap'),back:()=>go('profile')};
+    }
+    const homeTab=(S.me&&S.role==='admin')?'admin':'home';
+    if(S.tab&&S.tab!==homeTab){
+      return {el:$('#m .wrap'),back:()=>go(homeTab)};
+    }
+    return null;
+  }
+
+  function ensurePill(){
+    let p=$('#iosbk');
+    if(!p){
+      p=document.createElement('div');
+      p.id='iosbk';
+      p.setAttribute('aria-hidden','true');
+      p.innerHTML=ic('back',20);
+      document.body.appendChild(p);
+    }
+    return p;
+  }
+
+  function cleanup(el,underEl,pill){
+    if(el){
+      el.style.transition='';
+      el.style.transform='';
+      el.classList.remove('ios-dragging');
+    }
+    if(underEl){
+      underEl.classList.remove('ios-under');
+      underEl.style.transition='';
+      underEl.style.transform='';
+      underEl.style.opacity='';
+    }
+    if(pill){
+      pill.classList.remove('on','ready');
+      pill.style.transform='';
+      pill.style.opacity='';
+    }
+  }
+
+  document.addEventListener('touchstart',e=>{
+    if(e.touches.length!==1)return;
+    const t=e.touches[0];
+    if(t.clientX>EDGE)return;
+    if(e.target.closest&&e.target.closest('input[type="range"]'))return;
+    const tgt=resolveBackTarget();
+    if(!tgt||!tgt.el)return;
+    const underEl=tgt.under?$(tgt.under):null;
+    g={
+      el:tgt.el,
+      back:tgt.back,
+      underEl,
+      x0:t.clientX,
+      y0:t.clientY,
+      lastX:t.clientX,
+      lastT:Date.now(),
+      vx:0,
+      dx:0,
+      active:0,
+      canceled:0,
+      pill:ensurePill()
+    };
+  },{passive:true});
+
+  document.addEventListener('touchmove',e=>{
+    if(!g||g.canceled||e.touches.length!==1)return;
+    const t=e.touches[0],dx=t.clientX-g.x0,dy=t.clientY-g.y0;
+    if(!g.active){
+      if(Math.abs(dy)>14&&Math.abs(dy)>Math.abs(dx)){g.canceled=1;return}
+      if(dx<10)return;
+      g.active=1;
+      const ae=document.activeElement;
+      if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA'))try{ae.blur()}catch(_){}
+      g.el.classList.add('ios-dragging');
+      g.el.style.transition='none';
+      if(g.underEl){
+        g.underEl.classList.add('ios-under');
+        g.underEl.style.transition='none';
+      }
+      g.pill.classList.add('on');
+    }
+    if(e.cancelable)e.preventDefault();
+    const now=Date.now(),dt=Math.max(1,now-g.lastT);
+    g.vx=(t.clientX-g.lastX)/dt;
+    g.lastX=t.clientX;
+    g.lastT=now;
+    const vw=Math.max(320,window.innerWidth),pull=Math.max(0,Math.min(vw,dx));
+    g.dx=pull;
+    const prog=Math.min(1,pull/vw);
+    g.el.style.transform=`translate3d(${pull}px,0,0)`;
+    if(g.underEl){
+      const shift=Math.round(-28*(1-prog));
+      g.underEl.style.transform=`translate3d(${shift}px,0,0)`;
+      g.underEl.style.opacity=String((0.65+0.35*prog).toFixed(3));
+    }
+    const px=Math.min(64,Math.round(pull*0.42)),ready=pull>vw*0.32||g.vx>0.55;
+    g.pill.style.transform=`translate3d(${px}px,-50%,0) scale(${(0.82+Math.min(0.24,pull/360)).toFixed(2)})`;
+    g.pill.style.opacity=String(Math.min(1,pull/56).toFixed(2));
+    g.pill.classList.toggle('ready',ready);
+  },{passive:false});
+
+  function finishSwipe(){
+    if(!g)return;
+    const cur=g;g=null;
+    if(!cur.active){cleanup(null,null,cur.pill);return}
+    const vw=Math.max(320,window.innerWidth);
+    const commit=cur.dx>Math.min(125,vw*0.32)||(cur.dx>42&&cur.vx>0.48);
+    if(commit){
+      try{if(navigator.vibrate)navigator.vibrate(8)}catch(_){}
+      cur.el.style.transition='transform .2s cubic-bezier(.2,.85,.3,1)';
+      cur.el.style.transform=`translate3d(${vw}px,0,0)`;
+      if(cur.underEl){
+        cur.underEl.style.transition='transform .2s cubic-bezier(.2,.85,.3,1),opacity .2s ease';
+        cur.underEl.style.transform='translate3d(0,0,0)';
+        cur.underEl.style.opacity='1';
+      }
+      if(cur.pill){cur.pill.style.opacity='0'}
+      setTimeout(()=>{
+        cleanup(cur.el,cur.underEl,cur.pill);
+        cur.back();
+      },190);
+    }else{
+      cur.el.style.transition='transform .22s cubic-bezier(.2,.85,.3,1)';
+      cur.el.style.transform='translate3d(0,0,0)';
+      if(cur.underEl){
+        cur.underEl.style.transition='transform .22s cubic-bezier(.2,.85,.3,1),opacity .22s ease';
+        cur.underEl.style.transform='translate3d(-28px,0,0)';
+        cur.underEl.style.opacity='.65';
+      }
+      if(cur.pill){cur.pill.style.opacity='0'}
+      setTimeout(()=>cleanup(cur.el,cur.underEl,cur.pill),225);
+    }
+  }
+
+  document.addEventListener('touchend',finishSwipe);
+  document.addEventListener('touchcancel',()=>{
+    if(!g)return;
+    const cur=g;g=null;
+    cleanup(cur.el,cur.underEl,cur.pill);
+  });
+})();
 
 /* Teclado en el celular: en iPhone el navegador desplaza o achica la página y el chat "desaparece".
  * Mientras se escribe, la app se ajusta al área realmente visible: arriba el nombre, abajo el campo de mensaje. */

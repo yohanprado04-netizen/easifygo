@@ -658,6 +658,17 @@ function m_user(array $u, bool $private = false): array {
 const ACC_TYPES = ['persona', 'empresa', 'limitado'];
 /** Tipos de evento admitidos (categoría 'evt'). El nombre visible de cada uno está en app.js (EVT). */
 const EVENT_TYPES = ['con', 'fer', 'cul', 'dep', 'cur', 'gas', 'neg', 'otr'];
+/** Secciones donde se puede publicar un anuncio ('emp' exige cuenta de empresa o administrador). */
+const PUB_SECS = ['prod', 'srv', 'emp', 'evt'];
+/** Devuelve la sección real de un anuncio (usa pub_sec si existe, o la deduce de category_id para registros anteriores). */
+function listing_sec_of(array $r): string {
+  $ps = (string)($r['pub_sec'] ?? '');
+  if (in_array($ps, PUB_SECS, true)) return $ps;
+  $c = (string)($r['category_id'] ?? '');
+  if ($c === 'evt') return 'evt';
+  if ($c === 'srv' || $c === 'emp') return 'srv';
+  return 'prod';
+}
 /** ¿El anuncio está hoy en promoción? Precio de oferta menor al normal y fecha de cierre sin vencer (hora de TIMEZONE). */
 function promo_on(array $r): bool {
   $pp = (int)($r['promo_price'] ?? 0);
@@ -668,7 +679,7 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
   $s = $sellers[$r['user_id']] ?? null;
   $st = $stats[$r['user_id']] ?? null;
   return [
-    'id' => (int)$r['id'], 't' => $r['title'], 'c' => $r['category_id'],
+    'id' => (int)$r['id'], 't' => $r['title'], 'c' => $r['category_id'], 'sec' => listing_sec_of($r),
     /* p = precio que se cobra hoy; en promoción, op = precio normal (tachado) y pu = último día de la oferta */
     'p' => $promo ? (int)$r['promo_price'] : (int)$r['price'], 'op' => $promo ? (int)$r['price'] : 0, 'pu' => $promo ? $r['promo_until'] : '', 'loc' => $r['barrio'], 'mun' => $r['mun'], 'mc' => $r['mun_code'] ?? '',
     /* eventos: ea = fecha y hora de inicio (AAAA-MM-DD HH:MM, hora de Colombia), et = tipo de evento */

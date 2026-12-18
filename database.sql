@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS listings (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   user_id BIGINT UNSIGNED NOT NULL,
   category_id VARCHAR(20) NOT NULL,
+  pub_sec ENUM('prod','srv','emp','evt') NOT NULL DEFAULT 'prod',
   title VARCHAR(150) NOT NULL,
   price BIGINT UNSIGNED NOT NULL DEFAULT 0,           -- 0 = "A convenir"
   barrio VARCHAR(80) NOT NULL DEFAULT '',
@@ -132,6 +133,7 @@ CREATE TABLE IF NOT EXISTS listings (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   KEY l_feed_idx (status, paused, sold, created_at),
+  KEY l_sec_idx (pub_sec, status, paused, sold, created_at),
   KEY l_user_idx (user_id, created_at),
   KEY l_cat_idx (category_id),
   KEY l_mun_idx (mun),
@@ -161,12 +163,16 @@ CREATE TABLE IF NOT EXISTS conversations (
   a_read_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   b_read_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   last_message_at DATETIME(3) NULL,
+  pinned_message_id BIGINT UNSIGNED NULL,
+  pinned_by BIGINT UNSIGNED NULL,
+  pinned_at DATETIME(3) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY c_a_idx (user_a, last_message_at),
   KEY c_b_idx (user_b, last_message_at),
   FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE SET NULL,
   FOREIGN KEY (user_a) REFERENCES users(id) ON DELETE CASCADE,
-  FOREIGN KEY (user_b) REFERENCES users(id) ON DELETE CASCADE
+  FOREIGN KEY (user_b) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (pinned_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -175,10 +181,40 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id BIGINT UNSIGNED NOT NULL,
   body VARCHAR(2000) NULL,
   image VARCHAR(255) NULL,                            -- storage/chat (privado)
+  reply_to_id BIGINT UNSIGNED NULL,
+  forwarded TINYINT(1) NOT NULL DEFAULT 0,
+  edited_at DATETIME(3) NULL,
+  deleted_at DATETIME(3) NULL,
+  deleted_for_a TINYINT(1) NOT NULL DEFAULT 0,
+  deleted_for_b TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NULL,
   KEY m_conv_idx (conversation_id, id),
+  KEY m_upd_idx (conversation_id, updated_at),
   FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-  FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE
+  FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (reply_to_id) REFERENCES messages(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS message_reactions (
+  message_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  emoji VARCHAR(16) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (message_id, user_id),
+  KEY mr_user_idx (user_id),
+  FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS message_stars (
+  user_id BIGINT UNSIGNED NOT NULL,
+  message_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, message_id),
+  KEY ms_msg_idx (message_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------- Calificaciones anónimas (antes cm_rates) ----------
@@ -198,9 +234,10 @@ CREATE TABLE IF NOT EXISTS ratings (
 -- ---------- Reportes (antes cm_reports) ----------
 CREATE TABLE IF NOT EXISTS reports (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  type ENUM('ad','user','app') NOT NULL,
+  type ENUM('ad','user','app','msg') NOT NULL,
   target_listing_id BIGINT UNSIGNED NULL,             -- sin FK: si borran el anuncio, el reporte queda
   target_user_id BIGINT UNSIGNED NULL,
+  target_message_id BIGINT UNSIGNED NULL,
   owner_id BIGINT UNSIGNED NULL,
   reporter_id BIGINT UNSIGNED NULL,
   reason VARCHAR(120) NOT NULL,

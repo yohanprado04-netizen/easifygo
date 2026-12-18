@@ -42,12 +42,31 @@ function h_admin_resetMetrics(array $in) {
 }
 
 /* ------------------------------------------------------------ arranque */
-/** Últimos mensajes de cada conversación, agrupados por id de conversación. */
-function boot_messages(array $convIds): array {
+/** Últimos mensajes de cada conversación, agrupados por id de conversación (respeta eliminados para mí e incluye el mensaje fijado). */
+function boot_messages(array $convIds, int $me, array $pinIds = []): array {
   if (!$convIds) return [];
-  $rs = rows('SELECT * FROM (SELECT m.*, ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY id DESC) rn FROM messages m WHERE conversation_id IN (' . in_list($convIds) . ')) x WHERE rn <= ' . BOOT_MSGS_EACH . ' ORDER BY id', $convIds);
+  ensure_chat_schema();
+  $inC = in_list($convIds);
+  $rs = rows("SELECT x.* FROM (
+      SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.conversation_id ORDER BY m.id DESC) rn
+      FROM messages m JOIN conversations c ON c.id = m.conversation_id
+      WHERE m.conversation_id IN ($inC) AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
+    ) x WHERE x.rn <= " . BOOT_MSGS_EACH . " ORDER BY x.id", array_merge($convIds, [$me]));
+  $have = [];
+  foreach ($rs as $m) $have[(int)$m['id']] = true;
+  $missingPins = array_values(array_unique(array_filter($pinIds, fn($pid) => $pid > 0 && empty($have[$pid]))));
+  if ($missingPins) {
+    $prs = rows('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                 WHERE m.id IN (' . in_list($missingPins) . ') AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0',
+                 array_merge($missingPins, [$me]));
+    if ($prs) {
+      $rs = array_merge($rs, $prs);
+      usort($rs, fn($a, $b) => (int)$a['id'] <=> (int)$b['id']);
+    }
+  }
+  $hyd = hydrate_msgs($rs, $me);
   $out = [];
-  foreach ($rs as $m) $out[(int)$m['conversation_id']][] = map_msg($m);
+  foreach ($rs as $idx => $m) $out[(int)$m['conversation_id']][] = $hyd[$idx];
   return $out;
 }
 
@@ -76,8 +95,9 @@ function h_app_boot(array $in) {
   $chats = [];
   if ($u) {
     $list = h_chat_list([]);
-    $msgs = boot_messages(array_map(fn($c) => (int)$c['id'], $list));
-    foreach ($list as $c) $chats[] = ['id' => $c['id'], 'lid' => $c['lid'], 'listingTitle' => $c['listingTitle'], 'other' => $c['other'], 'unread' => $c['unread'], 'rd' => $c['rd'] ?? 0, 'm' => $msgs[$c['id']] ?? []];
+    $pins = array_values(array_filter(array_map(fn($c) => (int)($c['pin'] ?? 0), $list)));
+    $msgs = boot_messages(array_map(fn($c) => (int)$c['id'], $list), $uid, $pins);
+    foreach ($list as $c) $chats[] = ['id' => $c['id'], 'lid' => $c['lid'], 'listingTitle' => $c['listingTitle'], 'other' => $c['other'], 'unread' => $c['unread'], 'rd' => $c['rd'] ?? 0, 'pin' => $c['pin'] ?? null, 'm' => $msgs[$c['id']] ?? []];
   }
 
   /* personas: dueños de anuncios, contactos del chat y yo. El administrador recibe todas las cuentas. */

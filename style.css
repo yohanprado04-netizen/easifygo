@@ -1375,3 +1375,230 @@ html.vvf.kbd #nav{display:none}
 .cm .admb{margin-left:5px}
 .card .trust .sn{display:block;flex:0 1 auto}
 .card .trust .sn+.vfs,.card .trust .sn+.admb{margin-left:-4px;flex:none}
+
+/* =====================================================================
+   CHAT AVANZADO · desplegable de acciones, citas, reacciones, edición,
+   fijado, destacados, reenvío, selección múltiple y deslizar para responder
+   ===================================================================== */
+.msgs{overflow-x:hidden}
+.mr{position:relative;will-change:transform}
+.mbw{display:flex;flex-direction:column;align-items:flex-start;max-width:78%;min-width:0}
+.mr.me .mbw{align-items:flex-end}
+.mbw .bub{max-width:100%;position:relative;padding-right:26px;-webkit-touch-callout:none}
+@media(max-width:899px){.mbw .bub{-webkit-user-select:none;user-select:none}}
+.mbw .bub.imgm{padding-right:5px}
+.bub .mtxt{white-space:pre-wrap;overflow-wrap:anywhere}
+.bub small{display:flex;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:wrap}
+.medt{font-style:italic;opacity:.85}
+.mstc,.mpic{display:inline-flex;align-items:center;font-style:normal;color:#f5a524}
+.bub.me .mstc,.bub.me .mpic{color:#fde047}
+
+/* Flechita ▾ dentro de la burbuja */
+.bchev{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;border:0;padding:0;display:grid;place-items:center;background:transparent;color:var(--mut);cursor:pointer;opacity:0;transition:opacity .15s,background .15s}
+.bub.me .bchev{color:rgba(255,255,255,.88)}
+.bub.imgm .bchev{top:8px;right:8px;background:rgba(0,0,0,.48);color:#fff}
+.bub:hover .bchev,.bub:focus-within .bchev,.bub.mopen .bchev{opacity:1}
+.bchev:hover{background:rgba(0,0,0,.08)}
+.bub.me .bchev:hover{background:rgba(255,255,255,.18)}
+@media(hover:none),(pointer:coarse){.bchev{opacity:.78}}
+
+/* Indicador lateral al deslizar para responder */
+.mswi{position:absolute;left:-38px;top:50%;transform:translateY(-50%) scale(.7);width:30px;height:30px;border-radius:50%;background:var(--soft);border:1px solid var(--line);color:var(--mut);display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s,background .15s,color .15s}
+.mswi.on{opacity:1;transform:translateY(-50%) scale(.92)}
+.mswi.go{opacity:1;transform:translateY(-50%) scale(1.08);background:var(--g);border-color:var(--g);color:#fff}
+
+/* Resaltado al saltar a un mensaje citado o fijado */
+@keyframes bubFlash{0%,100%{box-shadow:var(--sh)}35%{box-shadow:0 0 0 3px var(--gl),0 8px 24px rgba(13,133,64,.32)}}
+.bub.flash{animation:bubFlash 1.3s ease}
+
+/* Etiqueta «Reenviado» y mensaje eliminado */
+.mfw{display:flex;align-items:center;gap:4px;font-size:11px;font-style:italic;color:var(--mut);margin-bottom:3px}
+.bub.me .mfw{color:rgba(255,255,255,.8)}
+.bub.delm{background:var(--soft);color:var(--mut);border:1px dashed var(--line2);box-shadow:none}
+.bub.me.delm{background:rgba(13,133,64,.12);color:var(--mut);border-color:rgba(13,133,64,.32)}
+.bub.me.delm small{color:var(--mut)}
+.mdelt{display:inline-flex;align-items:center;gap:5px;font-style:italic;font-size:13px}
+
+/* Cita de respuesta dentro de la burbuja */
+.mrq{display:block;width:100%;text-align:left;background:rgba(0,0,0,.055);border:0;border-left:3px solid var(--g);border-radius:6px 9px 9px 6px;padding:6px 9px;margin:0 0 6px;color:inherit;cursor:pointer;font:inherit}
+:root[data-theme="dark"] .mrq{background:rgba(255,255,255,.07)}
+.bub.me .mrq{background:rgba(0,0,0,.18);border-left-color:#fff;color:#fff}
+.mrq b{display:block;font-size:11.5px;font-weight:700;color:var(--ga);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bub.me .mrq b{color:#dcfce7}
+.mrq span{display:block;font-size:12px;opacity:.88;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Píldoras de reacciones debajo de la burbuja */
+.mrx{display:flex;flex-wrap:wrap;gap:4px;margin-top:-4px;z-index:2;padding:0 4px}
+.mrx button{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line2);background:var(--card);color:var(--tx);border-radius:99px;padding:2px 7px;font-size:13px;line-height:1.25;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.08);transition:transform .12s,border-color .12s}
+.mrx button:active{transform:scale(.92)}
+.mrx button.on{border-color:var(--g);background:var(--gt)}
+.mrx button i{font-style:normal;font-size:11px;font-weight:700;color:var(--mut)}
+.mrx button.on i{color:var(--ga)}
+
+/* Franja de mensaje fijado bajo la cabecera del chat */
+#cpinw:empty{display:none}
+.cpin{display:flex;align-items:center;gap:6px;padding:7px 12px;background:var(--soft);border-bottom:1px solid var(--line)}
+.cpinb{flex:1;min-width:0;display:flex;align-items:center;gap:9px;background:none;border:0;padding:2px 0;text-align:left;color:inherit;cursor:pointer}
+.cpini{width:28px;height:28px;border-radius:8px;background:var(--gt);color:var(--ga);display:grid;place-items:center;flex:none}
+.cpint{min-width:0;flex:1}
+.cpint b{display:block;font-size:11.5px;color:var(--ga);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpint span{display:block;font-size:12.5px;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpinx{width:30px;height:30px;border-radius:50%;border:0;background:none;color:var(--mut);display:grid;place-items:center;cursor:pointer;flex:none}
+.cpinx:hover{background:var(--card);color:var(--tx)}
+
+/* Barra de contexto sobre el campo de texto (respondiendo / editando) */
+.cctx{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--soft);border-top:1px solid var(--line)}
+.cctxi{width:30px;height:30px;border-radius:9px;background:var(--gt);color:var(--ga);display:grid;place-items:center;flex:none}
+.cctxt{flex:1;min-width:0;border-left:2.5px solid var(--g);padding-left:9px}
+.cctxt b{display:block;font-size:12px;color:var(--ga);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cctxt span{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cctximg{width:36px;height:36px;border-radius:7px;object-fit:cover;flex:none}
+.cctxb{width:32px;height:32px;border-radius:50%;border:0;background:none;color:var(--mut);display:grid;place-items:center;cursor:pointer;flex:none}
+.cctxb:hover{background:var(--card);color:var(--tx)}
+
+/* Modo selección múltiple */
+.cselbar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--gt);color:var(--tx)}
+.cselbar>b{flex:1;font-size:14.5px;min-width:0}
+.cselacts{display:flex;align-items:center;gap:2px}
+.hb.on{color:var(--ga);background:var(--gt)}
+.hb.dng{color:#c0392b}
+.mr.selm{cursor:pointer;border-radius:12px;padding:3px 6px;margin:0 -6px;transition:background .12s}
+.mr.selm.me{flex-direction:row}
+.mr.selm.me .mbw{margin-left:auto}
+.mr.selm:hover{background:rgba(13,133,64,.06)}
+.mr.selm.sel{background:rgba(13,133,64,.14)}
+.mselc{width:22px;height:22px;border-radius:50%;border:1.8px solid var(--line2);background:var(--card);color:#fff;display:grid;place-items:center;flex:none;align-self:center;margin-right:4px}
+.mr.selm.sel .mselc{background:var(--g);border-color:var(--g)}
+
+/* Menú desplegable flotante (PC) / hoja inferior (móvil) */
+.chmw{position:fixed;inset:0;z-index:240;background:transparent}
+.chmn{position:fixed;width:258px;max-width:calc(100vw - 24px);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 18px 46px rgba(8,14,11,.26);overflow:hidden;animation:mdup .16s ease-out}
+.chrxbar{display:flex;align-items:center;justify-content:space-between;gap:2px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--soft);overflow-x:auto;scrollbar-width:none}
+.chrxbar::-webkit-scrollbar{display:none}
+.chrxbar button{width:34px;height:34px;border-radius:50%;border:0;background:none;font-size:20px;line-height:1;display:grid;place-items:center;cursor:pointer;flex:none;transition:transform .14s,background .14s}
+.chrxbar button:hover{transform:scale(1.2);background:var(--card)}
+.chrxbar button.on{background:var(--gt);box-shadow:0 0 0 1.5px var(--g)}
+.chml{display:flex;flex-direction:column;padding:5px;max-height:min(62vh,410px);overflow-y:auto}
+.chml button{display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--tx);padding:9px 11px;border-radius:10px;font-size:13.5px;font-weight:600;text-align:left;cursor:pointer;transition:background .12s}
+.chml button svg{color:var(--mut);flex:none}
+.chml button:hover,.chml button:active{background:var(--soft)}
+.chml button.dng,.chml button.dng svg{color:#c0392b}
+.chml button.dng:hover{background:rgba(192,57,43,.1)}
+@media(max-width:639px){
+  .chmw{background:var(--mscrim);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;align-items:flex-end;justify-content:center}
+  .chmn{position:relative;left:auto!important;top:auto!important;width:100%;max-width:480px;border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:env(safe-area-inset-bottom,0px)}
+  .chrxbar{padding:12px 14px}
+  .chrxbar button{width:38px;height:38px;font-size:22px}
+  .chml{padding:6px 10px 12px}
+  .chml button{padding:12px 12px;font-size:14.5px}
+}
+
+/* Modales auxiliares del chat: eliminar, info del mensaje y reenviar */
+.chdanger{background:#c0392b!important;color:#fff!important}
+.chdacts{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.chdacts .btn{margin:0}
+.chinf-prev{display:flex;justify-content:center;padding:12px;background:var(--soft);border-radius:14px;margin:6px 0 10px}
+.chinf-prev .bub{padding-right:13px}
+.chinf-box{display:grid;gap:9px}
+.chinf-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+.chinf-row span{display:inline-flex;align-items:center;gap:6px;color:var(--mut)}
+.chinf-row b{text-align:right;font-size:13px}
+.chfwl{display:flex;flex-direction:column;gap:6px;max-height:min(46vh,320px);overflow-y:auto;margin:4px 0 2px}
+.chfwi{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:12px;border:1.5px solid var(--line);background:var(--mfield);color:var(--tx);text-align:left;cursor:pointer;transition:border-color .14s,background .14s}
+.chfwi.on{border-color:var(--g);background:var(--gt)}
+.chfwm{flex:1;min-width:0}
+.chfwm b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chfwm small{display:block;font-size:11.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chfwc{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line2);display:grid;place-items:center;flex:none;color:#fff}
+.chfwi.on .chfwc{background:var(--g);border-color:var(--g)}
+
+/* =====================================================================
+   GESTO DE RETROCEDER DESLIZANDO DESDE EL BORDE IZQUIERDO (iPhone / iOS)
+   ===================================================================== */
+html,body{overscroll-behavior-x:none}
+.ios-dragging{will-change:transform;box-shadow:-14px 0 34px rgba(0,0,0,.22)!important;animation:none!important}
+@media(max-width:699px){
+  .chat.open{position:relative;overflow:hidden}
+  .chat.open .cl.ios-under{display:block!important;position:absolute;inset:0;width:100%;z-index:1;background:var(--bg);pointer-events:none;will-change:transform,opacity}
+  .chat.open .cv.ios-dragging{position:relative;z-index:2;background:var(--bg)}
+}
+#iosbk{position:fixed;left:-36px;top:50%;transform:translate3d(0,-50%,0) scale(.82);z-index:320;width:38px;height:38px;border-radius:50%;background:var(--card);color:var(--tx);border:1px solid var(--line2);box-shadow:0 8px 24px rgba(0,0,0,.22);display:none;place-items:center;opacity:0;pointer-events:none;transition:background .14s,color .14s,border-color .14s}
+#iosbk.on{display:grid}
+#iosbk.ready{background:var(--g);border-color:var(--g);color:#fff}
+
+/* =====================================================================
+   PORTADA UNIFICADA («TODO»), PESTAÑAS SIEMPRE A LA VISTA Y SELECTOR DE SECCIÓN AL PUBLICAR
+   ===================================================================== */
+/* Íconos dentro de las pestañas de sección */
+.mti{display:none;line-height:0;font-style:normal}
+.ntabs .mti{display:none!important}
+
+/* En celular (<600px): las 6 secciones visibles de un solo vistazo (sin deslizar horizontalmente) */
+@media(max-width:599px){
+  .mtabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;padding:2px 6px 6px;overflow:visible;border-bottom:1px solid var(--line)}
+  .mtabs button{flex:none;min-width:0;padding:6px 2px 5px;border-radius:10px;gap:3px;font-size:10.5px;line-height:1.15;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mtabs button:before{display:none}
+  .mtabs .mti{display:grid;place-items:center;width:28px;height:24px;border-radius:8px;color:var(--mut);transition:background .15s,color .15s}
+  .mtabs .mti svg{width:16px;height:16px}
+  .mtabs button.on{background:var(--gt);color:var(--ga);font-weight:700}
+  .mtabs button.on .mti{color:var(--ga)}
+  .mtabs button.on:after{left:12px;right:12px;bottom:0;height:2.5px}
+  /* En tarjetas angostas, si hay insignia de sección/categoría junto a -% descuento, conservar la etiqueta principal y ocultar solo «Nuevo hoy» extra */
+  .tags .tag:not(:only-child){display:block}
+  .tags .nw:not(:only-child){display:none}
+}
+@media(max-width:349px){
+  .mtabs{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px 8px 8px}
+  .mtabs button{font-size:11.5px;padding:7px 4px}
+}
+
+/* En tablet (600–899px): todas las secciones visibles en una sola franja centrada */
+@media(min-width:600px) and (max-width:899px){
+  .mtabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:0 16px;overflow:visible}
+  .mtabs button{flex:none;min-width:0;flex-direction:row;gap:6px;padding:11px 6px 13px;font-size:13.5px}
+  .mtabs .tl{display:none}
+  .mtabs .ts{display:inline}
+  .mtabs button:before{content:attr(data-s)}
+  .mtabs .mti{display:inline-flex}
+  .mtabs .mti svg{width:15px;height:15px}
+}
+
+/* En PC mediano (900–1439px): barra propia bajo la cabecera con las 6 secciones completas a la vista */
+@media(min-width:900px) and (max-width:1439px){
+  .ntabs{display:none}
+  .mtabs{display:flex;justify-content:center;flex-wrap:wrap;gap:4px;padding:0 24px;overflow:visible}
+  .mtabs button{flex:0 1 auto;flex-direction:row;gap:7px;padding:12px 14px 14px;font-size:14.5px}
+  .mtabs .mti{display:inline-flex}
+  .mtabs .mti svg{width:16px;height:16px}
+}
+@media(min-width:1440px){
+  .ntabs{margin-left:20px}
+  .ntabs button{padding:0 13px;font-size:15px}
+}
+
+/* Insignias de sección en tarjetas de la portada «Todo» y en Empresas */
+.tags .tag.t-emp{background:#115e59;color:#fff}
+.tags .tag.t-srv{background:#1e40af;color:#fff}
+.tags .tag.t-evt{background:#7c2d12;color:#fff}
+:root[data-theme="dark"] .tags .tag.t-emp{background:#0f766e;color:#ecfdf5}
+:root[data-theme="dark"] .tags .tag.t-srv{background:#1d4ed8;color:#eff6ff}
+:root[data-theme="dark"] .tags .tag.t-evt{background:#9a3412;color:#fff7ed}
+
+/* Formulario de publicación: tarjetas de elección de sección + casilla de descuento */
+.psecg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px}
+@media(max-width:419px){.psecg{grid-template-columns:1fr}}
+.psecc{display:flex;align-items:flex-start;gap:11px;width:100%;text-align:left;padding:12px;border-radius:12px;border:1.5px solid var(--line2);background:var(--card);color:var(--tx);font:inherit;cursor:pointer;transition:border-color .15s,background-color .15s,transform .1s}
+.psecc:hover{border-color:var(--g)}
+.psecc:active{transform:scale(.99)}
+.psecc:focus-visible{outline:2px solid var(--g);outline-offset:2px}
+.pseci{width:38px;height:38px;border-radius:10px;background:var(--soft);color:var(--mut);display:grid;place-items:center;flex:none;transition:background .15s,color .15s}
+.psect{flex:1;min-width:0}
+.psect b{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:14.5px;line-height:1.25}
+.psect small{display:block;margin-top:3px;font-size:12px;line-height:1.35;color:var(--mut)}
+.psecc.on{border-color:var(--g);background:var(--gt)}
+.psecc.on .pseci{background:var(--g);color:#fff}
+.psecc.lock{border-style:dashed;opacity:.82}
+.pseclk{display:inline-block;padding:2px 7px;border-radius:99px;background:var(--soft);border:1px solid var(--line2);color:var(--mut);font-size:10.5px;font-weight:700;letter-spacing:0}
+.pdisc{margin-top:14px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line2);background:var(--soft)}
+.pdisc:has(#f_pon:checked){border-color:var(--g);background:var(--gt)}
+.pdiscf{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}

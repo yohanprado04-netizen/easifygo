@@ -184,17 +184,26 @@
     /** Hilos con el otro usuario, último mensaje y no leídos. */
     list: () => call('chat.list'),
     messages: (id, o) => call('chat.messages', { id, limit: o && o.limit, beforeId: o && o.beforeId }),
-    send: (id, text) => call('chat.send', { id, text }),
-    async sendImage(id, file) { return call('chat.sendImage', { id, file: await toDataUrl(file) }); },
+    send: (id, text, o) => call('chat.send', { id, text, replyTo: (o && o.replyTo) || null, forwarded: !!(o && o.forwarded) }),
+    async sendImage(id, file, o) { return call('chat.sendImage', { id, file: await toDataUrl(file), replyTo: (o && o.replyTo) || null, forwarded: !!(o && o.forwarded) }); },
+    edit: (id, text) => call('chat.edit', { id, text }),
+    delete: (ids, mode) => call('chat.delete', { ids: Array.isArray(ids) ? ids : [ids], mode: mode === 'all' ? 'all' : 'me' }),
+    react: (id, emoji) => call('chat.react', { id, emoji: emoji || '' }),
+    star: (ids, star) => call('chat.star', Object.assign({ ids: Array.isArray(ids) ? ids : [ids] }, star === undefined ? {} : { star: !!star })),
+    pin: (id, messageId) => call('chat.pin', { id, messageId: messageId || null }),
+    forward: (messageIds, targetConvIds) => call('chat.forward', { messageIds, targetConvIds }),
+    info: id => call('chat.info', { id }),
     markRead: id => call('chat.markRead', { id }),
-    /** cb(mensaje) por cada mensaje nuevo (con conversation_id). Devuelve cancelar(). */
-    subscribe(cb, cbReads) {
-      let last = null;
+    /** cb(mensaje) por cada mensaje nuevo, cbReads(reads), cbUpdates(updates). Devuelve cancelar(). */
+    subscribe(cb, cbReads, cbUpdates) {
+      let last = null, ulast = null;
       return poller(async () => {
-        const r = await call('chat.poll', last === null ? {} : { since: last });
+        const r = await call('chat.poll', last === null ? {} : { since: last, usince: ulast || 0 });
         last = r.last;
+        if (r.ulast) ulast = r.ulast;
         (r.items || []).forEach(cb);
-        if (cbReads && r.reads) cbReads(r.reads);   // cuándo abrió cada chat la otra persona ("visto")
+        if (cbUpdates && r.updates && r.updates.length) cbUpdates(r.updates);
+        if (cbReads && r.reads) cbReads(r.reads);   // cuándo abrió cada chat la otra persona ("visto") y fijados
       });
     }
   };

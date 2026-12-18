@@ -51,6 +51,9 @@ function serve_file(): never {
   if (!is_file($f)) { http_response_code(404); exit; }
   $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
   header('Content-Type: ' . ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'][$ext]);
+  if (!empty($_GET['dl'])) {
+    header('Content-Disposition: attachment; filename="easifygo-' . basename($f) . '"');
+  }
   header('Cache-Control: ' . ($public ? 'public, max-age=31536000, immutable' : 'private, max-age=3600'));
   header('Content-Length: ' . filesize($f));
   readfile($f); exit;
