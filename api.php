@@ -36,12 +36,12 @@ $a = (string)($_GET['a'] ?? '');
 /* ---- archivos privados / públicos servidos con control de permisos ---- */
 function serve_file(): never {
   $b = (string)($_GET['b'] ?? ''); $p = (string)($_GET['p'] ?? '');
-  if (!in_array($b, ['chat', 'vf', 'avatar', 'listing', 'ad'], true) || !safe_rel($p)) { http_response_code(404); exit; }
+  if (!in_array($b, ['chat', 'vf', 'ldoc', 'avatar', 'listing', 'ad'], true) || !safe_rel($p)) { http_response_code(404); exit; }
   [$base, $public] = bucket($b);
   if (!$public) {
     $u = me(); if (!$u) { http_response_code(401); exit; }
     $first = explode('/', $p)[0];
-    if ($b === 'vf') { if ($u['role'] !== 'admin' && (string)$u['id'] !== $first) { http_response_code(403); exit; } }
+    if ($b === 'vf' || $b === 'ldoc') { if ($u['role'] !== 'admin' && (string)$u['id'] !== $first) { http_response_code(403); exit; } }
     else {   // chat: carpeta = id de la conversación; solo sus dos participantes (los admin NO leen chats ajenos)
       $ok = ctype_digit($first) && val('SELECT 1 FROM conversations WHERE id = ? AND (user_a = ? OR user_b = ?)', [(int)$first, $u['id'], $u['id']]);
       if (!$ok) { http_response_code(403); exit; }

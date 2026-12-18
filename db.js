@@ -48,6 +48,7 @@
     if (typeof f === 'string') return Promise.resolve(f);
     return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(fail('No se pudo leer la imagen')); r.readAsDataURL(f); });
   }
+  const docsData = async dc => { const o = {}; for (const k of Object.keys(dc || {})) o[k] = await Promise.all((dc[k] || []).slice(0, 3).map(toDataUrl)); return o; };   // documentos de revisión (privados)
   const photos = list => Promise.all((list || []).slice(0, 15).map(toDataUrl));   // de 4 a 15 fotos por publicación en todas las secciones
   DB.files = { toDataUrl };
 
@@ -146,9 +147,9 @@
     mine: () => call('listings.mine'),
     bySeller: id => call('listings.bySeller', { id }),
     /** o = { c, t, p, loc, d, mun, ph:[dataURL|File] } — las fotos viajan una sola vez y el servidor las limpia y reduce. */
-    async create(o) { return call('listings.create', Object.assign({}, o, { ph: await photos(o.ph) })); },
+    async create(o) { return call('listings.create', Object.assign({}, o, { ph: await photos(o.ph), dc: await docsData(o.dc) })); },
     /** ph puede mezclar URLs ya subidas (se conservan) con fotos nuevas. */
-    async update(id, o) { return call('listings.update', Object.assign({}, o, { id, ph: await photos(o.ph) })); },
+    async update(id, o) { return call('listings.update', Object.assign({}, o, { id, ph: await photos(o.ph), dc: await docsData(o.dc) })); },
     setPaused: (id, paused) => call('listings.setPaused', { id, paused: !!paused }),
     setSold: (id, sold) => call('listings.setSold', { id, sold: !!sold }),
     remove: id => call('listings.remove', { id }),

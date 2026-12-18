@@ -1563,3 +1563,26 @@ html,body{overscroll-behavior-x:none}
 .pdisc{margin-top:14px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line2);background:var(--soft)}
 .pdisc:has(#f_pon:checked){border-color:var(--g);background:var(--gt)}
 .pdiscf{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+
+/* Revisión de anuncios (administrador): fotos, descripción y datos completos */
+.rv .rvph{display:flex;gap:6px;overflow-x:auto;padding:10px 12px 0;scroll-snap-type:x proximity;scrollbar-width:thin}
+.rv .rvp{flex:0 0 auto;width:150px;height:150px;border:0;padding:0;border-radius:12px;overflow:hidden;background:var(--line);cursor:zoom-in;scroll-snap-align:start}
+.rv .rvno{width:100%;height:110px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:#fff;font-size:13px;font-weight:600}
+.rv .rvh{padding:10px 12px 4px}
+.rv .rvh p{margin:3px 0 0;font-size:13px;color:var(--mut)}
+.rv .rvd{padding:4px 12px 10px}
+.rv .rvg{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:6px 0 10px;font-size:13.5px}
+.rv .rvg dt{color:var(--mut)}
+.rv .rvg dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.rv .rvl{display:block;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut)}
+.rv .rvt{margin:4px 0 0;font-size:14.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;max-height:none}
+@media(min-width:900px){.rv .rvp{width:190px;height:190px}}
+
+/* Documentos de revisión */
+.docbox{margin-top:16px}
+.rv .rvdoc{margin:10px 0}
+.rv .rvdr{margin:6px 0;font-size:13.5px}
+.rv .rvdr>span{display:block;font-weight:600;margin-bottom:4px}
+.rv .rvdi{display:flex;gap:6px;flex-wrap:wrap}
+.rv .rvp.sm{width:110px;height:110px}
+.rv .rvmiss{color:#c0392b!important;font-weight:700}

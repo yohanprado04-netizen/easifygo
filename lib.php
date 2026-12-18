@@ -530,6 +530,7 @@ function bucket(string $b): array {
     'ad'      => [UPLOADS . '/ad',      true],
     'chat'    => [STORAGE . '/chat',    false],
     'vf'      => [STORAGE . '/vf',      false],
+    'ldoc'    => [STORAGE . '/ldoc',    false],   // documentos de revisión de anuncios (privados)
     default   => jerr('Bucket inválido', 500),
   };
 }
@@ -589,6 +590,29 @@ function rel_of(string $bucket, string $v): string {
   $p = strpos($v, $pre);
   return $p !== false ? substr($v, $p + strlen($pre)) : $v;
 }
+/* Documentos para revisar un anuncio (privados: los ven quien publica y los administradores). categoría => [clave => [máx. fotos, obligatorio, nombre]] */
+const LISTING_DOCS = [
+  'veh' => ['tp' => [2, true, 'la tarjeta de propiedad'], 'pl' => [1, true, 'la foto de la placa'], 'soat' => [1, false, 'el SOAT'], 'tm' => [1, false, 'la revisión técnico-mecánica']],
+  'sol' => ['ct' => [3, true, 'el certificado de tradición y libertad']],
+];
+function listing_docs_cfg(string $cat): array { return LISTING_DOCS[$cat] ?? []; }
+/** ¿Ya se aplicó la migración 022 (columna listings.docs)? */
+function docs_col(): bool {
+  static $ok = null;
+  if ($ok === null) { try { $ok = (int)val("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'docs'") > 0; } catch (Throwable $e) { $ok = false; } }
+  return $ok;
+}
+function docs_of(array $r): array {
+  $a = json_decode((string)($r['docs'] ?? ''), true); $o = [];
+  if (is_array($a)) foreach ($a as $k => $l) if (is_string($k) && is_array($l)) $o[$k] = array_values(array_filter($l, 'is_string'));
+  return $o;
+}
+/** Ruta relativa de un documento a partir de la URL que devolvió el servidor (api.php?a=file&b=ldoc&p=...). */
+function doc_rel(string $v): string {
+  if (str_contains($v, 'a=file')) { parse_str((string)parse_url($v, PHP_URL_QUERY), $q); return (string)($q['p'] ?? ''); }
+  return $v;
+}
+function docs_flat(array $d): array { return array_merge([], ...array_values($d)); }
 function json_arr(?string $j): array { $a = json_decode((string)$j, true); return is_array($a) ? array_values($a) : []; }
 
 /* ------------------------------------------------------------ notificaciones y bitácora */
@@ -678,6 +702,10 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
   $photos = json_arr($r['photos']); $promo = promo_on($r);
   $s = $sellers[$r['user_id']] ?? null;
   $st = $stats[$r['user_id']] ?? null;
+  $docs = null;   // documentos de revisión: solo los ve el dueño del anuncio y los administradores
+  if (PHP_SAPI !== 'cli' && ($vu = me()) && ($vu['role'] === 'admin' || (int)$vu['id'] === (int)$r['user_id'])) {
+    $docs = []; foreach (docs_of($r) as $k => $l) $docs[$k] = array_map(fn($p) => img_url('ldoc', $p), $l);
+  }
   return [
     'id' => (int)$r['id'], 't' => $r['title'], 'c' => $r['category_id'], 'sec' => listing_sec_of($r),
     /* p = precio que se cobra hoy; en promoción, op = precio normal (tachado) y pu = último día de la oferta */
@@ -685,7 +713,7 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
     /* eventos: ea = fecha y hora de inicio (AAAA-MM-DD HH:MM, hora de Colombia), et = tipo de evento */
     'ea' => !empty($r['event_at']) ? substr((string)$r['event_at'], 0, 16) : '', 'et' => $r['event_type'] ?? '',
     'd' => $r['description'], 'o' => $s['name'] ?? '', 'uid' => (int)$r['user_id'],
-    'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos,
+    'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos, 'docs' => $docs,
     's' => $r['status'], 'paused' => (bool)$r['paused'], 'sold' => (bool)$r['sold'],
     'vw' => (int)$r['view_count'], 'ch' => (int)$r['chat_count'], 'fv' => (int)$r['fav_count'], 'ts' => ms($r['created_at']),
     'seller' => $s ? ['id' => $s['id'], 'name' => $s['name'], 'uname' => $s['uname'], 'av' => $s['av'], 'vf' => $s['vf']] : null,

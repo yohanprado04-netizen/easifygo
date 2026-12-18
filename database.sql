@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS listings (
   mun VARCHAR(60) NOT NULL DEFAULT 'Quibdó',
   description TEXT NOT NULL,
   photos TEXT NOT NULL,                               -- JSON: rutas relativas dentro de uploads/listing (máx. 4)
+  docs TEXT NULL,                                     -- JSON: documentos de revisión (storage/ldoc), solo admin y dueño
   status ENUM('pend','ok','rej') NOT NULL DEFAULT 'pend',
   paused TINYINT(1) NOT NULL DEFAULT 0,
   sold TINYINT(1) NOT NULL DEFAULT 0,
