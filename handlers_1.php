@@ -374,7 +374,7 @@ function h_auth_deleteAccount(array $in) {
   $vf = rows('SELECT doc_path, selfie_path FROM verification_requests WHERE user_id = ?', [$id]);
   $imgs = array_column(rows('SELECT image FROM messages WHERE sender_id = ? AND image IS NOT NULL', [$id]), 'image');
   q('DELETE FROM users WHERE id = ?', [$id]);             // cascada: anuncios, chats, favoritos, calificaciones...
-  rm_files('listing', $photos); rm_file('avatar', $u['avatar']); rm_files('chat', $imgs);
+  rm_files('listing', $photos); rm_file('avatar', $u['avatar']); rm_file('cover', $u['cover'] ?? null); rm_files('chat', $imgs);
   foreach ($vf as $v) { rm_file('vf', $v['doc_path']); rm_file('vf', $v['selfie_path']); }
   start_session(); $_SESSION = []; @session_destroy();
   return true;
@@ -594,6 +594,18 @@ function h_profiles_setAvatar(array $in) {
   q('UPDATE users SET avatar = ? WHERE id = ?', [$path, $u['id']]); rm_file('avatar', $u['avatar']);
   return img_url('avatar', $path);
 }
+/** Columna users.cover (portada del perfil): si aún no se aplicó la migración 022, se crea sola la primera vez. */
+function ensure_cover_col(): void {
+  static $done = false; if ($done) return; $done = true;
+  try { if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'cover'")) db()->exec('ALTER TABLE users ADD COLUMN cover VARCHAR(255) NULL AFTER avatar'); } catch (Throwable) {}
+}
+function h_profiles_setCover(array $in) {
+  $u = need_user(); ensure_cover_col();
+  $path = save_image((string)($in['file'] ?? ''), 'cover', (string)$u['id']);
+  q('UPDATE users SET cover = ? WHERE id = ?', [$path, $u['id']]); rm_file('cover', $u['cover'] ?? null);
+  return img_url('cover', $path);
+}
+function h_profiles_removeCover(array $in) { $u = need_user(); ensure_cover_col(); q('UPDATE users SET cover = NULL WHERE id = ?', [$u['id']]); rm_file('cover', $u['cover'] ?? null); return true; }
 function h_profiles_removeAvatar(array $in) { $u = need_user(); q('UPDATE users SET avatar = NULL WHERE id = ?', [$u['id']]); rm_file('avatar', $u['avatar']); return true; }
 function h_profiles_completeOnboarding(array $in) {
   $u = need_user();
@@ -862,6 +874,7 @@ function h_listings_create(array $in) {
   $id = (int)db()->lastInsertId();
   if ($docs) q('UPDATE listings SET docs = ? WHERE id = ?', [json_encode($docs), $id]);
   if (!($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv')) notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
+  if ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv' && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
 function h_listings_update(array $in) {
@@ -895,6 +908,7 @@ function h_listings_update(array $in) {
      $toPend ? null : $r['reviewed_by'], $toPend ? null : $r['reviewed_at'], $id]);
   rm_files('listing', array_diff($old, $new));
   if (docs_col()) { q('UPDATE listings SET docs = ? WHERE id = ?', [$docs ? json_encode($docs) : null, $id]); rm_files('ldoc', array_diff(docs_flat(docs_of($r)), docs_flat($docs))); }
+  if ($status === 'ok' && $priceChanged && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));   // oferta nueva sobre un anuncio aprobado
   if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
@@ -922,6 +936,7 @@ function h_listings_decide(array $in) {
   q('UPDATE listings SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?', [$st, $a['id'], now(), $r['id']]);
   $ret = $st === 'rej' && !empty($in['retired']);   // retirado por un reporte (no por la revisión inicial)
   if ($st === 'ok') notify((int)$r['user_id'], 'Anuncio aprobado', '«' . $r['title'] . '» ya está publicado en Easify Go.', ['tab' => 'profile']);
+  if ($st === 'ok' && function_exists('follow_fanout')) { $r['status'] = 'ok'; follow_fanout($r); }   // avisa a quienes siguen al vendedor
   elseif ($ret) notify((int)$r['user_id'], 'Anuncio retirado', '«' . $r['title'] . '» fue retirado por el equipo de Easify Go.', ['tab' => 'profile']);
   else notify((int)$r['user_id'], 'Anuncio rechazado', '«' . $r['title'] . '» no fue aprobado. Revisa tu anuncio y vuelve a enviarlo.', ['tab' => 'profile']);
   log_act($st, ($ret ? 'Retiró' : ($st === 'ok' ? 'Aprobó' : 'Rechazó')) . ' el anuncio «' . $r['title'] . '»');

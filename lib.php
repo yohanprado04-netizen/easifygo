@@ -530,6 +530,7 @@ function ensure_dirs(): void {
 function bucket(string $b): array {
   return match ($b) {
     'avatar'  => [UPLOADS . '/avatar',  true],
+    'cover'   => [UPLOADS . '/cover',   true],   // portada del perfil
     'listing' => [UPLOADS . '/listing', true],
     'ad'      => [UPLOADS . '/ad',      true],
     'chat'    => [STORAGE . '/chat',    false],
@@ -564,7 +565,7 @@ function save_image(string $dataUrl, string $bucket, string $folder = ''): strin
       if ($deg) { $rot = imagerotate($im, $deg, 0); if ($rot) { imagedestroy($im); $im = $rot; } }
     }
     $w = imagesx($im); $h = imagesy($im);
-    $scale = min(1, MAX_IMAGE_SIDE / max($w, $h));
+    $scale = min(1, ($bucket === 'cover' ? max((int)MAX_IMAGE_SIDE, 2000) : (int)MAX_IMAGE_SIDE) / max($w, $h));   // la portada guarda hasta 2000 px
     $nw = $scale < 1 ? max(1, (int)round($w * $scale)) : $w;
     $nh = $scale < 1 ? max(1, (int)round($h * $scale)) : $h;
     // Lienzo final con fondo blanco (por si trae transparencia). imagecopyresampled da mucha más nitidez que imagescale (bilineal).
@@ -680,6 +681,7 @@ function m_user(array $u, bool $private = false): array {
   return [
     'id' => (int)$u['id'], 'name' => $u['name'], 'uname' => $u['uname'] ?? '', 'bio' => $u['bio'] ?? '',
     'av' => $u['avatar'] ? img_url('avatar', $u['avatar']) : '', 'avPath' => $u['avatar'] ?? '',
+    'cv' => !empty($u['cover']) ? img_url('cover', $u['cover']) : '',     // portada (banner) del perfil
     'mun' => $u['mun'], 'mc' => $u['mun_code'] ?? '', 'barrio' => $u['barrio'] ?? '', 'role' => $u['role'], 'blocked' => (bool)$u['blocked'],
     'tp' => $u['acc_type'] ?? 'persona',                                   // tipo de cuenta: persona, empresa o limitado (público)
     'acs' => $private ? (acc_ok($u) ? 'ok' : $u['acc_status']) : '',       // estado de la revisión de la cuenta: solo lo ven su dueño y el administrador

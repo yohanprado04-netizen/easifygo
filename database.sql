@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS users (
   uname VARCHAR(20) NULL UNIQUE,
   bio VARCHAR(240) NULL,
   avatar VARCHAR(255) NULL,
+  cover VARCHAR(255) NULL,                            -- portada del perfil (uploads/cover)
   mun VARCHAR(60) NOT NULL DEFAULT 'Quibdó',
   barrio VARCHAR(80) NULL,
   role ENUM('user','admin') NOT NULL DEFAULT 'user',

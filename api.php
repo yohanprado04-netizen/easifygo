@@ -77,6 +77,7 @@ if (!is_array($in)) $in = [];
 require_once __DIR__ . '/handlers_1.php';
 require_once __DIR__ . '/handlers_2.php';
 require_once __DIR__ . '/handlers_3.php';
+require_once __DIR__ . '/handlers_4.php';
 
 $fn = 'h_' . str_replace('.', '_', $a);
 if (!function_exists($fn)) jerr('Acción no encontrada', 404);

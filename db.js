@@ -127,6 +127,8 @@
     usernameAvailable: uname => call('auth.usernameAvailable', { uname }),
     async setAvatar(file) { return call('profiles.setAvatar', { file: await toDataUrl(file) }); },
     removeAvatar: () => call('profiles.removeAvatar'),
+    async setCover(file) { return call('profiles.setCover', { file: await toDataUrl(file) }); },   // portada (banner) del perfil
+    removeCover: () => call('profiles.removeCover'),
     async completeOnboarding(o) {
       const d = { name: o.name, uname: o.uname, avatar: o.avatar ? await toDataUrl(o.avatar) : null };
       if (o.tipo) Object.assign(d, { tipo: o.tipo, nit: o.nit || '', contact: o.contact || '' });   // quien entra con Google elige aquí su tipo de cuenta
@@ -212,6 +214,14 @@
   };
 
   /* ------------------------------------------------------------------ calificaciones */
+  DB.follows = {
+    info: id => call('follows.info', { id }),
+    toggle: (id, on) => call('follows.toggle', { id, on: !!on }),
+    alerts: (id, alerts) => call('follows.alerts', { id, alerts }),
+    mine: () => call('follows.mine')
+  };
+  DB.people = { search: q => call('users.search', { q }) };
+
   DB.ratings = {
     /** Anónimas: nunca traen quién las dio. mine = true si es la mía. */
     forUser: id => call('ratings.forUser', { id }),
