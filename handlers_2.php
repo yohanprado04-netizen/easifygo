@@ -233,7 +233,7 @@ function h_chat_list(array $in) {
         AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
         AND m.created_at > IF(c.user_a = ?, c.a_read_at, c.b_read_at)
       GROUP BY m.conversation_id", array_merge($ids, [$me, $me, $me])) as $x) $unread[(int)$x['conversation_id']] = (int)$x['n'];
-  $pf = []; foreach (rows("SELECT conversation_id, pinned, archived, muted, hidden FROM conversation_prefs WHERE user_id = ? AND conversation_id IN ($inC)", [$me]) as $x) $pf[(int)$x['conversation_id']] = $x;
+  $pf = []; foreach (rows("SELECT conversation_id, pinned, archived, muted, hidden FROM conversation_prefs WHERE user_id = ? AND conversation_id IN ($inC)", array_merge([$me], $ids)) as $x) $pf[(int)$x['conversation_id']] = $x;
   $out = array_map(function ($c) use ($u, $me, $pm, $lt, $last, $unread, $pf) {
     $o = conv_other($c, $u); $id = (int)$c['id']; $m = $last[$id] ?? null;
     $rdAt = (int)$c['user_a'] === $o ? $c['a_read_at'] : $c['b_read_at'];   // cuándo abrió el chat la otra persona (para el "visto")
