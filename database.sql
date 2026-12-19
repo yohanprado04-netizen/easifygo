@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   user_b BIGINT UNSIGNED NOT NULL,
   a_read_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   b_read_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  a_dlv_at DATETIME(3) NULL,                          -- hasta cuándo recibió mensajes el dispositivo de A (dos checks grises)
+  b_dlv_at DATETIME(3) NULL,
   last_message_at DATETIME(3) NULL,
   pinned_message_id BIGINT UNSIGNED NULL,
   pinned_by BIGINT UNSIGNED NULL,
@@ -174,6 +176,20 @@ CREATE TABLE IF NOT EXISTS conversations (
   FOREIGN KEY (user_a) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (user_b) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (pinned_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS conversation_prefs (
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  pinned TINYINT(1) NOT NULL DEFAULT 0,
+  archived TINYINT(1) NOT NULL DEFAULT 0,
+  muted TINYINT(1) NOT NULL DEFAULT 0,
+  hidden TINYINT(1) NOT NULL DEFAULT 0,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (conversation_id, user_id),
+  KEY cp_user_idx (user_id),
+  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS messages (

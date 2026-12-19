@@ -64,7 +64,7 @@
     // app.js cuenta como no leído todo mensaje ajeno con índice >= seen[yo]
     let seen = m.length;
     if (c.unread > 0) { let k = c.unread, i = m.length; while (i > 0 && k > 0) { i--; if (m[i].u !== meId && !m[i].del) k--; } seen = i; }
-    return { id: sid(c.id), lid: c.lid || null, a: meId, an: me.name, b: sid(c.other.id), bn: c.other.name || 'Usuario', m, rd: c.rd || 0, pin: c.pin || null, seen: { [meId]: seen } };
+    return { id: sid(c.id), lid: c.lid || null, a: meId, an: me.name, b: sid(c.other.id), bn: c.other.name || 'Usuario', m, rd: c.rd || 0, dv: c.dv || 0, pn: c.pn ? 1 : 0, ar: c.ar ? 1 : 0, mu: c.mu ? 1 : 0, pin: c.pin || null, seen: { [meId]: seen } };
   }
 
   function mapAd(a) {

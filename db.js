@@ -195,6 +195,8 @@
     forward: (messageIds, targetConvIds) => call('chat.forward', { messageIds, targetConvIds }),
     info: id => call('chat.info', { id }),
     markRead: id => call('chat.markRead', { id }),
+    setPref: (id, pref, value) => call('chat.setPref', { id, pref, value: !!value }),   // pin | archive | mute
+    hide: id => call('chat.hide', { id }),                                              // eliminar la conversación solo para mí
     /** cb(mensaje) por cada mensaje nuevo, cbReads(reads), cbUpdates(updates). Devuelve cancelar(). */
     subscribe(cb, cbReads, cbUpdates) {
       let last = null, ulast = null;

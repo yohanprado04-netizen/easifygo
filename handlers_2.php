@@ -32,6 +32,25 @@ function ensure_chat_schema(): void {
         "ALTER TABLE conversations ADD COLUMN pinned_at DATETIME(3) NULL AFTER pinned_by",
       ] as $sql) { try { db()->exec($sql); } catch (Throwable) {} }
     }
+    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'conversations' AND COLUMN_NAME = 'a_dlv_at'")) {
+      foreach ([
+        "ALTER TABLE conversations ADD COLUMN a_dlv_at DATETIME(3) NULL",
+        "ALTER TABLE conversations ADD COLUMN b_dlv_at DATETIME(3) NULL",
+      ] as $sql) { try { db()->exec($sql); } catch (Throwable) {} }
+    }
+    db()->exec("CREATE TABLE IF NOT EXISTS conversation_prefs (
+      conversation_id BIGINT UNSIGNED NOT NULL,
+      user_id BIGINT UNSIGNED NOT NULL,
+      pinned TINYINT(1) NOT NULL DEFAULT 0,
+      archived TINYINT(1) NOT NULL DEFAULT 0,
+      muted TINYINT(1) NOT NULL DEFAULT 0,
+      hidden TINYINT(1) NOT NULL DEFAULT 0,
+      updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (conversation_id, user_id),
+      KEY cp_user_idx (user_id),
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     db()->exec("CREATE TABLE IF NOT EXISTS message_reactions (
       message_id BIGINT UNSIGNED NOT NULL,
       user_id BIGINT UNSIGNED NOT NULL,
@@ -174,17 +193,29 @@ function h_chat_open(array $in) {
   }
   $key = ($l ?? 0) . '-' . min($me, $o) . '-' . max($me, $o);
   $c = row('SELECT id FROM conversations WHERE pair_key = ?', [$key]);
+  if (!$c) {   // si ya hablaban (de otro anuncio o directo) se reutiliza esa conversación en vez de abrir otra
+    $c = row('SELECT id FROM conversations WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?) ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC LIMIT 1', [$me, $o, $o, $me]);
+  }
   if (!$c) {
     if ($u['role'] !== 'admin') rate_limit('cnv|' . $me, 30, 60);          // conversaciones nuevas por hora (evita escribirle a todo el mundo)
     $n = q('INSERT IGNORE INTO conversations (pair_key, listing_id, user_a, user_b) VALUES (?,?,?,?)', [$key, $l, $me, $o])->rowCount();
     if ($n && $l) q('UPDATE listings SET chat_count = chat_count + 1 WHERE id = ?', [$l]);
     $c = row('SELECT id FROM conversations WHERE pair_key = ?', [$key]);
   }
+  try { q('UPDATE conversation_prefs SET hidden = 0 WHERE conversation_id = ? AND user_id = ?', [$c['id'], $me]); } catch (Throwable) {}   // si la había eliminado para mí, vuelve a aparecer
   return (int)$c['id'];
+}
+/** "Entregado" (dos checks grises): el dispositivo de esta persona ya recibió los mensajes de sus conversaciones. */
+function chat_mark_delivered(int $me): void {
+  try {
+    q('UPDATE conversations SET a_dlv_at = CURRENT_TIMESTAMP(3) WHERE user_a = ? AND last_message_at IS NOT NULL AND (a_dlv_at IS NULL OR a_dlv_at < last_message_at)', [$me]);
+    q('UPDATE conversations SET b_dlv_at = CURRENT_TIMESTAMP(3) WHERE user_b = ? AND last_message_at IS NOT NULL AND (b_dlv_at IS NULL OR b_dlv_at < last_message_at)', [$me]);
+  } catch (Throwable) {}
 }
 function h_chat_list(array $in) {
   ensure_chat_schema();
   $u = need_user(); $me = (int)$u['id'];
+  chat_mark_delivered($me);
   $cs = rows('SELECT * FROM conversations WHERE user_a = ? OR user_b = ? ORDER BY COALESCE(last_message_at, created_at) DESC', [$me, $me]);
   if (!$cs) return [];
   $ids = array_map(fn($c) => (int)$c['id'], $cs); $inC = in_list($ids);
@@ -202,9 +233,11 @@ function h_chat_list(array $in) {
         AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
         AND m.created_at > IF(c.user_a = ?, c.a_read_at, c.b_read_at)
       GROUP BY m.conversation_id", array_merge($ids, [$me, $me, $me])) as $x) $unread[(int)$x['conversation_id']] = (int)$x['n'];
-  return array_map(function ($c) use ($u, $me, $pm, $lt, $last, $unread) {
+  $pf = []; foreach (rows("SELECT conversation_id, pinned, archived, muted, hidden FROM conversation_prefs WHERE user_id = ? AND conversation_id IN ($inC)", [$me]) as $x) $pf[(int)$x['conversation_id']] = $x;
+  $out = array_map(function ($c) use ($u, $me, $pm, $lt, $last, $unread, $pf) {
     $o = conv_other($c, $u); $id = (int)$c['id']; $m = $last[$id] ?? null;
     $rdAt = (int)$c['user_a'] === $o ? $c['a_read_at'] : $c['b_read_at'];   // cuándo abrió el chat la otra persona (para el "visto")
+    $dlvAt = (int)$c['user_a'] === $o ? ($c['a_dlv_at'] ?? null) : ($c['b_dlv_at'] ?? null);   // cuándo recibió mensajes el dispositivo de la otra persona
     $mDel = $m && !empty($m['deleted_at']);
     $pinId = !empty($c['pinned_message_id']) ? (int)$c['pinned_message_id'] : null;
     if ($pinId) {
@@ -214,22 +247,25 @@ function h_chat_list(array $in) {
     return ['id' => $id, 'lid' => $c['listing_id'] ? (int)$c['listing_id'] : null, 'listingTitle' => $c['listing_id'] ? ($lt[(int)$c['listing_id']] ?? '') : '',
             'other' => $pm[$o] ?? ['id' => $o, 'name' => 'Usuario'],
             'last' => $m ? ['u' => (int)$m['sender_id'], 't' => $mDel ? '' : ($m['body'] ?? ''), 'img' => !$mDel && (bool)$m['image'], 'del' => $mDel ? 1 : 0, 'ts' => ms($m['created_at'])] : null,
-            'unread' => $unread[$id] ?? 0, 'rd' => ms($rdAt), 'pin' => $pinId];
+            'unread' => $unread[$id] ?? 0, 'rd' => ms($rdAt), 'dv' => ms($dlvAt), 'pin' => $pinId,
+            'pn' => !empty($pf[$id]['pinned']) ? 1 : 0, 'ar' => !empty($pf[$id]['archived']) ? 1 : 0, 'mu' => !empty($pf[$id]['muted']) ? 1 : 0, 'hid' => !empty($pf[$id]['hidden']) ? 1 : 0];
   }, $cs);
+  return array_values(array_filter($out, fn($r) => empty($r['hid'])));
 }
 /** Para el "visto" y mensajes fijados: estado vivo de cada conversación mía. */
 function chat_reads(int $me): array {
   ensure_chat_schema();
   $o = [];
-  foreach (rows('SELECT id, user_a, a_read_at, b_read_at, pinned_message_id FROM conversations WHERE user_a = ? OR user_b = ?', [$me, $me]) as $c) {
+  foreach (rows('SELECT id, user_a, a_read_at, b_read_at, a_dlv_at, b_dlv_at, pinned_message_id FROM conversations WHERE user_a = ? OR user_b = ?', [$me, $me]) as $c) {
     $isA = (int)$c['user_a'] === $me;
     $pin = !empty($c['pinned_message_id']) ? (int)$c['pinned_message_id'] : 0;
-    $o[] = ['id' => (int)$c['id'], 'rd' => ms($isA ? $c['b_read_at'] : $c['a_read_at']), 'pin' => $pin ?: null];
+    $o[] = ['id' => (int)$c['id'], 'rd' => ms($isA ? $c['b_read_at'] : $c['a_read_at']), 'dv' => ms($isA ? ($c['b_dlv_at'] ?? null) : ($c['a_dlv_at'] ?? null)), 'pin' => $pin ?: null];
   }
   return $o;
 }
 function h_chat_messages(array $in) {
   $u = need_user(); $me = (int)$u['id']; $c = conv_of((int)($in['id'] ?? 0), $u);
+  chat_mark_delivered($me);
   $lim = max(1, min(200, (int)($in['limit'] ?? 100))); $before = (int)($in['beforeId'] ?? 0);
   $dcol = conv_del_col($c, $me);
   $rs = $before ? rows("SELECT * FROM messages WHERE conversation_id = ? AND $dcol = 0 AND id < ? ORDER BY id DESC LIMIT $lim", [$c['id'], $before])
@@ -253,7 +289,10 @@ function valid_reply_id(array $c, array $u, int $replyTo): ?int {
 function after_message(array $c, array $u, int $mid, string $preview): void {
   $col = (int)$c['user_a'] === (int)$u['id'] ? 'a_read_at' : 'b_read_at';
   q("UPDATE conversations SET last_message_at = CURRENT_TIMESTAMP(3), $col = CURRENT_TIMESTAMP(3) WHERE id = ?", [$c['id']]);
-  notify(conv_other($c, $u), $u['role'] === 'admin' ? $u['name'] . ' · Administrador' : $u['name'], $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);
+  try { q('UPDATE conversation_prefs SET hidden = 0 WHERE conversation_id = ?', [$c['id']]); } catch (Throwable) {}   // si alguien la había eliminado, vuelve a aparecer con el mensaje nuevo
+  $to = conv_other($c, $u); $muted = false;
+  try { $muted = (int)val('SELECT muted FROM conversation_prefs WHERE conversation_id = ? AND user_id = ?', [$c['id'], $to]) === 1; } catch (Throwable) {}
+  if (!$muted) notify($to, $u['role'] === 'admin' ? $u['name'] . ' · Administrador' : $u['name'], $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);   // chat silenciado: sin aviso
 }
 function h_chat_send(array $in) {
   $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u); can_post($c, $u);
@@ -490,6 +529,26 @@ function h_chat_info(array $in) {
     'reactions' => $rx,
   ];
 }
+/** Anclar, archivar o silenciar una conversación (solo afecta a quien lo pide). */
+function h_chat_setPref(array $in) {
+  ensure_chat_schema();
+  $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u);
+  $map = ['pin' => 'pinned', 'archive' => 'archived', 'mute' => 'muted'];
+  $k = (string)($in['pref'] ?? '');
+  if (!isset($map[$k])) jerr('Opción no válida');
+  $col = $map[$k]; $v = !empty($in['value']) ? 1 : 0;
+  q("INSERT INTO conversation_prefs (conversation_id, user_id, $col) VALUES (?,?,?) ON DUPLICATE KEY UPDATE $col = VALUES($col)", [$c['id'], $u['id'], $v]);
+  return true;
+}
+/** Eliminar la conversación solo para mí: se borran mis copias de los mensajes y deja de salir en mi lista hasta que haya uno nuevo. */
+function h_chat_hide(array $in) {
+  ensure_chat_schema();
+  $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u);
+  $dcol = conv_del_col($c, (int)$u['id']);
+  q("UPDATE messages SET $dcol = 1 WHERE conversation_id = ?", [$c['id']]);
+  q('INSERT INTO conversation_prefs (conversation_id, user_id, hidden, pinned, archived) VALUES (?,?,1,0,0) ON DUPLICATE KEY UPDATE hidden = 1, pinned = 0, archived = 0', [$c['id'], $u['id']]);
+  return true;
+}
 function h_chat_markRead(array $in) {
   $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u);
   $col = (int)$c['user_a'] === (int)$u['id'] ? 'a_read_at' : 'b_read_at';
@@ -499,6 +558,7 @@ function h_chat_markRead(array $in) {
 function h_chat_poll(array $in) {
   ensure_chat_schema();
   $u = need_user(); $me = (int)$u['id']; $since = (int)($in['since'] ?? 0);
+  chat_mark_delivered($me);
   $nowRow = row("SELECT COALESCE(MAX(m.id), 0) mx, DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%d %H:%i:%s.%f') ut FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_a = ? OR c.user_b = ?", [$me, $me]);
   $nowMs = ms(substr((string)($nowRow['ut'] ?? ''), 0, 23)) ?: (int)round(microtime(true) * 1000);
   if (!array_key_exists('since', $in) || $in['since'] === null) {
@@ -535,7 +595,7 @@ function can_rate_user(array $u, int $to): bool {
   $me = (int)$u['id'];
   if ($to === $me || !val('SELECT 1 FROM users WHERE id = ?', [$to]) || is_admin_id($to)) return false;
   return (bool)val('SELECT 1 FROM conversations c JOIN messages m ON m.conversation_id = c.id
-                    WHERE ((c.user_a = ? AND c.user_b = ?) OR (c.user_b = ? AND c.user_a = ?)) AND m.sender_id = ? LIMIT 1', [$me, $to, $me, $to, $me]);
+                    WHERE ((c.user_a = ? AND c.user_b = ?) OR (c.user_b = ? AND c.user_a = ?)) LIMIT 1', [$me, $to, $me, $to]);   // basta con que hayan conversado (escribió cualquiera de los dos)
 }
 function h_ratings_forUser(array $in) {
   $u = me(); $me = $u ? (int)$u['id'] : 0;
@@ -547,7 +607,7 @@ function h_ratings_canRate(array $in) { return can_rate_user(need_user(), (int)(
 function h_ratings_rate(array $in) {
   $u = need_active(); $to = (int)($in['to'] ?? 0); $st = (int)($in['stars'] ?? 0);
   if ($st < 1 || $st > 5) jerr('Elige de 1 a 5 estrellas');
-  if (!can_rate_user($u, $to)) jerr('Solo puedes calificar a quien hayas contactado por el chat', 403);
+  if (!can_rate_user($u, $to)) jerr('Solo puedes calificar a una persona con la que hayas conversado por el chat', 403);
   q('INSERT INTO ratings (to_user, from_user, stars, comment) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE stars = VALUES(stars), comment = VALUES(comment)', [$to, $u['id'], $st, s($in, 'comment', 280) ?: null]);
   return true;
 }
