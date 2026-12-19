@@ -114,6 +114,9 @@
     addCategory: (name, icon) => call('catalog.addCategory', { name, icon }),
     setCategoryActive: (id, active) => call('catalog.setCategoryActive', { id, active: !!active }),
     removeCategory: id => call('catalog.removeCategory', { id }),
+    suggestions: () => call('catalog.suggestions'),                            // admin: [{name, people, ads}]
+    approveSuggestion: (name, icon) => call('catalog.approveSuggestion', { name, icon }),   // crea la categoría y mueve los anuncios
+    rejectSuggestion: name => call('catalog.rejectSuggestion', { name }),
     municipalities: () => call('catalog.municipalities'),                      // [[nombre, lat, lng], ...]
     barrios: () => call('catalog.barrios')
   };

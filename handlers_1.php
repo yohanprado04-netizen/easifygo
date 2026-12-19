@@ -540,6 +540,7 @@ function h_auth_exportData(array $in) {
 
 /* =============================================================== CATÁLOGOS */
 function h_catalog_categories(array $in) {
+  if (!val('SELECT 1 FROM categories WHERE id = ?', ['otros'])) q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('otros','Otros','tag',1,1,9999)");   // «Otros» siempre existe
   $u = me(); $all = !empty($in['all']) && $u && $u['role'] === 'admin';
   $rs = rows('SELECT * FROM categories' . ($all ? '' : ' WHERE active = 1') . ' ORDER BY sort, created_at');
   return array_map(fn($c) => [$c['id'], $c['name'], $c['icon'], ['active' => (bool)$c['active'], 'base' => (bool)$c['is_base']]], $rs);
@@ -558,6 +559,63 @@ function h_catalog_removeCategory(array $in) {
   if (val('SELECT is_base FROM categories WHERE id = ?', [$id])) jerr('Las categorías base no se pueden eliminar');
   if (val('SELECT 1 FROM listings WHERE category_id = ? LIMIT 1', [$id])) jerr('Tiene anuncios; mejor ocúltala');
   q('DELETE FROM categories WHERE id = ?', [$id]); return true;
+}
+/* ---- «Otros» y sugerencias de categorías ----
+ * «Otros» es una categoría base fija: quien no encuentra la suya publica ahí y escribe qué vende. Esa sugerencia le llega al
+ * administrador, que puede crear la categoría y los anuncios se mueven solos. Las tablas se crean solas la primera vez
+ * (también existe migrations/011_categoria_otros_sugerencias.sql para quien use la consola). */
+function cat_ensure(): void {
+  static $done = false; if ($done) return; $done = true;
+  if (!val('SELECT 1 FROM categories WHERE id = ?', ['otros'])) q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('otros','Otros','tag',1,1,9999)");
+  q('CREATE TABLE IF NOT EXISTS category_suggestions (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id INT UNSIGNED NOT NULL, listing_id INT UNSIGNED NULL,
+    name VARCHAR(22) NOT NULL, status ENUM(\'pend\',\'ok\',\'rej\') NOT NULL DEFAULT \'pend\', created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY cs_name_idx (name, status), KEY cs_listing_idx (listing_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
+}
+/** Guarda la sugerencia de un anuncio publicado en «Otros» (una sola pendiente por anuncio) y avisa a los administradores si el nombre es nuevo. */
+function sug_add(int $uid, int $listingId, string $name): void {
+  $name = mb_substr(trim(preg_replace('/\s+/u', ' ', $name) ?? ''), 0, 22);
+  if (mb_strlen($name) < 2) return;
+  cat_ensure();
+  q("DELETE FROM category_suggestions WHERE listing_id = ? AND status = 'pend'", [$listingId]);
+  $known = val("SELECT 1 FROM category_suggestions WHERE name = ? AND status = 'pend' LIMIT 1", [$name]);
+  q('INSERT INTO category_suggestions (user_id, listing_id, name) VALUES (?,?,?)', [$uid, $listingId, $name]);
+  if (!$known) notify_admins('Sugerencia de categoría', '«' . $name . '» · pídela desde Panel › Categorías', ['tab' => 'admin']);
+}
+function h_catalog_suggestions(array $in) {
+  need_admin(); cat_ensure();
+  return array_map(fn($r) => ['name' => $r['n'], 'people' => (int)$r['p'], 'ads' => (int)$r['a']],
+    rows("SELECT MIN(name) AS n, COUNT(DISTINCT user_id) AS p, COUNT(DISTINCT listing_id) AS a FROM category_suggestions WHERE status = 'pend' GROUP BY name ORDER BY p DESC, MIN(created_at)"));
+}
+function h_catalog_approveSuggestion(array $in) {
+  $adm = need_admin(); cat_ensure(); $name = s($in, 'name', 22);
+  if (mb_strlen($name) < 2) jerr('Sugerencia no válida');
+  if (!val("SELECT 1 FROM category_suggestions WHERE name = ? AND status = 'pend' LIMIT 1", [$name])) jerr('Esa sugerencia ya no está pendiente');
+  $icon = preg_replace('/[^a-z0-9_-]/i', '', s($in, 'icon', 20)) ?: 'tag';
+  $cat = row('SELECT * FROM categories WHERE name = ?', [$name]);   // si ya existe una con ese nombre, se usa (sin duplicar)
+  if ($cat) { $id = $cat['id']; $name = $cat['name']; $icon = $cat['icon']; if (!$cat['active']) q('UPDATE categories SET active = 1 WHERE id = ?', [$id]); }
+  else {
+    $id = 'k' . time(); while (val('SELECT 1 FROM categories WHERE id = ?', [$id])) $id .= 'x';
+    q('INSERT INTO categories (id, name, icon) VALUES (?,?,?)', [mb_substr($id, 0, 20), $name, $icon]); $id = mb_substr($id, 0, 20);
+  }
+  $ls = rows("SELECT DISTINCT listing_id, user_id FROM category_suggestions WHERE name = ? AND status = 'pend'", [$name]);
+  $ids = []; $users = [];
+  foreach ($ls as $r) {
+    $users[(int)$r['user_id']] = 1;
+    if ($r['listing_id'] && val("SELECT 1 FROM listings WHERE id = ? AND category_id = 'otros'", [$r['listing_id']])) {
+      q('UPDATE listings SET category_id = ? WHERE id = ?', [$id, $r['listing_id']]); $ids[] = (int)$r['listing_id'];
+    }
+  }
+  q("UPDATE category_suggestions SET status = 'ok' WHERE name = ? AND status = 'pend'", [$name]);
+  foreach (array_keys($users) as $uid) notify($uid, 'Ya existe la categoría «' . $name . '»', 'Tu anuncio se movió a ella para que más gente lo encuentre.', ['tab' => 'profile']);
+  log_act('cat', 'Creó la categoría ' . $name . ' desde una sugerencia');
+  return ['id' => $id, 'name' => $name, 'icon' => $icon, 'ids' => $ids];
+}
+function h_catalog_rejectSuggestion(array $in) {
+  need_admin(); cat_ensure();
+  q("UPDATE category_suggestions SET status = 'rej' WHERE name = ? AND status = 'pend'", [s($in, 'name', 22)]);
+  return true;
 }
 /** Municipios del país (DIVIPOLA): [[nombre, lat, lng, código], ...]. Los dos primeros dígitos del código son el departamento. */
 function h_catalog_municipalities(array $in) {
@@ -886,6 +944,7 @@ function h_listings_create(array $in) {
   } catch (Throwable $e) { rm_files('listing', $paths); rm_files('ldoc', $docF); throw $e; }
   $id = (int)db()->lastInsertId();
   if ($docs) q('UPDATE listings SET docs = ? WHERE id = ?', [json_encode($docs), $id]);
+  if ($f['category_id'] === 'otros') sug_add((int)$u['id'], $id, s($in, 'sug', 22));
   notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
@@ -919,6 +978,7 @@ function h_listings_update(array $in) {
     [$f['title'], $f['category_id'], $f['pub_sec'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
      $toPend ? null : $r['reviewed_by'], $toPend ? null : $r['reviewed_at'], $id]);
   rm_files('listing', array_diff($old, $new));
+  if ($f['category_id'] === 'otros' && s($in, 'sug', 22) !== '') sug_add((int)$u['id'], $id, s($in, 'sug', 22));
   if (docs_col()) { q('UPDATE listings SET docs = ? WHERE id = ?', [$docs ? json_encode($docs) : null, $id]); rm_files('ldoc', array_diff(docs_flat(docs_of($r)), docs_flat($docs))); }
   if ($status === 'ok' && $priceChanged && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));   // oferta nueva sobre un anuncio aprobado
   if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
