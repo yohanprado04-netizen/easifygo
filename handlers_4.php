@@ -85,8 +85,13 @@ function h_users_search(array $in) {
   $rs = rows("SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0) n_ads
               FROM users u WHERE u.role = 'user' AND u.blocked = 0 AND u.acc_status = 'ok' AND (u.name LIKE ? OR u.uname LIKE ?)
               ORDER BY (u.acc_type = 'empresa') DESC, (u.name LIKE ?) DESC, n_ads DESC, u.name LIMIT 12", [$like, $like, $pre]);
-  $mid = $me ? (int)$me['id'] : 0;
-  return array_values(array_map(fn($r) => follow_card($r), array_filter($rs, fn($r) => (int)$r['id'] !== $mid && !($mid && blocked_pair($mid, (int)$r['id'])))));
+  $mid = $me ? (int)$me['id'] : 0; $out = [];
+  foreach ($rs as $r) {
+    $id = (int)$r['id'];
+    if ($id === $mid || ($mid && blocked_pair($mid, $id))) continue;
+    $out[] = follow_card($r) + ['fc' => follow_count($id), 'f' => $mid ? (bool)val('SELECT 1 FROM follows WHERE follower_id = ? AND followed_id = ?', [$mid, $id]) : false];   // seguidores y si ya lo sigo
+  }
+  return $out;
 }
 
 /** ¿El anuncio tiene una oferta vigente? */
