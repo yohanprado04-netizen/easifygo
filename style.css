@@ -824,7 +824,7 @@ label.sloc{order:3;flex:1 0 100%;display:flex;align-items:center;gap:6px;margin:
 .side{display:none}
 .res{min-width:0}
 .rh{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 14px}
-.rt{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;min-width:0}
+.rtw{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;min-width:0}
 .rtt{margin:0;display:block;font-size:22px;line-height:1.15;font-weight:800;letter-spacing:-.03em}
 #rc{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
 label.ord{display:none}
@@ -1768,3 +1768,10 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .pvh.own .pvm .chip{margin:0}
 .pvh.own .pvl{overflow-wrap:anywhere}
 .pvh.own .pfs{margin-bottom:0}
+
+/* Título de resultados: antes compartía la clase .rt con las palomitas del chat (blanco translúcido) y se perdía en el tema claro */
+.rtw .rtt{color:var(--tx)}
+/* Portada del perfil de administrador: ocupa todo el ancho y rellena (background cover) */
+.pvh.hc .pvcov{width:calc(100% + 40px);max-width:none;background-size:cover;background-position:center}
+.pvh.hc.pf .pvcov{width:calc(100% + 32px)}
+.pvcov img{object-position:center}
