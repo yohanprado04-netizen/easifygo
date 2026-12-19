@@ -1759,3 +1759,12 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .pvc .empty{padding:20px}
 .pvact{margin:0 0 6px}
 #ov .sheet:has(>.pvh){overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+
+/* Mi perfil: misma tarjeta que el perfil público, con mis datos */
+.pvh.hc.pf.own{overflow:hidden;border:0;border-radius:16px;box-shadow:var(--sh);margin:0 0 12px}
+.pvh.own .cved{border-radius:0;margin:0}
+.pvh.own .pva{cursor:pointer}
+.pvh.own .pvm{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.pvh.own .pvm .chip{margin:0}
+.pvh.own .pvl{overflow-wrap:anywhere}
+.pvh.own .pfs{margin-bottom:0}
