@@ -1801,3 +1801,8 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .vtx span{font-size:13px;line-height:1.45;color:var(--tx);overflow-wrap:anywhere}
 .sl2{position:relative}
 .vtag{position:absolute;left:10px;bottom:10px;background:rgba(10,10,10,.82);color:#fff;font-weight:700;font-size:15px;padding:6px 12px;border-radius:99px;box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none}
+
+/* ---- Variedad: precio y descripción dentro del visor de fotos ---- */
+.lbcap{position:absolute;left:0;right:0;bottom:0;z-index:2;pointer-events:none;padding:46px 18px calc(18px + env(safe-area-inset-bottom,0px));background:linear-gradient(to top,rgba(0,0,0,.78),rgba(0,0,0,0));color:#fff;display:flex;flex-direction:column;gap:3px;max-height:34%;overflow:hidden;transition:opacity .18s}
+.lbcap b{font-size:20px}
+.lbcap span{font-size:14px;line-height:1.4;opacity:.95;overflow-wrap:anywhere}

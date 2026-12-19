@@ -905,7 +905,7 @@ function listing_fields(array $in, array $u): array {
 /** Fotos por anuncio (todas las categorías): mínimo 4, máximo 15. */
 const LISTING_PHOTO_MIN = 4;
 function listing_photo_max(string $cat): int { return 15; }
-/** Variedad: cada foto lleva su precio y su descripción. Devuelve [{p, d}] en el mismo orden que las fotos recibidas ($in['ph']),
+/** Variedad: cada foto lleva su precio y, si quieres, su descripción. Devuelve [{p, d}] en el mismo orden que las fotos recibidas ($in['ph']),
  *  o [] si la categoría no es Variedad. Si falta el precio o la descripción de alguna foto, se rechaza el anuncio. */
 function listing_items_collect(array $in, string $cat): array {
   if ($cat !== 'var') return [];
@@ -916,7 +916,6 @@ function listing_items_collect(array $in, string $cat): array {
     $x = is_array($x) ? $x : [];
     $p = (int)($x['p'] ?? 0); $d = trim(mb_substr(trim((string)($x['d'] ?? '')), 0, 300));
     if ($p <= 0 || $p > 9_000_000_000_000) jerr('Escribe el precio de la foto ' . ($i + 1));
-    if (mb_strlen($d) < 3) jerr('Escribe la descripción de la foto ' . ($i + 1));
     $out[] = ['p' => $p, 'd' => $d];
   }
   return $out;
@@ -957,7 +956,7 @@ function h_listings_create(array $in) {
   if (count($ph) < listing_photo_min($f['pub_sec'])) jerr('Agrega mínimo ' . listing_photo_min($f['pub_sec']) . ' fotos reales');
   $items = listing_items_collect($in, $f['category_id']);
   if ($items) {
-    if (count($items) !== count($ph)) jerr('Cada foto necesita su precio y su descripción');
+    if (count($items) !== count($ph)) jerr('Cada foto necesita su precio');
     $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;   // Variedad: el precio del anuncio es el más bajo («Desde»), sin promoción general
   }
   [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, []);
@@ -987,7 +986,7 @@ function h_listings_update(array $in) {
     if ($itemsIn && count($new) > $n0 && isset($itemsIn[$i])) $items[] = $itemsIn[$i];       // el precio y la descripción viajan con su foto
   }
   if ($itemsIn) {
-    if (count($items) !== count($new)) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Cada foto necesita su precio y su descripción'); }
+    if (count($items) !== count($new)) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Cada foto necesita su precio'); }
     $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;
   }
   $oldItems = items_col() ? items_of($r) : []; $itemsChanged = $items !== $oldItems && ($items || $oldItems);
