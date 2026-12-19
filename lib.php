@@ -635,6 +635,23 @@ function doc_rel(string $v): string {
   return $v;
 }
 function docs_flat(array $d): array { return array_merge([], ...array_values($d)); }
+/** ¿Existe la columna listings.items (migración 023, categoría Variedad)? Si falta, se crea sola. */
+function items_col(): bool {
+  static $ok = null;
+  if ($ok === null) {
+    try {
+      $ok = (int)val("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'items'") > 0;
+      if (!$ok) { db()->exec('ALTER TABLE listings ADD COLUMN items TEXT NULL AFTER photos'); $ok = true; }
+    } catch (Throwable $e) { error_log('[easifygo] items_col: ' . $e->getMessage()); $ok = false; }
+  }
+  return $ok;
+}
+/** Variedad: lista [{p, d}] (precio y descripción de cada foto), en el mismo orden que las fotos. */
+function items_of(array $r): array {
+  $a = json_decode((string)($r['items'] ?? ''), true); $o = [];
+  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')];
+  return $o;
+}
 function json_arr(?string $j): array { $a = json_decode((string)$j, true); return is_array($a) ? array_values($a) : []; }
 
 /* ------------------------------------------------------------ notificaciones y bitácora */
@@ -736,7 +753,7 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
     /* eventos: ea = fecha y hora de inicio (AAAA-MM-DD HH:MM, hora de Colombia), et = tipo de evento */
     'ea' => !empty($r['event_at']) ? substr((string)$r['event_at'], 0, 16) : '', 'et' => $r['event_type'] ?? '',
     'd' => $r['description'], 'o' => $s['name'] ?? '', 'uid' => (int)$r['user_id'],
-    'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos, 'docs' => $docs,
+    'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos, 'it' => ($r['category_id'] ?? '') === 'var' ? items_of($r) : [], 'docs' => $docs,
     's' => $r['status'], 'paused' => (bool)$r['paused'], 'sold' => (bool)$r['sold'],
     'vw' => (int)$r['view_count'], 'ch' => (int)$r['chat_count'], 'fv' => (int)$r['fav_count'], 'ts' => ms($r['created_at']),
     'seller' => $s ? ['id' => $s['id'], 'name' => $s['name'], 'uname' => $s['uname'], 'av' => $s['av'], 'vf' => $s['vf']] : null,

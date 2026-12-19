@@ -8,7 +8,8 @@ Funciona desde el navegador y se puede instalar en el celular como una app (PWA)
 
 **Para las personas**
 
-- Anuncios en 10 categorías: Arriendos, Propiedades, Solares, Vehículos, Electro, Celulares, Ropa, Empleos, Servicios y Eventos (con promociones por tiempo limitado).
+- Anuncios en 11 categorías: Arriendos, Propiedades, Solares, Vehículos, Electro, Celulares, Ropa, Empleos, Servicios, Eventos (con promociones por tiempo limitado) y Variedad.
+- Variedad: cada foto (de 4 a 15) es un producto con su propio precio y su descripción. El anuncio sale como «Desde» el precio más bajo.
 - Servicios es para quien quiere mostrar su trabajo o su negocio. Cada publicación admite entre 4 y 15 fotos reales.
 - Búsqueda por texto, categoría, departamento y municipio (DIVIPOLA). Entiende tildes y palabras parecidas.
 - Tipos de cuenta (persona, empresa o usuario limitado) y verificación en dos pasos (2FA) opcional.

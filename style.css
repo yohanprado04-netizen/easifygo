@@ -1783,3 +1783,21 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .pcq{margin:6px 0 10px}
 .cfn{flex:0 0 100%;font-size:13px;color:var(--mut);padding:6px 2px}
 .sugb{margin-top:12px}
+/* ---- Variedad: precio y descripción por foto ---- */
+.vbox{margin:12px 0 0;padding:12px;border-radius:16px;background:var(--card);box-shadow:var(--sh);font-size:14px}
+.vit{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.vbox>small+.vit{border-top:0}
+.vth{position:relative;flex:0 0 64px;width:64px;height:64px;border-radius:12px;overflow:hidden;background:var(--bg);border:0;padding:0;cursor:pointer}
+.vth img{width:100%;height:100%;object-fit:cover;display:block}
+.vth span{position:absolute;left:4px;top:4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:rgba(10,10,10,.78);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+.vfd{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.vfd .in{padding:9px 10px;font-size:13px}
+.vfd textarea.in{resize:vertical;min-height:48px;font-family:inherit}
+.vlist .vrow{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.vlist .bt+.vrow{border-top:0}
+.vlist .vth{flex-basis:76px;width:76px;height:76px}
+.vtx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.vtx .vpr{font-size:16px;color:var(--g)}
+.vtx span{font-size:13px;line-height:1.45;color:var(--tx);overflow-wrap:anywhere}
+.sl2{position:relative}
+.vtag{position:absolute;left:10px;bottom:10px;background:rgba(10,10,10,.82);color:#fff;font-weight:700;font-size:15px;padding:6px 12px;border-radius:99px;box-shadow:0 2px 8px rgba(0,0,0,.3);pointer-events:none}

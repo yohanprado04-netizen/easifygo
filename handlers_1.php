@@ -865,6 +865,9 @@ function listing_fields(array $in, array $u): array {
       q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('evt','Eventos','cal',1,1,10)");
     }
   }
+  if ($c === 'var' && !val('SELECT 1 FROM categories WHERE id = ?', ['var'])) {
+    q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('var','Variedad','grid',1,1,11)");
+  }
   if ($c === '' && $sec === 'srv') $c = 'srv';
   if (!val('SELECT 1 FROM categories WHERE id = ? AND active = 1', [$c])) jerr('Elige una categoría válida');
   if ($sec === '') {
@@ -902,6 +905,22 @@ function listing_fields(array $in, array $u): array {
 /** Fotos por anuncio (todas las categorías): mínimo 4, máximo 15. */
 const LISTING_PHOTO_MIN = 4;
 function listing_photo_max(string $cat): int { return 15; }
+/** Variedad: cada foto lleva su precio y su descripción. Devuelve [{p, d}] en el mismo orden que las fotos recibidas ($in['ph']),
+ *  o [] si la categoría no es Variedad. Si falta el precio o la descripción de alguna foto, se rechaza el anuncio. */
+function listing_items_collect(array $in, string $cat): array {
+  if ($cat !== 'var') return [];
+  if (!items_col()) jerr('El servidor necesita aplicar la actualización 023 de la base de datos (categoría Variedad)', 500);
+  $src = is_array($in['it'] ?? null) ? array_values($in['it']) : [];
+  $out = [];
+  foreach (array_slice($src, 0, 15) as $i => $x) {
+    $x = is_array($x) ? $x : [];
+    $p = (int)($x['p'] ?? 0); $d = trim(mb_substr(trim((string)($x['d'] ?? '')), 0, 300));
+    if ($p <= 0 || $p > 9_000_000_000_000) jerr('Escribe el precio de la foto ' . ($i + 1));
+    if (mb_strlen($d) < 3) jerr('Escribe la descripción de la foto ' . ($i + 1));
+    $out[] = ['p' => $p, 'd' => $d];
+  }
+  return $out;
+}
 /** Eventos y Empresas: fotos libres (0 a 15). Productos y servicios: mínimo 4. */
 function listing_photo_min(string $sec): int { return in_array($sec, ['evt', 'emp'], true) ? 0 : LISTING_PHOTO_MIN; }
 /** Documentos de revisión: tarjeta de propiedad y placa (vehículos), certificado de tradición y libertad (solares).
@@ -936,6 +955,11 @@ function h_listings_create(array $in) {
   if ($u['role'] !== 'admin') rate_limit('pub|' . $u['id'], 20, 60);
   $ph = is_array($in['ph'] ?? null) ? array_slice(array_values($in['ph']), 0, listing_photo_max($f['category_id'])) : [];
   if (count($ph) < listing_photo_min($f['pub_sec'])) jerr('Agrega mínimo ' . listing_photo_min($f['pub_sec']) . ' fotos reales');
+  $items = listing_items_collect($in, $f['category_id']);
+  if ($items) {
+    if (count($items) !== count($ph)) jerr('Cada foto necesita su precio y su descripción');
+    $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;   // Variedad: el precio del anuncio es el más bajo («Desde»), sin promoción general
+  }
   [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, []);
   $paths = []; foreach ($ph as $d) $paths[] = save_image((string)$d, 'listing', (string)$u['id']);
   try {
@@ -944,6 +968,7 @@ function h_listings_create(array $in) {
   } catch (Throwable $e) { rm_files('listing', $paths); rm_files('ldoc', $docF); throw $e; }
   $id = (int)db()->lastInsertId();
   if ($docs) q('UPDATE listings SET docs = ? WHERE id = ?', [json_encode($docs), $id]);
+  if ($items) q('UPDATE listings SET items = ? WHERE id = ?', [json_encode($items, JSON_UNESCAPED_UNICODE), $id]);
   if ($f['category_id'] === 'otros') sug_add((int)$u['id'], $id, s($in, 'sug', 22));
   notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
@@ -954,21 +979,28 @@ function h_listings_update(array $in) {
   if (!$r) jerr('Anuncio no encontrado', 404);
   $f = listing_fields($in, $u); $old = json_arr($r['photos']); $new = []; $fresh = [];
   [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, docs_of($r));
-  foreach (array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, listing_photo_max($f['category_id'])) as $d) {
-    $d = (string)$d;
+  $itemsIn = listing_items_collect($in, $f['category_id']); $items = [];
+  foreach (array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, listing_photo_max($f['category_id'])) as $i => $d) {
+    $d = (string)$d; $n0 = count($new);
     if (str_starts_with($d, 'data:')) { $x = save_image($d, 'listing', (string)$u['id']); $new[] = $x; $fresh[] = $x; }
     else { $rel = rel_of('listing', $d); if (in_array($rel, $old, true)) $new[] = $rel; }   // solo se aceptan fotos que ya eran suyas
+    if ($itemsIn && count($new) > $n0 && isset($itemsIn[$i])) $items[] = $itemsIn[$i];       // el precio y la descripción viajan con su foto
   }
+  if ($itemsIn) {
+    if (count($items) !== count($new)) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Cada foto necesita su precio y su descripción'); }
+    $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;
+  }
+  $oldItems = items_col() ? items_of($r) : []; $itemsChanged = $items !== $oldItems && ($items || $oldItems);
   if (count($new) < listing_photo_min($f['pub_sec'])) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Deja mínimo ' . listing_photo_min($f['pub_sec']) . ' fotos'); }
   $docsChanged = $docs != docs_of($r);
   $oldPrice = (int)$r['price']; $newPrice = (int)$f['price'];
   $oldSec = listing_sec_of($r);
   $changed = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'] || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type'] || $f['barrio'] !== $r['barrio']
-    || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || $new !== $old || $docsChanged;
+    || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || $new !== $old || $docsChanged || $itemsChanged;
   /* Si el anuncio YA estaba aprobado ('ok'), bajar su precio, activar/ajustar/quitar una promoción (sin subir el precio normal aprobado)
    * o reordenar sus fotos ya aprobadas (sin subir fotos nuevas) NO lo oculta ni lo devuelve a revisión. */
   $contentChanged = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type']
-    || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh) || $docsChanged;
+    || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh) || $docsChanged || $itemsChanged;
   $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
   $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
   $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;
@@ -978,6 +1010,7 @@ function h_listings_update(array $in) {
     [$f['title'], $f['category_id'], $f['pub_sec'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
      $toPend ? null : $r['reviewed_by'], $toPend ? null : $r['reviewed_at'], $id]);
   rm_files('listing', array_diff($old, $new));
+  if (items_col() && ($items || $oldItems)) q('UPDATE listings SET items = ? WHERE id = ?', [$items ? json_encode($items, JSON_UNESCAPED_UNICODE) : null, $id]);
   if ($f['category_id'] === 'otros' && s($in, 'sug', 22) !== '') sug_add((int)$u['id'], $id, s($in, 'sug', 22));
   if (docs_col()) { q('UPDATE listings SET docs = ? WHERE id = ?', [$docs ? json_encode($docs) : null, $id]); rm_files('ldoc', array_diff(docs_flat(docs_of($r)), docs_flat($docs))); }
   if ($status === 'ok' && $priceChanged && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));   // oferta nueva sobre un anuncio aprobado

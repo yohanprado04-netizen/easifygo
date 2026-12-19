@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS listings (
   mun VARCHAR(60) NOT NULL DEFAULT 'Quibdó',
   description TEXT NOT NULL,
   photos TEXT NOT NULL,                               -- JSON: rutas relativas dentro de uploads/listing (máx. 4)
+  items TEXT NULL,                                    -- JSON: categoría Variedad, [{p: precio, d: descripción}] en el mismo orden que photos
   docs TEXT NULL,                                     -- JSON: documentos de revisión (storage/ldoc), solo admin y dueño
   status ENUM('pend','ok','rej') NOT NULL DEFAULT 'pend',
   paused TINYINT(1) NOT NULL DEFAULT 0,
@@ -402,7 +403,8 @@ INSERT IGNORE INTO barrios (name) VALUES
 INSERT IGNORE INTO categories (id, name, icon, is_base, sort) VALUES
   ('arr','Arriendos','home',1,1), ('prop','Propiedades','building',1,2), ('sol','Solares','tree',1,3),
   ('veh','Vehículos','car',1,4), ('ele','Electro','fridge',1,5), ('cel','Celulares','phone',1,6),
-  ('rop','Ropa','shirt',1,7), ('emp','Empleos','case',1,8), ('srv','Servicios','wrench',1,9);
+  ('rop','Ropa','shirt',1,7), ('emp','Empleos','case',1,8), ('srv','Servicios','wrench',1,9),
+  ('var','Variedad','grid',1,11);
 
 INSERT IGNORE INTO metrics (k, v) VALUES ('v',0),('g',0),('a',0),('c',0),('f',0),('w',0),('p',0),('r',0),('ao',0),('co',0);
 

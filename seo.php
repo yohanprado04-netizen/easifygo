@@ -18,6 +18,7 @@ const SEO_CATS = [
   'rop'  => ['slug' => 'ropa-y-moda',            'sec' => 'prod', 'name' => 'Ropa',        'h1' => 'Ropa, Calzado y Accesorios',                      'desc' => 'Compra y vende ropa, calzado, bolsos, relojes y moda para hombre, mujer y niños en toda Colombia.'],
   'emp'  => ['slug' => 'empleos',                'sec' => 'srv',  'name' => 'Empleos',     'h1' => 'Ofertas de Empleo y Vacantes de Trabajo',         'desc' => 'Busca ofertas de empleo, trabajo local y vacantes en toda Colombia, o publica gratis tu oferta laboral en Easify Go.'],
   'srv'  => ['slug' => 'servicios',              'sec' => 'srv',  'name' => 'Servicios',   'h1' => 'Servicios Profesionales, Técnicos y Negocios',    'desc' => 'Directorio de servicios profesionales, técnicos a domicilio, reparaciones, transporte, asesorías y negocios en Colombia.'],
+  'var'  => ['slug' => 'variedad',               'sec' => 'prod', 'name' => 'Variedad',    'h1' => 'Variedad de Productos a Buen Precio',             'desc' => 'Publicaciones con varios productos, cada uno con su foto, su precio y su descripción. Compra y vende de todo un poco en toda Colombia.'],
   'evt'  => ['slug' => 'eventos',                'sec' => 'evt',  'name' => 'Eventos',     'h1' => 'Eventos, Conciertos, Ferias y Talleres',          'desc' => 'Agenda de eventos, conciertos, ferias comerciales, actividades culturales, deportivas y talleres en toda Colombia.'],
 ];
 
