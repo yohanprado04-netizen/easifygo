@@ -311,7 +311,7 @@ html{touch-action:manipulation;-webkit-text-size-adjust:100%}
 .cr{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
 .cr time{font-size:10.5px;color:var(--mut)}
 .ph{display:flex;gap:10px;align-items:center;background:none;border:0;text-align:left;color:inherit;padding:0;flex:1;min-width:0;cursor:pointer}
-.ph .nm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ph .nm{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;min-width:0}
 .ph b{font-size:14px}
 .st{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;color:var(--g);font-weight:700}
 .st small{color:var(--mut);font-weight:500}
@@ -1704,9 +1704,7 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .pnm b{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pvf{display:inline-flex;flex:none}
 .pinf small{font-size:13px;color:var(--mut);margin-top:2px}.pinf small+small{margin-top:0}
-.chf{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--card)}
-.chf small{flex:1;min-width:0;font-size:13px;color:var(--mut)}
-.chf .fwm,.box.seller .fwm{min-height:40px;padding:0 14px}
+.box.seller .fwm{min-height:40px;padding:0 14px}
 /* Perfil según el boceto: tarjeta clara con portada, estadísticas y acciones (el perfil de administrador conserva su diseño) */
 .pvh.hc.pf{background:var(--card);color:var(--tx);text-align:left;padding:0 16px 16px;border-bottom:1px solid var(--line)}
 .pvh.hc.pf .pvcov{margin:0 -16px}
@@ -1727,3 +1725,37 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .pfi.on{border-color:var(--g);color:var(--g)}
 .pfb:focus-visible,.pfi:focus-visible{outline:3px solid #ffd54a;outline-offset:2px}
 .pft{margin-top:18px}
+/* Cabecera del chat: nombre en una sola línea con la insignia al lado; tocarla lleva al perfil */
+.ph .phi{flex:1;min-width:0}
+.ph .nm b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph .vfs,.ph .admb{flex:none;margin-left:0;pointer-events:none}
+.ph .phs{display:flex;align-items:center;gap:4px;margin-top:2px;white-space:nowrap;overflow:hidden}
+.ph .phs .st{flex:none}
+.ph .phs span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ph:focus-visible{outline:3px solid #ffd54a;outline-offset:2px;border-radius:10px}
+/* Perfil: el encabezado nunca se encoge (antes se aplastaba y escondía nombre, estadísticas y botones) */
+.pvh,.pvc{flex:none}
+.pvh.hc.pf .pvcov{width:calc(100% + 32px);max-width:none}
+.pvh.hc.pf .pvm:empty{display:none}
+.pvh.hc.pf h1{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;line-height:1.2}
+.pvh.hc.pf h1 .vfs,.pvh.hc.pf h1 .admb{margin-left:0}
+.pvh.hc.pf .pvl{margin-top:6px}
+.pvh.hc.pf .pfs{margin-top:16px}
+.pvh.hc.pf .pfa{margin-top:12px}
+.pvc{padding-top:18px}
+.pvact{margin:0 0 14px}
+
+/* Perfil más compacto: sin recortes abajo y sin movimiento extra; solo se desliza lo que no cabe */
+.pvh.hc.pf{overflow:visible;flex-shrink:0;padding-bottom:14px}
+.pvh.hc.pf .pfs{margin-top:12px}
+.pvh.hc.pf .pfs>div{padding:8px 4px}
+.pvh.hc.pf .pfa{margin-top:10px}
+.pvh.hc.pf .pfb,.pvh.hc.pf .pfi{height:44px;min-height:44px}
+.pvh.hc.pf .pfi{width:44px}
+.pvh.hc.pf .pvl{margin-top:4px}
+.pvc{padding:12px 16px 20px}
+.pvc>h2,.pvc h2{margin:14px 0 8px!important;font-size:17px}
+.pvc .box{margin:8px 0}
+.pvc .empty{padding:20px}
+.pvact{margin:0 0 6px}
+#ov .sheet:has(>.pvh){overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
