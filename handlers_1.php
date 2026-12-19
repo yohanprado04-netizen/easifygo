@@ -833,6 +833,8 @@ function listing_fields(array $in, array $u): array {
 /** Fotos por anuncio (todas las categorías): mínimo 4, máximo 15. */
 const LISTING_PHOTO_MIN = 4;
 function listing_photo_max(string $cat): int { return 15; }
+/** Eventos y Empresas: fotos libres (0 a 15). Productos y servicios: mínimo 4. */
+function listing_photo_min(string $sec): int { return in_array($sec, ['evt', 'emp'], true) ? 0 : LISTING_PHOTO_MIN; }
 /** Documentos de revisión: tarjeta de propiedad y placa (vehículos), certificado de tradición y libertad (solares).
  *  Devuelve [documentos por clave, archivos nuevos guardados]. Nada se guarda si falta un documento obligatorio. */
 function listing_docs_collect(array $in, string $cat, array $u, array $old): array {
@@ -864,17 +866,16 @@ function h_listings_create(array $in) {
   $u = need_seller(); $f = listing_fields($in, $u);
   if ($u['role'] !== 'admin') rate_limit('pub|' . $u['id'], 20, 60);
   $ph = is_array($in['ph'] ?? null) ? array_slice(array_values($in['ph']), 0, listing_photo_max($f['category_id'])) : [];
-  if (count($ph) < LISTING_PHOTO_MIN) jerr('Agrega mínimo ' . LISTING_PHOTO_MIN . ' fotos reales');
+  if (count($ph) < listing_photo_min($f['pub_sec'])) jerr('Agrega mínimo ' . listing_photo_min($f['pub_sec']) . ' fotos reales');
   [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, []);
   $paths = []; foreach ($ph as $d) $paths[] = save_image((string)$d, 'listing', (string)$u['id']);
   try {
     q("INSERT INTO listings (user_id, category_id, pub_sec, title, price, promo_price, promo_until, event_at, event_type, barrio, mun, mun_code, description, photos, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      [$u['id'], $f['category_id'], $f['pub_sec'], $f['title'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($paths), ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv') ? 'ok' : 'pend']);   // Servicios se publica sin revisión; el resto pasa por el administrador
+      [$u['id'], $f['category_id'], $f['pub_sec'], $f['title'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($paths), 'pend']);   // todo anuncio (productos, servicios, empresas y eventos) pasa por la revisión del administrador
   } catch (Throwable $e) { rm_files('listing', $paths); rm_files('ldoc', $docF); throw $e; }
   $id = (int)db()->lastInsertId();
   if ($docs) q('UPDATE listings SET docs = ? WHERE id = ?', [json_encode($docs), $id]);
-  if (!($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv')) notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
-  if ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv' && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));
+  notify_admins('Nuevo anuncio por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
 function h_listings_update(array $in) {
@@ -888,7 +889,7 @@ function h_listings_update(array $in) {
     if (str_starts_with($d, 'data:')) { $x = save_image($d, 'listing', (string)$u['id']); $new[] = $x; $fresh[] = $x; }
     else { $rel = rel_of('listing', $d); if (in_array($rel, $old, true)) $new[] = $rel; }   // solo se aceptan fotos que ya eran suyas
   }
-  if (count($new) < LISTING_PHOTO_MIN) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Deja mínimo ' . LISTING_PHOTO_MIN . ' fotos'); }
+  if (count($new) < listing_photo_min($f['pub_sec'])) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Deja mínimo ' . listing_photo_min($f['pub_sec']) . ' fotos'); }
   $docsChanged = $docs != docs_of($r);
   $oldPrice = (int)$r['price']; $newPrice = (int)$f['price'];
   $oldSec = listing_sec_of($r);
@@ -901,7 +902,7 @@ function h_listings_update(array $in) {
   $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
   $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
   $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;
-  $status = ($f['pub_sec'] === 'srv' && $f['category_id'] === 'srv' && $r['status'] !== 'rej') ? 'ok' : (!$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend'));
+  $status = !$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend');
   $toPend = $changed && $status === 'pend';
   q('UPDATE listings SET title=?, category_id=?, pub_sec=?, price=?, promo_price=?, promo_until=?, event_at=?, event_type=?, barrio=?, mun=?, mun_code=?, description=?, photos=?, status=?, paused=?, reviewed_by=?, reviewed_at=? WHERE id=?',
     [$f['title'], $f['category_id'], $f['pub_sec'], $f['price'], $f['promo_price'], $f['promo_until'], $f['event_at'], $f['event_type'], $f['barrio'], $f['mun'], $f['mun_code'], $f['description'], json_encode($new), $status, $toPend ? 0 : $r['paused'],
