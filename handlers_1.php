@@ -629,7 +629,18 @@ function h_accounts_decide(array $in) {
   if ($u['role'] === 'admin') jerr('Las cuentas de administrador no pasan por revisión');
   if ($u['acc_status'] === $st) return true;
   q('UPDATE users SET acc_status = ?, acc_why = ?, acc_by = ?, acc_at = ? WHERE id = ?', [$st, $st === 'ok' ? null : $why, $a['id'], now(), $u['id']]);
-  if ($st === 'ok') notify((int)$u['id'], '¡Cuenta aprobada!', $u['acc_type'] === 'limitado' ? 'Ya puedes escribir a los vendedores y guardar tus favoritos.' : 'Ya puedes publicar y conversar en Easify Go.', ['tab' => 'profile']);
+  // Una empresa aprobada queda verificada de una vez (si tenía fotos de verificación pendientes, se cierran y se borran).
+  $emp = $st === 'ok' && $u['acc_type'] === 'empresa';
+  if ($emp && $u['vf'] !== 'ok') {
+    $pr = row("SELECT * FROM verification_requests WHERE user_id = ? AND status = 'pend'", [$u['id']]);
+    if ($pr) {
+      q("UPDATE verification_requests SET status = 'ok', reason = NULL, reviewed_by = ?, reviewed_at = ?, doc_path = NULL, selfie_path = NULL WHERE id = ?", [$a['id'], now(), $pr['id']]);
+      rm_file('vf', $pr['doc_path']); rm_file('vf', $pr['selfie_path']);
+    }
+    q("UPDATE users SET vf = 'ok', vf_why = NULL WHERE id = ?", [$u['id']]);
+    log_act('vf', 'Verificó a ' . $u['name'] . ' (empresa aprobada)');
+  }
+  if ($st === 'ok') notify((int)$u['id'], $emp ? '¡Empresa aprobada y verificada!' : '¡Cuenta aprobada!', $emp ? 'Ya puedes publicar y conversar en Easify Go, y tus anuncios muestran la insignia de verificado.' : ($u['acc_type'] === 'limitado' ? 'Ya puedes escribir a los vendedores y guardar tus favoritos.' : 'Ya puedes publicar y conversar en Easify Go.'), ['tab' => 'profile']);
   else notify((int)$u['id'], 'Cuenta no aprobada', $why . '. Corrige tus datos en tu perfil y envíala otra vez.', ['tab' => 'profile']);
   log_act($st === 'ok' ? 'aok' : 'arej', ($st === 'ok' ? 'Aprobó la cuenta de ' : 'Rechazó la cuenta de ') . $u['name']);
   return true;
