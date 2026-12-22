@@ -180,7 +180,7 @@
     m.appendChild(el);
   }
   const render0 = window.render;
-  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); run(productos); run(domiciliarios); return r; };
+  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); run(bandeja); run(productos); run(domiciliarios); return r; };
   tabs(); run(menu); run(productos); run(domiciliarios);
 
   // Lo que publican los negocios en su catálogo sale en Inicio, igual para todos.
@@ -213,9 +213,9 @@
   async function shops() {
     box && (box.oninput = null);
     const list = await DB.call('dl.shops');
-    show('Negocios', (S.me ? '<button class="btn b4" data-mine>Mis pedidos</button>' : '') + err + (list.map(b => `<div class="box" data-biz="${b.id}" tabindex="0" role="button" style="cursor:pointer">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:10px">` : ''}<b>${e(b.name)}</b><br>${e(b.town)} · ${b.open ? 'Abierto' : 'Cerrado'}</div>`).join('') || '<p>Todavía no hay negocios con catálogo.</p>'));
+    show('Negocios', (S.me ? '<button class="btn b4" data-mine>Mis pedidos</button>' : '') + err + (list.map(b => `<div class="box" data-biz="${b.id}" tabindex="0" role="button" style="cursor:pointer">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;height:160px;object-fit:cover;border-radius:10px">` : '<div style="height:160px;border-radius:10px;background:var(--gt)"></div>'}<b style="display:block;margin-top:8px">${e(b.name)}</b><small>${e(b.town || '')}${b.open ? ' · Abierto' : ''}</small></div>`).join('') || '<p>Todavía no hay negocios con catálogo.</p>'));
     box.querySelector('[data-mine]')?.addEventListener('click', safe(orders));
-    box.querySelectorAll('[data-biz]').forEach(d => d.onclick = safe(async () => { const m = await DB.call('dl.menu', { biz: +d.dataset.biz }); if (!m) throw new Error('Este negocio ya no recibe pedidos'); cart(m); }));
+    box.querySelectorAll('[data-biz]').forEach(d => d.onclick = () => { box.close(); pv(String(d.dataset.biz)); });
   }
   async function catalog() {
     const { allowed, items } = await DB.call('dl.config', {});
@@ -263,6 +263,8 @@
       if (!at || at.querySelector('[data-dl]')) continue;
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.dl = '1'; b.className = cls; b.onclick = open;
+      if (role === 'biz') at.querySelector(`[onclick="go('favs')"]`)?.remove();
+      if (role === 'biz' && cls === 'nb') { barraNegocio(at); continue; }
       b.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>' + label + '</span>' : label;
       cls === 'nb' ? at.appendChild(b) : at.prepend(b);
       if (role === 'biz') {
@@ -272,6 +274,76 @@
         cls === 'nb' ? at.appendChild(c) : b.after(c);
       }
     }
+  }
+
+  // Barra del celular del negocio: Inicio, Publicar, Catálogo, Mensajes, Mi perfil.
+  function barraNegocio(at) {
+    const q = t => at.querySelector(`[onclick="go('${t}')"]`);
+    const c = document.createElement('button');
+    c.type = 'button'; c.dataset.dl = '1'; c.className = 'nb'; c.onclick = () => run(catalog);
+    c.innerHTML = ic('grid', 22) + '<span>Catálogo</span>';
+    q('pub')?.after(c);
+  }
+
+  // Perfil del negocio: muestra su catálogo y permite pedir.
+  const pvR0 = window.pvR;
+  window.pvR = function (id) { const r = pvR0.apply(this, arguments); run(() => catalogoPerfil(id)); return r; };
+  async function catalogoPerfil(id) {
+    const c = await DB.call('dl.profile', { biz: +id });
+    const at = document.querySelector('#ov .pvc');
+    if (!c || !c.items.length || S.pvId !== id || !at || at.querySelector('[data-catp]')) return;
+    const el = document.createElement('div'); el.dataset.catp = '1';
+    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + c.items.map(p => `<div class="box">${p.photo ? `<img src="${e(p.photo)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;vertical-align:middle"> ` : ''}<b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small></div>`).join('')
+      + (S.me && String(S.me.id) === id ? '' : c.orders ? '<button class="btn b3" data-pedir-neg>Hacer pedido</button>' : '<p>Este negocio aún no recibe pedidos.</p>');
+    el.querySelector('[data-pedir-neg]')?.addEventListener('click', () => run(async () => {
+      if (!S.me) return needAcc();
+      const m = await DB.call('dl.menu', { biz: +id });
+      if (!m) throw new Error('Este negocio ya no recibe pedidos');
+      ov(); cart(m);
+    }));
+    at.prepend(el);
+  }
+
+  // Los pedidos llegan a Mensajes: pestañas Pedidos / Chats y el historial.
+  let vista = 'pedidos';
+  async function bandeja() {
+    const m = document.querySelector('#m');
+    if (!S.me || S.tab !== 'chat' || S.th) return;
+    if (roleFor !== S.me.id) await menu();
+    if (await rolePending !== 'biz' || S.tab !== 'chat' || S.th || m.querySelector('[data-bandeja]')) return;
+    const el = document.createElement('section'); el.dataset.bandeja = '1';
+    m.prepend(el);
+    await pintar(el);
+  }
+  async function pintar(el) {
+    const chats = el.parentNode.querySelector(':scope > .wrap');
+    if (chats) chats.style.display = vista === 'chats' ? '' : 'none';
+    el.style.cssText = 'padding:12px 16px' + (vista === 'chats' ? '' : ';flex:1;min-height:0;overflow:auto');
+    const btn = (v, t) => `<button class="btn${vista === v ? '' : ' b4'}" data-v="${v}">${t}</button> `;
+    const items = o => o.items.map(i => i.qty + '× ' + e(i.title)).join(', ');
+    let html = btn('pedidos', 'Pedidos') + btn('chats', 'Chats') + btn('historial', 'Historial');
+    const v0 = vista;
+    if (v0 === 'pedidos') {
+      const list = (await DB.call('dl.list')).filter(o => !o.mine && NEXT[o.status]);
+      html += list.map(o => `<div class="box"><b>Pedido #${o.id} de ${e(o.who)}</b> · ${e(o.status)}<br>${items(o)}<br>Entrega: ${e(o.barrio)} · ${e(o.ref)}<br>Total: <b>${$(o.sub + o.fee)}</b><br>`
+        + NEXT[o.status].map(s => `<button class="btn${s === 'rechazado' || s === 'cancelado' ? ' b4' : ''}" data-s="${s}" data-id="${o.id}">${LABEL[s]}</button> `).join('') + '</div>').join('') || '<p>No hay pedidos por atender.</p>';
+      if (!(await DB.call('dl.config', {})).cfg.active) html += '<div class="box">Para recibir pedidos activa «Hago domicilios» y agrega tus barrios.<br><button class="btn" data-cfg>Activar domicilios</button></div>';
+      html += '<p><button class="btn b4" data-mas>Opciones de mi negocio</button></p>';
+    }
+    if (v0 === 'historial') {
+      const h = await DB.call('dl.history');
+      html += `<div class="box">Total ganado (pedidos entregados)<h2>${$(h.total)}</h2></div>` + (h.orders.map(o => `<div class="box"><b>Pedido #${o.id}</b> · ${e(o.status)}<br>Cliente: ${e(o.who)}<br>${items(o)}<br>Entrega: ${e(o.barrio)} · ${e(o.ref)}<br>Fecha: ${e(o.date)}<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b><br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b></div>`).join('') || '<p>Aún no has confirmado pedidos.</p>');
+    }
+    if (v0 !== vista) return;
+    el.innerHTML = html;
+    el.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { vista = b.dataset.v; run(() => pintar(el)); });
+    el.querySelectorAll('[data-s]').forEach(b => b.onclick = () => run(async () => {
+      let reason = '';
+      if (/rechazado|cancelado/.test(b.dataset.s)) { reason = prompt('Motivo'); if (reason === null) return; }
+      await DB.call('dl.status', { id: +b.dataset.id, status: b.dataset.s, reason }); await pintar(el);
+    }));
+    el.querySelector('[data-mas]')?.addEventListener('click', () => run(orders));
+    el.querySelector('[data-cfg]')?.addEventListener('click', () => run(() => config()));
   }
 
   const route0 = window.nfRoute;

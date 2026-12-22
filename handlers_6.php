@@ -43,12 +43,18 @@ function h_dl_feed(array $in) {
 /** Sección «Negocios»: los que hacen domicilios, primero los de mi municipio. */
 function h_dl_shops(array $in) {
   $u = me(); $out = [];
-  foreach (rows("SELECT u.*, d.nom_mpio town FROM delivery_settings s JOIN users u ON u.id = s.user_id LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE s.active = 1 ORDER BY (u.mun_code = ?) DESC, u.name", [$u['mun_code'] ?? '']) as $b) {
+  foreach (rows("SELECT u.*, d.nom_mpio town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id IN (SELECT biz_id FROM catalog_items) ORDER BY (u.mun_code = ?) DESC, u.name", [$u['mun_code'] ?? '']) as $b) {
     if (!dl_biz_ok($b)) continue;
-    $items = dl_products((int)$b['id']);
-    if ($items) $out[] = ['id'=>(int)$b['id'], 'name'=>$b['name'], 'town'=>$b['town'], 'open'=>dl_open(dl_cfg((int)$b['id'])), 'photo'=>current(array_filter(array_column($items, 'photo'))) ?: ''];
+    $items = dl_products((int)$b['id']); $c = dl_cfg((int)$b['id']);
+    $out[] = ['id'=>(int)$b['id'], 'name'=>$b['name'], 'town'=>$b['town'], 'open'=>$c['active'] && dl_open($c), 'photo'=>current(array_filter(array_column($items, 'photo'))) ?: ''];
   }
   return $out;
+}
+/** Catálogo que se muestra en el perfil del negocio. */
+function h_dl_profile(array $in) {
+  $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['biz'] ?? 0)]);
+  if (!$u || !dl_biz_ok($u)) return null;
+  return ['orders'=>dl_cfg((int)$u['id'])['active'], 'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
 }
 function h_dl_role(array $in) {
   $u = need_user(); $c = dl_courier((int)$u['id']);
@@ -145,6 +151,14 @@ function h_dl_list(array $in) {
         ? ((int)$o['buyer_id'] === $me ? dl_codes((int)$o['id'])['delivery'] : ($o['status'] === 'asignado' ? dl_codes((int)$o['id'])['pickup'] : '')) : '',
       'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])],
     rows('SELECT o.*, b.name bname, c.name cname FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id WHERE o.buyer_id = ? OR o.biz_id = ? ORDER BY o.id DESC LIMIT 40', [$me, $me]));
+}
+/** Historial del negocio: pedidos confirmados, repartidor y total ganado (solo entregados, sin domicilio). */
+function h_dl_history(array $in) {
+  $u = need_user(); $me = (int)$u['id'];
+  $list = rows("SELECT o.*, c.name cname, r.name rname FROM orders o JOIN users c ON c.id = o.buyer_id LEFT JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN users r ON r.id = oc.courier_id WHERE o.biz_id = ? AND o.status NOT IN ('creado', 'rechazado', 'cancelado') ORDER BY o.id DESC LIMIT 100", [$me]);
+  return ['total'=>(int)val("SELECT COALESCE(SUM(subtotal), 0) FROM orders WHERE biz_id = ? AND status = 'entregado'", [$me]),
+    'orders'=>array_map(fn($o) => ['id'=>(int)$o['id'], 'status'=>$o['status'], 'who'=>$o['cname'], 'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'date'=>$o['created_at'],
+      'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'courier'=>$o['rname'], 'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])], $list)];
 }
 function h_dl_status(array $in) {
   $u = need_user(); $id = (int)($in['id'] ?? 0); $to = s($in, 'status', 12); $why = s($in, 'reason', 160);
