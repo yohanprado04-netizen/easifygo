@@ -80,7 +80,9 @@ require_once __DIR__ . '/handlers_2.php';
 require_once __DIR__ . '/handlers_3.php';
 require_once __DIR__ . '/handlers_4.php';
 require_once __DIR__ . '/handlers_5.php';
+require_once __DIR__ . '/handlers_6.php';
 ensure_fase0_schema();
+if (str_starts_with($a, 'dl.')) ensure_fase1_schema();
 
 $fn = 'h_' . str_replace('.', '_', $a);
 if (!function_exists($fn)) jerr('Acción no encontrada', 404);

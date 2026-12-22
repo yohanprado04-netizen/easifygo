@@ -2,7 +2,7 @@
 /* La app lo registra como sw.js?v=<versión>: cada versión nueva usa su propia caché y borra la anterior */
 const VER = new URL(self.location.href).searchParams.get('v') || '0';
 const V = 'eg-' + VER;
-const SHELL = ['./', 'style.css?v=' + VER, 'app.js?v=' + VER, 'db.js?v=' + VER, 'store.js?v=' + VER, 'fase0.js?v=' + VER, 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'logo-gold.png?v=3', 'fotos/demo-0.jpg?v=1', 'fotos/demo-1.jpg?v=1', 'fotos/demo-2.jpg?v=1', 'fotos/demo-3.jpg?v=1', 'fotos/demo-4.jpg?v=1', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
+const SHELL = ['./', 'style.css?v=' + VER, 'app.js?v=' + VER, 'db.js?v=' + VER, 'store.js?v=' + VER, 'fase0.js?v=' + VER, 'fase1.js?v=' + VER, 'fonts/inter-latin-wght-normal.woff2', 'manifest.webmanifest', 'logo.png?v=3', 'logo-gold.png?v=3', 'fotos/demo-0.jpg?v=1', 'fotos/demo-1.jpg?v=1', 'fotos/demo-2.jpg?v=1', 'fotos/demo-3.jpg?v=1', 'fotos/demo-4.jpg?v=1', 'favicon.png?v=3', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'badge-96.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(

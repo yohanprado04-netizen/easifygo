@@ -1,0 +1,266 @@
+<?php
+declare(strict_types=1);
+defined('CM_API') or exit;
+/* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
+function ensure_fase1_schema(): void {
+  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
+}
+function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
+function dl_cfg(int $id): array {
+  $c = row('SELECT * FROM delivery_settings WHERE user_id = ?', [$id]) ?? ['active'=>0,'open_now'=>1,'open_time'=>'08:00','close_time'=>'20:00','min_order'=>0,'zones'=>'[]','off_items'=>'[]'];
+  return ['active'=>(bool)$c['active'], 'openNow'=>(bool)$c['open_now'], 'from'=>$c['open_time'], 'to'=>$c['close_time'], 'min'=>(int)$c['min_order'],
+    'zones'=>json_decode($c['zones'], true) ?: [], 'off'=>json_decode($c['off_items'], true) ?: []];
+}
+function dl_open(array $c): bool {
+  $n = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('H:i');
+  return $c['openNow'] && ($c['from'] <= $c['to'] ? $n >= $c['from'] && $n < $c['to'] : $n >= $c['from'] || $n < $c['to']);
+}
+function dl_products(int $id): array {
+  $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
+  return array_map(fn($l) => ['id'=>(int)$l['id'], 'title'=>$l['title'],
+      'price'=>(int)($l['promo_price'] > 0 && $l['promo_price'] < $l['price'] && $l['promo_until'] >= $hoy ? $l['promo_price'] : $l['price'])],
+    rows("SELECT id, title, price, promo_price, promo_until FROM listings WHERE user_id = ? AND status = 'ok' AND pub_sec = 'prod' AND price > 0 ORDER BY title", [$id]));
+}
+function h_dl_menu(array $in) {
+  $u = row("SELECT u.* FROM users u JOIN listings l ON l.user_id = u.id WHERE l.id = ? AND l.status = 'ok'", [(int)($in['listing'] ?? 0)]);
+  if (!$u || !dl_biz_ok($u)) return null;
+  $c = dl_cfg((int)$u['id']);
+  if (!$c['active']) return null;
+  return ['biz'=>(int)$u['id'], 'name'=>$u['name'], 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
+    'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => !in_array($p['id'], $c['off'])))];
+}
+function dl_zones($list): array {
+  $zones = [];
+  foreach (array_slice((array)$list, 0, 80) as $z) {
+    $n = s((array)$z, 'name', 80); $f = (int)($z['fee'] ?? -1);
+    if ($n !== '' && $f >= 0 && $f <= 100000) $zones[] = ['name'=>$n, 'fee'=>$f];
+  }
+  return $zones;
+}
+function dl_base(string $mun): array { return array_map(fn($r) => ['name'=>$r['name'], 'fee'=>(int)$r['fee']], rows('SELECT name, fee FROM delivery_mun_fees WHERE mun_code = ? ORDER BY name', [$mun])); }
+function h_dl_baseSave(array $in) {
+  need_admin(); $z = dl_zones($in['zones'] ?? []); $mun = s($in, 'mun', 5);
+  if (!val('SELECT 1 FROM divipola WHERE cod_mpio = ?', [$mun])) jerr('Elige el municipio');
+  db()->beginTransaction(); q('DELETE FROM delivery_mun_fees WHERE mun_code = ?', [$mun]);
+  foreach ($z as $x) q('REPLACE INTO delivery_mun_fees VALUES (?,?,?)', [$mun, $x['name'], $x['fee']]);
+  db()->commit(); return true;
+}
+function h_dl_config(array $in) {
+  $u = need_user();
+  return ['allowed'=>dl_biz_ok($u), 'base'=>dl_base($u['role'] === 'admin' ? s($in, 'mun', 5) : (string)($u['mun_code'] ?? '')),
+    'muns'=>$u['role'] === 'admin' ? rows("SELECT cod_mpio id, nom_mpio name FROM divipola WHERE cod_dpto = '27' ORDER BY nom_mpio") : [], 'cfg'=>dl_cfg((int)$u['id']), 'items'=>dl_products((int)$u['id'])];
+}
+function h_dl_save(array $in) {
+  $u = need_active();
+  if (!dl_biz_ok($u)) jerr('Solo los negocios verificados pueden hacer domicilios', 403);
+  $zones = dl_zones($in['zones'] ?? []);
+  $from = s($in, 'from', 5); $to = s($in, 'to', 5);
+  foreach ([$from, $to] as $t) if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t)) jerr('Horario no válido');
+  if (!empty($in['active']) && !$zones) jerr('Agrega al menos un barrio con su tarifa');
+  q('REPLACE INTO delivery_settings VALUES (?,?,?,?,?,?,?,?)', [$u['id'], (int)!empty($in['active']), (int)!empty($in['openNow']), $from, $to,
+    max(0, min(1000000, (int)($in['min'] ?? 0))), json_encode($zones, JSON_UNESCAPED_UNICODE), json_encode(array_map('intval', (array)($in['off'] ?? [])))]);
+  return h_dl_config([]);
+}
+function h_dl_order(array $in) {
+  $u = need_active();
+  if ($u['blocked']) jerr('Tu cuenta está bloqueada', 403);
+  $m = h_dl_menu($in);
+  if (!$m) jerr('Este negocio no recibe pedidos', 404);
+  if ($m['biz'] === (int)$u['id']) jerr('No puedes pedirte a ti mismo');
+  if (!$m['open']) jerr('El negocio está cerrado');
+  $zone = current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80)));
+  if (!$zone) jerr('Elige tu barrio');
+  $ref = s($in, 'ref', 160);
+  if (mb_strlen($ref) < 4) jerr('Escribe una referencia para encontrarte');
+  $sel = []; $sub = 0;
+  foreach ($m['items'] as $p) {
+    $n = min(20, max(0, (int)($in['qty'][$p['id']] ?? 0)));
+    if ($n) { $sel[] = [$p, $n]; $sub += $p['price'] * $n; }
+  }
+  if (!$sel) jerr('Agrega al menos un producto');
+  if ($sub > DL_CAP) jerr('El pedido no puede pasar de $150.000 en productos');
+  if ($sub < $m['min']) jerr('El pedido mínimo es $' . number_format($m['min'], 0, ',', '.'));
+  $pay = (int)($in['payWith'] ?? 0);
+  if ($pay < $sub + $zone['fee'] || $pay > 5000000) jerr('Indica con cuánto pagas (mínimo el total)');
+  rate_limit('order|' . $u['id'], 5, 60);
+  $lat = is_numeric($in['lat'] ?? null) && abs((float)$in['lat']) <= 90 ? (float)$in['lat'] : null;
+  $lng = is_numeric($in['lng'] ?? null) && abs((float)$in['lng']) <= 180 ? (float)$in['lng'] : null;
+  db()->beginTransaction();
+  q('INSERT INTO orders (buyer_id,biz_id,barrio,ref,lat,lng,subtotal,fee,pay_with,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)', [$u['id'], $m['biz'], $zone['name'], $ref, $lat, $lng, $sub, $zone['fee'], $pay, now()]);
+  $id = (int)db()->lastInsertId();
+  foreach ($sel as [$p, $n]) q('INSERT INTO order_items VALUES (?,?,?,?,?)', [$id, $p['id'], $p['title'], $p['price'], $n]);
+  q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'creado', $u['id'], now()]);
+  db()->commit();
+  notify($m['biz'], "Nuevo pedido #$id", $u['name'] . ' · ' . $zone['name'], ['tab'=>'profile', 'dl'=>$id]);
+  return ['id'=>$id];
+}
+function h_dl_list(array $in) {
+  $u = need_user(); $me = (int)$u['id'];
+  return array_map(fn($o) => ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
+      'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
+      'code'=>in_array($o['status'], ['asignado', 'recogido', 'en camino'], true)   // el negocio ve el de recogida; el cliente, el de entrega
+        ? ((int)$o['buyer_id'] === $me ? dl_codes((int)$o['id'])['delivery'] : ($o['status'] === 'asignado' ? dl_codes((int)$o['id'])['pickup'] : '')) : '',
+      'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])],
+    rows('SELECT o.*, b.name bname, c.name cname FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id WHERE o.buyer_id = ? OR o.biz_id = ? ORDER BY o.id DESC LIMIT 40', [$me, $me]));
+}
+function h_dl_status(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0); $to = s($in, 'status', 12); $why = s($in, 'reason', 160);
+  $o = row('SELECT * FROM orders WHERE id = ?', [$id]);
+  $biz = $o && (int)$o['biz_id'] === (int)$u['id'];
+  if (!$o || (!$biz && (int)$o['buyer_id'] !== (int)$u['id'])) jerr('Pedido no encontrado', 404);
+  $next = $biz ? ['creado'=>['aceptado','rechazado'], 'aceptado'=>['preparando','cancelado'], 'preparando'=>['listo','cancelado']] : ['creado'=>['cancelado']];
+  if (!in_array($to, $next[$o['status']] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  if (in_array($to, ['rechazado','cancelado'], true) && $biz && $why === '') jerr('Escribe el motivo');
+  if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) jerr('El pedido ya cambió', 409);
+  q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $u['id'], now()]);
+  if ($to === 'listo') foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
+    notify((int)$c['user_id'], "Pedido #$id listo para recoger", $u['name'] . ' · ' . $o['barrio'], ['tab'=>'profile', 'dl'=>$id, 'rep'=>1]);
+  notify((int)($biz ? $o['buyer_id'] : $o['biz_id']), "Pedido #$id: $to", $why, ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
+
+
+/* ---------- Fase 2: repartidores. «Cerca» = mismo municipio del negocio. ---------- */
+function dl_courier(int $id): ?array { return row('SELECT * FROM couriers WHERE user_id = ?', [$id]); }
+function dl_ready_courier(array $u): array {
+  $c = dl_courier((int)$u['id']);
+  if (!$c || $c['status'] !== 'ok' || !$c['active'] || $u['blocked']) jerr('Debes ser un repartidor aprobado y estar Activo', 403);
+  return $c;
+}
+function h_dl_courier(array $in) {
+  $u = need_user(); $me = (int)$u['id']; $c = dl_courier($me);
+  $sel = 'SELECT o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
+  $free = $c && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
+    ? rows("$sel WHERE o.status = 'listo' AND b.mun_code = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$u['mun_code'], $me, $me]) : [];
+  // Antes de aceptar no se muestran los datos del cliente.
+  $free = array_map(fn($o) => array_diff_key($o, ['ref'=>1, 'lat'=>1, 'lng'=>1, 'client'=>1]), $free);
+  return ['status'=>$c['status'] ?? '', 'why'=>$c['why'] ?? '', 'active'=>!empty($c['active']), 'free'=>$free,
+    'mine'=>rows("$sel JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? ORDER BY o.id DESC LIMIT 30", [$me])];
+}
+function h_dl_apply(array $in) {
+  $u = need_active(); $id = (int)$u['id']; $c = dl_courier($id);
+  if ($c && $c['status'] !== 'rej') jerr('Ya enviaste tu registro');
+  if (empty($u['mun_code'])) jerr('Primero elige tu municipio en tu perfil');
+  $d = [];
+  foreach (['name'=>80, 'doc'=>20, 'phone'=>20, 'barrio'=>80, 'refName'=>80, 'refPhone'=>20] as $k => $n) { $d[$k] = s($in, $k, $n); if (mb_strlen($d[$k]) < 3) jerr('Completa todos los campos'); }
+  $veh = s($in, 'vehicle', 10); $plate = strtoupper(s($in, 'plate', 10));
+  if (!in_array($veh, ['moto', 'bicicleta', 'a pie'], true)) jerr('Elige cómo repartes');
+  if ($veh === 'moto' && strlen($plate) < 5) jerr('Escribe la placa');
+  if (val('SELECT 1 FROM couriers WHERE user_id <> ? AND (doc = ? OR phone = ?)', [$id, $d['doc'], $d['phone']])) jerr('Esa cédula o teléfono ya está en otra cuenta');
+  $need = ['cedula', 'selfie']; if ($veh !== 'a pie') $need[] = 'vehiculo';
+  foreach ($need as $k) if (!is_string($in[$k] ?? null) || $in[$k] === '') jerr('Sube la cédula, la selfie y la foto del vehículo');
+  if (empty($in['consent'])) jerr('Acepta las condiciones para continuar');
+  rate_limit('courier|' . $id, 5, 60);
+  $files = []; foreach ($need as $k) $files[$k] = biz_store($in[$k], $id, false);
+  q("REPLACE INTO couriers VALUES (?,?,?,?,?,?,?,?,?,?,'pend',NULL,0,?)", [$id, $d['name'], $d['doc'], $d['phone'], $d['barrio'], $veh, $plate, $d['refName'], $d['refPhone'], json_encode($files), now()]);
+  notify_admins('Repartidor por aprobar', $d['name'], ['tab'=>'admin']);
+  return true;
+}
+function h_dl_active(array $in) {
+  $u = need_user();
+  q("UPDATE couriers SET active = ? WHERE user_id = ? AND status = 'ok'", [(int)!empty($in['on']), $u['id']]);
+  return true;
+}
+function h_dl_claim(array $in) {
+  $u = need_active(); $c = dl_ready_courier($u); $id = (int)($in['id'] ?? 0); $me = (int)$u['id'];
+  $o = row('SELECT o.*, b.mun_code mun FROM orders o JOIN users b ON b.id = o.biz_id WHERE o.id = ?', [$id]);
+  if (!$o || $o['mun'] !== $u['mun_code'] || (int)$o['buyer_id'] === $me || (int)$o['biz_id'] === $me) jerr('Pedido no disponible', 404);
+  db()->beginTransaction();
+  row('SELECT user_id FROM couriers WHERE user_id = ? FOR UPDATE', [$me]);   // dos aceptaciones a la vez no pueden saltarse el tope
+  $d = dl_debt($me, (int)$o['biz_id']);
+  if ($d['late']) { db()->rollBack(); jerr('Tienes dinero de días anteriores sin rendir a este negocio'); }
+  if ($d['total'] + (int)$o['subtotal'] > DL_CAP) { db()->rollBack(); jerr('Con este pedido pasarías el tope de $150.000 con este negocio. Rinde primero.'); }
+  if (!q("UPDATE orders SET status = 'asignado' WHERE id = ? AND status = 'listo'", [$id])->rowCount()) { db()->rollBack(); jerr('Otro repartidor ya tomó este pedido', 409); }
+  q('INSERT INTO order_courier VALUES (?,?)', [$id, $me]);
+  q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'asignado', $me, now()]);
+  db()->commit();
+  foreach ([$o['biz_id'], $o['buyer_id']] as $to) notify((int)$to, "Pedido #$id: ya tiene repartidor", $c['full_name'] . ' · ' . $c['phone'], ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
+function h_dl_courierList(array $in) {
+  need_admin();
+  return array_map(function ($c) {
+    $f = []; foreach (json_decode($c['files'], true) ?: [] as $k => $p) $f[$k] = img_url('vf', $p);
+    return ['id'=>(int)$c['user_id'], 'files'=>$f] + array_intersect_key($c, array_flip(['full_name','doc','phone','barrio','vehicle','plate','ref_name','ref_phone','status','active','mun']));
+  }, rows("SELECT c.*, d.nom_mpio mun FROM couriers c JOIN users u ON u.id = c.user_id LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE c.status <> 'rej' ORDER BY c.status DESC"));
+}
+function h_dl_courierDecide(array $in) {
+  need_admin(); $id = (int)($in['id'] ?? 0); $ok = !empty($in['ok']); $why = s($in, 'reason', 160);
+  if (!$ok && $why === '') jerr('Escribe el motivo');
+  $c = dl_courier($id); if (!$c) jerr('No encontrado', 404);
+  $f = json_decode($c['files'], true) ?: [];
+  $drop = $ok ? array_intersect_key($f, ['cedula'=>1]) : $f;   // la cédula no se conserva una vez revisada
+  q('UPDATE couriers SET status = ?, why = ?, active = 0, files = ? WHERE user_id = ?', [$ok ? 'ok' : 'rej', $ok ? null : $why, json_encode(array_diff_key($f, $drop)), $id]);
+  biz_rm(array_values($drop));
+  notify($id, $ok ? '¡Ya eres repartidor!' : 'Registro no aprobado', $ok ? 'Ponte Activo para recibir pedidos.' : $why, ['tab'=>'profile', 'dl'=>1, 'rep'=>1]);
+  return true;
+}
+
+
+/* ---------- Fase 2 (b): códigos, cobro y domiciliarios. ---------- */
+function dl_codes(int $id): array {
+  q('INSERT IGNORE INTO order_codes (order_id, pickup, delivery) VALUES (?,?,?)', [$id, (string)random_int(1000, 9999), (string)random_int(1000, 9999)]);
+  return row('SELECT * FROM order_codes WHERE order_id = ?', [$id]);
+}
+/** El repartidor avanza SU pedido: asignado → recogido → en camino → entregado (o no entregado). */
+function h_dl_advance(array $in) {
+  $u = need_user(); $me = (int)$u['id']; $id = (int)($in['id'] ?? 0); $to = s($in, 'status', 12); $why = s($in, 'reason', 160);
+  $o = row('SELECT o.* FROM orders o JOIN order_courier oc ON oc.order_id = o.id WHERE o.id = ? AND oc.courier_id = ?', [$id, $me]);
+  if (!$o) jerr('Pedido no encontrado', 404);
+  $from = ['recogido'=>['asignado'], 'en camino'=>['recogido'], 'entregado'=>['recogido', 'en camino'], 'no entregado'=>['recogido', 'en camino']];
+  if (!in_array($o['status'], $from[$to] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  $k = dl_codes($id); $money = null;
+  if ($to === 'recogido' || $to === 'entregado') {
+    rate_limit('code|' . $me . '|' . $id, 6, 15);
+    if (s($in, 'code', 4) !== $k[$to === 'recogido' ? 'pickup' : 'delivery']) jerr('Código incorrecto');
+  }
+  if ($to === 'entregado') {
+    $money = (int)($in['amount'] ?? 0);
+    if ($money !== (int)$o['subtotal'] + (int)$o['fee']) jerr('El monto cobrado debe ser igual al total del pedido');
+  }
+  if ($to === 'no entregado' && $why === '') jerr('Escribe el motivo');
+  if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) jerr('El pedido ya cambió', 409);
+  if ($money !== null) q('UPDATE order_codes SET collected = ? WHERE order_id = ?', [$money, $id]);
+  q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $me, now()]);
+  if ($to === 'entregado' && dl_debt($me, (int)$o['biz_id'])['owed'] >= DL_CAP * 0.8) notify($me, 'Estás cerca del tope de efectivo', 'Rinde al negocio para seguir tomando sus pedidos.', ['tab'=>'profile', 'dl'=>1]);
+  foreach ([$o['biz_id'], $o['buyer_id']] as $who) notify((int)$who, "Pedido #$id: $to", $why, ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
+/** Lista pública: solo nombre, medio, barrio y municipio. Sin teléfono ni documentos. */
+function h_dl_couriers(array $in) {
+  return rows("SELECT c.full_name name, c.vehicle, c.barrio, d.nom_mpio mun, c.active FROM couriers c JOIN users u ON u.id = c.user_id LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE c.status = 'ok' AND u.blocked = 0 ORDER BY c.active DESC, c.full_name LIMIT 100");
+}
+
+
+/* ---------- Fase 2.5: rendición de efectivo (una vez al día, tope por repartidor y negocio). ---------- */
+const DL_CAP = 150000;
+/** Lo que el repartidor debe (entregado sin rendir) a un negocio, lo que lleva en curso y si hay deuda de días anteriores. */
+function dl_debt(int $courier, int $biz): array {
+  $r = row("SELECT COALESCE(SUM(CASE WHEN o.status = 'entregado' THEN o.subtotal END), 0) owed, COALESCE(SUM(o.subtotal), 0) total,
+      MIN(CASE WHEN o.status = 'entregado' THEN (SELECT DATE(MAX(h.at) - INTERVAL 5 HOUR) FROM order_history h WHERE h.order_id = o.id AND h.status = 'entregado') END) since
+    FROM orders o JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN order_settled s ON s.order_id = o.id
+    WHERE oc.courier_id = ? AND o.biz_id = ? AND s.order_id IS NULL AND o.status IN ('asignado','recogido','en camino','entregado')", [$courier, $biz]);
+  $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
+  return ['owed'=>(int)$r['owed'], 'total'=>(int)$r['total'], 'late'=>$r['since'] !== null && $r['since'] < $hoy];
+}
+function h_dl_accounts(array $in) {
+  $u = need_user(); $me = (int)$u['id']; $admin = $u['role'] === 'admin';
+  $list = rows("SELECT oc.courier_id courier, o.biz_id biz, c.full_name cname, b.name bname, COUNT(*) n, SUM(o.subtotal) sold, SUM(o.fee) fees,
+      SUM(CASE WHEN s.order_id IS NULL THEN o.subtotal ELSE 0 END) owed
+    FROM orders o JOIN order_courier oc ON oc.order_id = o.id JOIN couriers c ON c.user_id = oc.courier_id JOIN users b ON b.id = o.biz_id LEFT JOIN order_settled s ON s.order_id = o.id
+    WHERE o.status = 'entregado'" . ($admin ? '' : ' AND (o.biz_id = ? OR oc.courier_id = ?)') . " GROUP BY oc.courier_id, o.biz_id, c.full_name, b.name ORDER BY owed DESC", $admin ? [] : [$me, $me]);
+  return ['cap'=>DL_CAP, 'list'=>array_map(fn($r) => $r + ['canConfirm'=>(int)$r['biz'] === $me && (int)$r['owed'] > 0, 'late'=>dl_debt((int)$r['courier'], (int)$r['biz'])['late']], $list)];
+}
+/** Solo el negocio confirma que recibió el dinero. El monto debe coincidir con lo pendiente en ese momento. */
+function h_dl_settle(array $in) {
+  $u = need_user(); $me = (int)$u['id']; $courier = (int)($in['courier'] ?? 0);
+  db()->beginTransaction();
+  $os = rows("SELECT o.id, o.subtotal FROM orders o JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN order_settled s ON s.order_id = o.id
+    WHERE o.biz_id = ? AND oc.courier_id = ? AND o.status = 'entregado' AND s.order_id IS NULL FOR UPDATE", [$me, $courier]);
+  $sum = (int)array_sum(array_column($os, 'subtotal'));
+  if (!$os || $sum !== (int)($in['amount'] ?? 0)) { db()->rollBack(); jerr('El valor pendiente cambió. Actualiza la lista.', 409); }
+  foreach ($os as $o) q('INSERT INTO order_settled VALUES (?,?)', [$o['id'], now()]);
+  db()->commit();
+  notify($courier, 'Rendición confirmada', $u['name'] . ' recibió $' . number_format($sum, 0, ',', '.'), ['tab'=>'profile', 'dl'=>1]);
+  return true;
+}

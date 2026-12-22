@@ -207,6 +207,10 @@
       const s = document.createElement('script');
       s.src = BASE + 'fase0.js?v=' + encodeURIComponent(window.APP_VER || '18'); s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar fase0.js'));
       document.body.appendChild(s);
+    })).then(() => new Promise((ok, no) => {   // Fase 1: pedidos
+      const s = document.createElement('script');
+      s.src = BASE + 'fase1.js?v=' + encodeURIComponent(window.APP_VER || '18'); s.onload = ok; s.onerror = () => no(new Error('No se pudo cargar fase1.js'));
+      document.body.appendChild(s);
     })).catch(e => {
       loaded = false;
       const b = bootScreen('<div class="bt-in bt-err"><div class="bt-brand"><img class="bt-logo" src="' + BASE + 'logo.png?v=3" width="34" height="34" alt=""><span>Easify Go</span></div><h1>No pudimos abrir la app</h1><p>Revisa tu conexión e inténtalo de nuevo.</p><button type="button" id="bt-retry">Reintentar</button></div>');
