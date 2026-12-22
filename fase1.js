@@ -4,7 +4,7 @@
   const e = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const $ = n => '$' + Number(n).toLocaleString('es-CO');
   const run = async f => { try { await f(); } catch (x) { toast(x.message, 'err'); } };
-  let box, L2, loading, role = 'client';
+  let box, L2, loading, role = 'client', roleFor, rolePending;
   function leaflet() {
     return loading || (loading = new Promise((ok, no) => {
       const base = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
@@ -160,13 +160,13 @@
     if (Date.now() - ridersAt > 60000) { ridersAt = Date.now(); riders = DB.call('dl.couriers').catch(() => []); }
     const list = await riders, m = document.querySelector('#m');
     if (!list.length || S.tab !== 'home' || m.querySelector('[data-riders]')) return;
-    const el = document.createElement('section'); el.dataset.riders = '1';
+    const el = document.createElement('section'); el.dataset.riders = '1'; el.className = 'wrap'; el.style.cssText = 'flex:none;padding-top:16px;padding-bottom:24px';
     el.innerHTML = '<h2>Domiciliarios</h2><div style="display:flex;gap:8px;overflow-x:auto">' + list.map(c => `<div class="box" style="flex:0 0 160px"><b>${e(c.name)}</b><br>${e(c.vehicle)} · ${e(c.barrio)}<br>${e(c.mun)}<br>${+c.active ? '● Activo' : 'Inactivo'}</div>`).join('') + '</div>';
-    m.prepend(el);
+    m.appendChild(el);
   }
   const render0 = window.render;
-  window.render = function () { const r = render0.apply(this, arguments); run(menu); run(domiciliarios); return r; };
-  run(menu); run(domiciliarios);
+  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); run(domiciliarios); return r; };
+  tabs(); run(menu); run(domiciliarios);
 
   async function accounts() {
     box && (box.oninput = null);
@@ -181,8 +181,8 @@
   async function shops() {
     box && (box.oninput = null);
     const list = await DB.call('dl.shops');
-    show('Negocios', '<button class="btn b4" data-mine>Mis pedidos</button>' + err + (list.map(b => `<div class="box" data-biz="${b.id}" tabindex="0" role="button" style="cursor:pointer">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:10px">` : ''}<b>${e(b.name)}</b><br>${e(b.town)} · ${b.open ? 'Abierto' : 'Cerrado'}</div>`).join('') || '<p>Todavía no hay negocios con catálogo.</p>'));
-    box.querySelector('[data-mine]').onclick = safe(orders);
+    show('Negocios', (S.me ? '<button class="btn b4" data-mine>Mis pedidos</button>' : '') + err + (list.map(b => `<div class="box" data-biz="${b.id}" tabindex="0" role="button" style="cursor:pointer">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:10px">` : ''}<b>${e(b.name)}</b><br>${e(b.town)} · ${b.open ? 'Abierto' : 'Cerrado'}</div>`).join('') || '<p>Todavía no hay negocios con catálogo.</p>'));
+    box.querySelector('[data-mine]')?.addEventListener('click', safe(orders));
     box.querySelectorAll('[data-biz]').forEach(d => d.onclick = safe(async () => { const m = await DB.call('dl.menu', { biz: +d.dataset.biz }); if (!m) throw new Error('Este negocio ya no recibe pedidos'); cart(m); }));
   }
   async function catalog() {
@@ -206,17 +206,34 @@
     box.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => form(items.find(p => p.id === +b.dataset.ed)));
   }
 
-  let roleFor;
+  function tabs() {
+    document.querySelectorAll('.ntabs, .mtabs').forEach(bar => {
+      if (bar.querySelector('[data-shoptab]')) return;
+      const after = [...bar.children].find(x => x.textContent.trim() === 'Productos');
+      if (!after) return;
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.shoptab = '1'; b.className = after.className.replace(/(^|\s)on(?=\s|$)/g, ''); b.textContent = 'Negocios';
+      b.onclick = () => run(shops);
+      after.after(b);
+    });
+  }
+
   async function menu() {
-    const nav = document.querySelector('#nav');
-    if (!S.me || !nav) return;
-    if (roleFor !== S.me.id) { roleFor = S.me.id; role = await DB.call('dl.role'); }
-    if (nav.querySelector('[data-dl]')) return;
-    const b = document.createElement('button'), last = nav.querySelector('button');
-    b.type = 'button'; b.dataset.dl = '1'; b.className = last ? last.className.replace(/\bon\b/, '') : '';
-    b.innerHTML = ic('case', 22) + '<span>' + (role === 'courier' ? 'Entregas' : role === 'biz' ? 'Mi negocio' : 'Negocios') + '</span>';
-    b.onclick = () => run(role === 'courier' ? courier : role === 'client' ? shops : orders);
-    nav.appendChild(b);
+    if (!S.me) return;
+    if (roleFor !== S.me.id) { roleFor = S.me.id; rolePending = DB.call('dl.role').catch(x => { roleFor = null; throw x; }); }
+    role = await rolePending;
+    if (role === 'client') return;   // el cliente entra por la pestaña «Negocios»
+    const label = role === 'courier' ? 'Entregas' : role === 'biz' ? 'Mi negocio' : 'Pedidos';
+    const open = () => run(role === 'courier' ? courier : orders);
+    // .nbtm es la barra inferior del celular; .nuser es la parte derecha del encabezado en computador.
+    for (const [place, cls] of [['#nav .nbtm', 'nb'], ['#nav .nuser', 'nlk']]) {
+      const at = document.querySelector(place);
+      if (!at || at.querySelector('[data-dl]')) continue;
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.dl = '1'; b.className = cls; b.onclick = open;
+      b.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>' + label + '</span>' : label;
+      cls === 'nb' ? at.appendChild(b) : at.prepend(b);
+    }
   }
 
   const route0 = window.nfRoute;
