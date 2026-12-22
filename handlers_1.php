@@ -19,15 +19,13 @@ function free_uname(string $base): string {
 }
 function h_auth_usernameAvailable(array $in) { $u = s($in, 'uname', 20); return valid_uname($u) && !val('SELECT 1 FROM users WHERE uname = ?', [$u]); }
 
-/** Valida el tipo de cuenta y los datos propios de una empresa. Devuelve [tipo, nit, responsable]. */
-function acc_fields(array $in): array {
+/** Valida el tipo de cuenta y los datos de empresa o negocio. Devuelve [tipo, nit, responsable, datos|null]. */
+function acc_fields(array $in, int $uid = 0): array {
   $tipo = s($in, 'tipo', 10) ?: 'persona';
   if (!in_array($tipo, ACC_TYPES, true)) jerr('Elige el tipo de cuenta');
-  if ($tipo !== 'empresa') return [$tipo, null, null];
-  $nit = preg_replace('/[\s.]/', '', s($in, 'nit', 30)); $contact = s($in, 'contact', 60);
-  if (!preg_match('/^\d{6,10}(-\d)?$/', (string)$nit)) jerr('NIT no válido. Escríbelo así: 900123456-7');
-  if (mb_strlen($contact) < 3) jerr('Escribe el nombre de la persona responsable de la empresa');
-  return [$tipo, $nit, $contact];
+  if ($tipo !== 'empresa') return [$tipo, null, null, null];
+  $biz = biz_input($in, $uid);
+  return [$tipo, $biz['nit'], $biz['kind'] === 'empresa' ? $biz['rep_name'] : $biz['owner_name'], $biz];
 }
 function acc_label(string $tipo): string { return ['persona' => 'persona', 'empresa' => 'empresa', 'limitado' => 'usuario limitado'][$tipo] ?? $tipo; }
 
@@ -38,7 +36,7 @@ function h_auth_signUp(array $in) {
   $dv = divipola_find(s($in, 'mun', 60), '27') ?? divipola_find('27001');   // código DIVIPOLA del municipio; sin dato válido, Quibdó
   if (!valid_email($email)) jerr('Correo no válido');
   pass_rule($pass);
-  [$tipo, $nit, $contact] = acc_fields($in);
+  [$tipo, $nit, $contact, $biz] = acc_fields($in);
   if ($name === '') jerr($tipo === 'empresa' ? 'Escribe el nombre de la empresa' : 'Escribe tu nombre');
   if ($uname !== '' && !valid_uname($uname)) jerr('Usuario: 3 a 20 letras, números, punto o guion bajo');
   if ($tel !== '' && strlen(digits($tel)) < 7) jerr('Teléfono no válido');
@@ -47,10 +45,13 @@ function h_auth_signUp(array $in) {
   if ($uname === '') $uname = free_uname(explode('@', $email)[0]);
   elseif (val('SELECT 1 FROM users WHERE uname = ?', [$uname])) jerr('Ese nombre de usuario ya está en uso');
   // toda cuenta nueva nace pendiente (acc_status = 'pend' por defecto): un administrador la revisa, igual que a los anuncios
+  db()->beginTransaction();   // si un archivo falla, no queda la cuenta a medias
   q('INSERT INTO users (email, pass_hash, name, uname, tel, mun, mun_code, terms_at, acc_type, nit, contact) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
     [$email, password_hash($pass, PASSWORD_DEFAULT), $name, $uname, $tel ?: null, $dv['municipio'], $dv['cod_mpio'], now(), $tipo, $nit, $contact]);
   $id = (int)db()->lastInsertId();
-  notify_admins('Nueva cuenta por revisar', $name . ' se registró como ' . acc_label($tipo), ['tab' => 'admin']);
+  if ($biz) biz_apply($id, $biz);
+  db()->commit();
+  notify_admins('Nueva cuenta por revisar', $name . ' se registró como ' . ($biz ? $biz['kind'] : acc_label($tipo)), ['tab' => 'admin']);
   login_as($id);
   return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
 }
@@ -373,9 +374,11 @@ function h_auth_deleteAccount(array $in) {
   $photos = []; foreach (rows('SELECT photos FROM listings WHERE user_id = ?', [$id]) as $l) $photos = array_merge($photos, json_arr($l['photos']));
   $vf = rows('SELECT doc_path, selfie_path FROM verification_requests WHERE user_id = ?', [$id]);
   $imgs = array_column(rows('SELECT image FROM messages WHERE sender_id = ? AND image IS NOT NULL', [$id]), 'image');
+  $bz = array_column(rows('SELECT path FROM business_files WHERE user_id = ?', [$id]), 'path');
   q('DELETE FROM users WHERE id = ?', [$id]);             // cascada: anuncios, chats, favoritos, calificaciones...
   rm_files('listing', $photos); rm_file('avatar', $u['avatar']); rm_file('cover', $u['cover'] ?? null); rm_files('chat', $imgs);
   foreach ($vf as $v) { rm_file('vf', $v['doc_path']); rm_file('vf', $v['selfie_path']); }
+  biz_rm($bz);
   start_session(); $_SESSION = []; @session_destroy();
   return true;
 }
@@ -525,6 +528,7 @@ function h_auth_exportData(array $in) {
       'creada_en_utc'             => $u['created_at'],
       'actualizada_en_utc'        => $u['updated_at'],
     ],
+    'empresa_o_negocio'         => h_biz_mine([]),
     'sesiones_activas'          => $sessions,
     'anuncios'                  => $listings,
     'favoritos'                 => $favorites,
@@ -668,10 +672,16 @@ function h_profiles_removeAvatar(array $in) { $u = need_user(); q('UPDATE users 
 function h_profiles_completeOnboarding(array $in) {
   $u = need_user();
   if (!empty($in['avatar'])) h_profiles_setAvatar(['file' => $in['avatar']]);
-  $acc = array_key_exists('tipo', $in) && $u['role'] !== 'admin' && !acc_ok($u) ? acc_fields($in) : null;   // quien entra con Google elige aquí su tipo de cuenta
+  $acc = array_key_exists('tipo', $in) && $u['role'] !== 'admin' && !acc_ok($u) ? acc_fields($in, (int)$u['id']) : null;   // quien entra con Google elige aquí su tipo de cuenta
   h_profiles_update(['name' => $in['name'] ?? $u['name'], 'uname' => $in['uname'] ?? ($u['uname'] ?? '')]);
   q('UPDATE users SET onboarding = 0 WHERE id = ?', [$u['id']]);
-  if ($acc) q('UPDATE users SET acc_type = ?, nit = ?, contact = ? WHERE id = ?', [$acc[0], $acc[1], $acc[2], $u['id']]);
+  if ($acc) {
+    db()->beginTransaction();
+    $old = biz_apply((int)$u['id'], $acc[3]);
+    q('UPDATE users SET acc_type = ?, nit = ?, contact = ? WHERE id = ?', [$acc[0], $acc[1], $acc[2], $u['id']]);
+    db()->commit();
+    biz_rm($old);
+  }
   if ($u['onboarding'] && !acc_ok($u)) notify_admins('Nueva cuenta por revisar', s($in, 'name', 40) ?: $u['name'], ['tab' => 'admin']);
   return true;
 }
@@ -688,7 +698,9 @@ function h_accounts_decide(array $in) {
   if ($u['acc_status'] === $st) return true;
   q('UPDATE users SET acc_status = ?, acc_why = ?, acc_by = ?, acc_at = ? WHERE id = ?', [$st, $st === 'ok' ? null : $why, $a['id'], now(), $u['id']]);
   // Una empresa aprobada queda verificada de una vez (si tenía fotos de verificación pendientes, se cierran y se borran).
-  $emp = $st === 'ok' && $u['acc_type'] === 'empresa';
+  if ($st === 'rej') pay_set('user', (int)$u['id'], false, $a, 'Cuenta rechazada');
+  // Con datos de Fase 0, «Verificado» es un segundo nivel aparte; las empresas anteriores siguen como antes.
+  $emp = $st === 'ok' && $u['acc_type'] === 'empresa' && empty($u['biz_kind']);
   if ($emp && $u['vf'] !== 'ok') {
     $pr = row("SELECT * FROM verification_requests WHERE user_id = ? AND status = 'pend'", [$u['id']]);
     if ($pr) {
@@ -711,11 +723,17 @@ function h_accounts_resubmit(array $in) {
   $u = need_user(); $id = (int)$u['id'];
   if ($u['role'] === 'admin') jerr('Las cuentas de administrador no pasan por revisión');
   rate_check('acc|' . $id, 6, 60); rate_hit('acc|' . $id);
-  [$tipo, $nit, $contact] = acc_fields($in);
-  $same = $tipo === $u['acc_type'] && $nit === ($u['nit'] ?? null) && $contact === ($u['contact'] ?? null);
+  [$tipo, $nit, $contact, $biz] = acc_fields($in, $id);
+  $same = $tipo === $u['acc_type'] && (!$biz || !biz_changed($id, $biz));
   if ($same && $u['acc_status'] !== 'rej') return m_user($u, true);
   $keep = $u['acc_status'] === 'ok' && $tipo === 'limitado';
+  db()->beginTransaction();
+  $old = biz_apply($id, $biz);
+  if (!$keep) pay_set('user', $id, false, $u, 'La cuenta volvió a revisión');
+  if ($tipo !== 'empresa') pay_set('user', $id, false, $u, 'Cambió el tipo de cuenta');
   q('UPDATE users SET acc_type = ?, nit = ?, contact = ?, acc_status = ?, acc_why = NULL, acc_by = NULL, acc_at = ? WHERE id = ?', [$tipo, $nit, $contact, $keep ? 'ok' : 'pend', $keep ? $u['acc_at'] : null, $id]);
+  db()->commit();
+  biz_rm($old);
   if (!$keep && $u['acc_status'] !== 'pend') notify_admins('Cuenta por revisar de nuevo', $u['name'] . ' envió su cuenta como ' . acc_label($tipo), ['tab' => 'admin']);
   return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
 }
@@ -1014,6 +1032,7 @@ function h_listings_update(array $in) {
   if (docs_col()) { q('UPDATE listings SET docs = ? WHERE id = ?', [$docs ? json_encode($docs) : null, $id]); rm_files('ldoc', array_diff(docs_flat(docs_of($r)), docs_flat($docs))); }
   if ($status === 'ok' && $priceChanged && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));   // oferta nueva sobre un anuncio aprobado
   if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
+  pay_sync_listing((int)($in['id'] ?? 0));
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
 }
 function h_listings_setPaused(array $in) { q("UPDATE listings SET paused = ? WHERE id = ? AND user_id = ? AND status = 'ok'", [empty($in['paused']) ? 0 : 1, (int)($in['id'] ?? 0), need_user()['id']]); return true; }
@@ -1037,6 +1056,8 @@ function h_listings_decide(array $in) {
   $r = row('SELECT * FROM listings WHERE id = ?', [(int)($in['id'] ?? 0)]);
   if (!$r) jerr('Anuncio no encontrado', 404);
   if ($r['status'] === $st) return true;
+  if ($st === 'ok' && !empty($in['pay']) && listing_sec_of($r) === 'evt') pay_set('listing', (int)$r['id'], true, $a);
+  if ($st === 'rej') pay_set('listing', (int)$r['id'], false, $a, 'Evento rechazado o retirado');
   q('UPDATE listings SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?', [$st, $a['id'], now(), $r['id']]);
   $ret = $st === 'rej' && !empty($in['retired']);   // retirado por un reporte (no por la revisión inicial)
   if ($st === 'ok') notify((int)$r['user_id'], 'Anuncio aprobado', '«' . $r['title'] . '» ya está publicado en Easify Go.', ['tab' => 'profile']);

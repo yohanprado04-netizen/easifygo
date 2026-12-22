@@ -6,7 +6,7 @@ ServerSignature Off
 # ---------------------------------------------------------------------------
 # Código interno, respaldos y archivos ocultos: nunca se abren desde el navegador
 # ---------------------------------------------------------------------------
-<FilesMatch "^(config|config\.example|lib|seo|handlers_1|handlers_2|handlers_3|push)\.php$">
+<FilesMatch "^(config|config\.example|lib|seo|handlers_1|handlers_2|handlers_3|handlers_4|handlers_5|push)\.php$">
   Require all denied
 </FilesMatch>
 <FilesMatch "\.(sql|md|log|env|ini|bak|old|orig|swp|dist|lock|sh|py|yml|yaml|zip|tar|gz|tgz|rar|7z|pem|key)$">

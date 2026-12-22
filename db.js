@@ -73,7 +73,7 @@
     user: () => call('auth.me'),
     async signUp(o) {
       const u = await call('auth.signUp', { email: o.email, password: o.password, name: o.name, uname: o.uname, tel: o.tel, mun: o.mun, terms: !!o.terms,
-        tipo: o.tipo || 'persona', nit: o.nit || '', contact: o.contact || '' });   // tipo: persona | empresa | limitado
+        tipo: o.tipo || 'persona', nit: o.nit || '', contact: o.contact || '', biz: o.biz || null });   // tipo: persona | empresa | limitado
       emit(u); return { user: u, needsConfirmation: false };
     },
     /** email = correo o nombre de usuario. Si la cuenta tiene verificación en dos pasos devuelve { twofa:true } y la sesión aún no se abre. */
@@ -134,7 +134,7 @@
     removeCover: () => call('profiles.removeCover'),
     async completeOnboarding(o) {
       const d = { name: o.name, uname: o.uname, avatar: o.avatar ? await toDataUrl(o.avatar) : null };
-      if (o.tipo) Object.assign(d, { tipo: o.tipo, nit: o.nit || '', contact: o.contact || '' });   // quien entra con Google elige aquí su tipo de cuenta
+      if (o.tipo) Object.assign(d, { tipo: o.tipo, nit: o.nit || '', contact: o.contact || '', biz: o.biz || null });   // quien entra con Google elige aquí su tipo de cuenta
       return call('profiles.completeOnboarding', d);
     },
     blockedIds: () => call('profiles.blockedIds'),
@@ -304,7 +304,7 @@
     /** (Administrador) Aprueba o rechaza una cuenta. Rechazar exige un motivo. */
     decide: (id, ok, reason) => call('accounts.decide', { id, status: ok ? 'ok' : 'rej', reason: reason || '' }),
     /** Cambia el tipo de cuenta o corrige sus datos; por lo general la cuenta vuelve a revisión. Devuelve el usuario. */
-    resubmit: o => call('accounts.resubmit', { tipo: o.tipo, nit: o.nit || '', contact: o.contact || '' }),
+    resubmit: o => call('accounts.resubmit', { tipo: o.tipo, nit: o.nit || '', contact: o.contact || '', biz: o.biz || null }),
   };
 
   DB.admin = {

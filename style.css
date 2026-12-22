@@ -1806,3 +1806,17 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .lbcap{position:absolute;left:0;right:0;bottom:0;z-index:2;pointer-events:none;padding:46px 18px calc(18px + env(safe-area-inset-bottom,0px));background:linear-gradient(to top,rgba(0,0,0,.78),rgba(0,0,0,0));color:#fff;display:flex;flex-direction:column;gap:3px;max-height:34%;overflow:hidden;transition:opacity .18s}
 .lbcap b{font-size:20px}
 .lbcap span{font-size:14px;line-height:1.4;opacity:.95;overflow-wrap:anywhere}
+/* ===== Fase 0: empresas, negocios y permisos de pago ===== */
+.act.f0kind{margin-top:6px}
+.f0files{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.f0files a{display:flex;flex-direction:column;align-items:center;gap:4px;width:92px;text-align:center;color:var(--tx);text-decoration:none}
+.f0files img,.f0files .f0pdf{width:92px;height:92px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.f0files .f0pdf{display:flex;align-items:center;justify-content:center;font-weight:800}
+.f0files small{font-size:11px;color:var(--mut)}
+.f0links{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0;font-size:13px}
+.f0links a{color:var(--ga);font-weight:700}
+.f0warn{display:flex;gap:8px;align-items:flex-start;border:1.5px solid var(--tx);border-radius:12px;padding:10px;margin:10px 0;font-size:13px}
+.f0pay{margin-top:12px}
+.f0sw{align-items:flex-start}
+.f0hist{margin:8px 0 0;padding-left:18px;font-size:12px;color:var(--mut)}
+[data-only][hidden],[data-body][hidden]{display:none!important}

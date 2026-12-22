@@ -770,6 +770,7 @@ function h_verification_request(array $in) {
   $u = need_user(); $id = (int)$u['id'];
   if ($u['role'] === 'admin') jerr('Los administradores no necesitan verificación');
   need_seller();   // la insignia es de quien vende: primero debe estar aprobada la cuenta
+  if (!empty($u['biz_kind'])) jerr('Las empresas y negocios se verifican en Mi perfil › Tipo y estado de la cuenta');
   if (in_array($u['vf'], ['pend', 'ok'], true)) jerr('Ya tienes una verificación en curso o aprobada');
   rate_limit('vf|' . $id, 5, 60);
   $doc = save_image((string)($in['doc'] ?? ''), 'vf', (string)$id);
@@ -819,6 +820,7 @@ function h_admin_setBlocked(array $in) {
   if ($id === (int)$a['id']) jerr('No puedes bloquearte a ti mismo');
   $u = row("SELECT * FROM users WHERE id = ? AND role = 'user'", [$id]); if (!$u) jerr('Usuario no encontrado (los administradores no se bloquean)', 404);
   q('UPDATE users SET blocked = ? WHERE id = ?', [$b ? 1 : 0, $id]);
+  if ($b) pay_set('user', $id, false, $a, 'Cuenta bloqueada');
   log_act('blk', ($b ? 'Bloqueó' : 'Desbloqueó') . ' la cuenta de ' . $u['name']); return true;
 }
 /** Un administrador nuevo primero se registra como usuario normal; luego se promueve. */

@@ -36,7 +36,7 @@ $a = (string)($_GET['a'] ?? '');
 /* ---- archivos privados / públicos servidos con control de permisos ---- */
 function serve_file(): never {
   $b = (string)($_GET['b'] ?? ''); $p = (string)($_GET['p'] ?? '');
-  if (!in_array($b, ['chat', 'vf', 'ldoc', 'avatar', 'listing', 'ad'], true) || !safe_rel($p)) { http_response_code(404); exit; }
+  if (!in_array($b, ['chat', 'vf', 'ldoc', 'avatar', 'listing', 'ad'], true) || !(safe_rel($p) || ($b === 'vf' && preg_match('#^\d+/[a-f0-9]{20}\.pdf$#', $p)))) { http_response_code(404); exit; }
   [$base, $public] = bucket($b);
   if (!$public) {
     $u = me(); if (!$u) { http_response_code(401); exit; }
@@ -50,8 +50,9 @@ function serve_file(): never {
   $f = $base . '/' . $p;
   if (!is_file($f)) { http_response_code(404); exit; }
   $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
-  header('Content-Type: ' . ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'][$ext]);
-  if (!empty($_GET['dl'])) {
+  header('Content-Type: ' . ['jpg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'pdf' => 'application/pdf'][$ext]);
+  header('X-Content-Type-Options: nosniff');
+  if (!empty($_GET['dl']) || $ext === 'pdf') {
     header('Content-Disposition: attachment; filename="easifygo-' . basename($f) . '"');
   }
   header('Cache-Control: ' . ($public ? 'public, max-age=31536000, immutable' : 'private, max-age=3600'));
@@ -78,6 +79,8 @@ require_once __DIR__ . '/handlers_1.php';
 require_once __DIR__ . '/handlers_2.php';
 require_once __DIR__ . '/handlers_3.php';
 require_once __DIR__ . '/handlers_4.php';
+require_once __DIR__ . '/handlers_5.php';
+ensure_fase0_schema();
 
 $fn = 'h_' . str_replace('.', '_', $a);
 if (!function_exists($fn)) jerr('Acción no encontrada', 404);

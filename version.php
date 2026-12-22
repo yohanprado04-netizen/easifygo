@@ -7,7 +7,7 @@ declare(strict_types=1);
  * La app la consulta en /version.php y la compara con la versión con la que se abrió. */
 function eg_version(): array {
   $sig = ''; $t = 0;
-  foreach (['app.js', 'db.js', 'store.js', 'style.css', 'sw.js', 'index.php', 'seo.php'] as $f) {
+  foreach (['app.js', 'db.js', 'store.js', 'fase0.js', 'style.css', 'sw.js', 'index.php', 'seo.php'] as $f) {
     $p = __DIR__ . '/' . $f;
     if (!is_file($p)) continue;
     $m = (int)filemtime($p);
