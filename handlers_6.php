@@ -46,7 +46,7 @@ function h_dl_shops(array $in) {
   foreach (rows("SELECT u.*, d.nom_mpio town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id IN (SELECT biz_id FROM catalog_items) ORDER BY (u.mun_code = ?) DESC, u.name", [$u['mun_code'] ?? '']) as $b) {
     if (!dl_biz_ok($b)) continue;
     $items = dl_products((int)$b['id']); $c = dl_cfg((int)$b['id']);
-    $out[] = ['id'=>(int)$b['id'], 'name'=>$b['name'], 'town'=>$b['town'], 'open'=>$c['active'] && dl_open($c), 'photo'=>current(array_filter(array_column($items, 'photo'))) ?: ''];
+    $out[] = ['id'=>(int)$b['id'], 'name'=>$b['name'], 'town'=>$b['town'], 'open'=>$c['active'] && dl_open($c), 'photo'=>$b['avatar'] ? img_url('avatar', $b['avatar']) : ''];
   }
   return $out;
 }
@@ -186,13 +186,18 @@ function dl_ready_courier(array $u): array {
 }
 function h_dl_courier(array $in) {
   $u = need_user(); $me = (int)$u['id']; $c = dl_courier($me);
-  $sel = 'SELECT o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
+  $sel = 'SELECT o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
   $free = $c && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
     ? rows("$sel WHERE o.status = 'listo' AND b.mun_code = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$u['mun_code'], $me, $me]) : [];
   // Antes de aceptar no se muestran los datos del cliente.
   $free = array_map(fn($o) => array_diff_key($o, ['ref'=>1, 'lat'=>1, 'lng'=>1, 'client'=>1]), $free);
-  return ['status'=>$c['status'] ?? '', 'why'=>$c['why'] ?? '', 'active'=>!empty($c['active']), 'free'=>$free,
-    'mine'=>rows("$sel JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? ORDER BY o.id DESC LIMIT 30", [$me])];
+  $mine = rows("$sel JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? ORDER BY o.id DESC LIMIT 30", [$me]);
+  foreach ($mine as &$m) $m['items'] = rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$m['id']]);
+  unset($m);
+  $gan = "SELECT COALESCE(SUM(o.fee), 0) FROM orders o JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? AND o.status = 'entregado'";
+  $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
+  return ['status'=>$c['status'] ?? '', 'why'=>$c['why'] ?? '', 'active'=>!empty($c['active']), 'free'=>$free, 'mine'=>$mine, 'me'=>$me,
+    'won'=>['total'=>(int)val($gan, [$me]), 'today'=>(int)val("$gan AND EXISTS (SELECT 1 FROM order_history h WHERE h.order_id = o.id AND h.status = 'entregado' AND DATE(h.at - INTERVAL 5 HOUR) = ?)", [$me, $hoy])]];
 }
 function h_dl_apply(array $in) {
   $u = need_active(); $id = (int)$u['id']; $c = dl_courier($id);

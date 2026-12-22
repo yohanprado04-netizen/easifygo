@@ -155,15 +155,15 @@
   // Reserva de 90 s: mientras un repartidor decide, los demás esperan.
   async function take(id) {
     const r = await DB.call('dl.hold', { id });
-    if (r.gone) { show('Pedido tomado', '<p>Otro repartidor ya confirmó este pedido.</p>' + err + '<button class="btn b4" data-back>Ver otros</button>'); box.querySelector('[data-back]').onclick = safe(courier); return; }
+    if (r.gone) { show('Pedido tomado', '<p>Otro repartidor ya confirmó este pedido.</p>' + err + '<button class="btn b4" data-back>Ver otros</button>'); box.querySelector('[data-back]').onclick = safe(volver); return; }
     show(`Pedido #${id}`, (r.wait ? '<p role="status"><b>En espera.</b> Otro repartidor lo está confirmando. Si no lo confirma, pasa a ti.</p>' : '<p>Tienes 90 segundos para confirmarlo.</p>') + err
       + (r.wait ? '' : '<button class="btn" data-ok>Confirmar que lo llevo</button> ') + '<button class="btn b4" data-back>Volver</button>');
     const mark = box.querySelector('[data-err]');
-    const t = setTimeout(() => { if (box.open && mark.isConnected) run(() => r.wait ? take(id) : courier()); }, r.wait ? 4000 : r.secs * 1000);
+    const t = setTimeout(() => { if (box.open && mark.isConnected) run(() => r.wait ? take(id) : volver()); }, r.wait ? 4000 : r.secs * 1000);
     const free = async () => { clearTimeout(t); if (!r.wait) await DB.call('dl.release', { id }); };
-    box.querySelector('[data-back]').onclick = safe(async () => { await free(); await courier(); });
+    box.querySelector('[data-back]').onclick = safe(async () => { await free(); await volver(); });
     box.querySelector('[data-x]').onclick = () => { box.close(); free().catch(() => {}); };
-    box.querySelector('[data-ok]')?.addEventListener('click', safe(async () => { await DB.call('dl.claim', { id }); clearTimeout(t); await courier(); }));
+    box.querySelector('[data-ok]')?.addEventListener('click', safe(async () => { await DB.call('dl.claim', { id }); clearTimeout(t); await volver(); }));
   }
 
   const STEPS = { asignado: ['recogido'], recogido: ['en camino', 'entregado', 'no entregado'], 'en camino': ['entregado', 'no entregado'] };
@@ -182,7 +182,7 @@
   let riders, ridersAt = 0;
   let enNegocios = false, filtro = '';
   const render0 = window.render;
-  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); run(bandeja); if (enNegocios && S.tab === 'home') run(seccionNegocios); return r; };
+  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); marcarRep(); run(bandeja); if (enNegocios && S.tab === 'home') run(seccionNegocios); return r; };
   tabs(); run(menu);
 
   // Lo que publican los negocios en su catálogo sale en Inicio, igual para todos.
@@ -257,13 +257,14 @@
     role = await rolePending;
     if (role === 'client') return;   // el cliente entra por la pestaña «Negocios»
     const label = role === 'courier' ? 'Entregas' : role === 'biz' ? 'Mi negocio' : 'Pedidos';
-    const open = () => run(role === 'courier' ? courier : orders);
+    const open = () => role === 'courier' ? abrirRep('entregas') : run(orders);
     // .nbtm es la barra inferior del celular; .nuser es la parte derecha del encabezado en computador.
     for (const [place, cls] of [['#nav .nbtm', 'nb'], ['#nav .nuser', 'nlk']]) {
       const at = document.querySelector(place);
       if (!at || at.querySelector('[data-dl]')) continue;
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.dl = '1'; b.className = cls; b.onclick = open;
+      if (role === 'courier') { at.querySelector(`[onclick="go('favs')"]`)?.remove(); barraRep(at, cls); continue; }
       if (role === 'biz') at.querySelector(`[onclick="go('favs')"]`)?.remove();
       if (role === 'biz' && cls === 'nb') { barraNegocio(at); continue; }
       b.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>' + label + '</span>' : label;
@@ -289,7 +290,7 @@
   // Negocios es una sección como las demás (también sin cuenta).
   for (const n of ['setSec', 'go']) {
     const f0 = window[n];
-    window[n] = function (t) { if (n === 'setSec' || t !== 'home') enNegocios = false; return f0.apply(this, arguments); };
+    window[n] = function (t) { if (n === 'setSec' || t !== 'home') enNegocios = false; cerrarRep(); return f0.apply(this, arguments); };
   }
   async function seccionNegocios() {
     const m = document.querySelector('#m'), lay = m.querySelector('.cw.lay');
@@ -304,7 +305,7 @@
     const pintarLista = () => {
       const l = list.filter(b => (b.name + ' ' + (b.town || '')).toLowerCase().includes(filtro.toLowerCase()));
       lay.innerHTML = `<section class="res"><div class="rh"><div class="rtw"><h2 class="rtt">Negocios</h2><span>${l.length}${l.length === 1 ? ' resultado' : ' resultados'}</span></div>${S.me ? '<button class="btn b4" data-mine style="width:auto">Mis pedidos</button>' : ''}</div>`
-        + (l.length ? '<div class="grid">' + l.map(b => `<article class="card" tabindex="0" role="button" data-biz="${b.id}">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;aspect-ratio:4/3;object-fit:cover">` : '<div style="aspect-ratio:4/3;background:var(--gt)"></div>'}<div style="padding:12px 16px"><b>${e(b.name)}</b><br><small>${e(b.town || '')}${b.open ? ' · Abierto' : ''}</small></div></article>`).join('') + '</div>' : '<div class="empty">Todavía no hay negocios con catálogo.</div>') + '</section>';
+        + (l.length ? '<div class="grid">' + l.map(b => `<article class="card" tabindex="0" role="button" data-biz="${b.id}">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;aspect-ratio:4/3;object-fit:cover">` : `<div style="aspect-ratio:4/3;background:var(--gt);display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:800;color:var(--g)">${e(b.name.charAt(0))}</div>`}<div style="padding:12px 16px"><b>${e(b.name)}</b><br><small>${e(b.town || '')}${b.open ? ' · Abierto' : ''}</small></div></article>`).join('') + '</div>' : '<div class="empty">Todavía no hay negocios con catálogo.</div>') + '</section>';
       lay.querySelector('[data-mine]')?.addEventListener('click', () => run(orders));
       lay.querySelectorAll('[data-biz]').forEach(c => {
         c.onclick = () => pv(String(c.dataset.biz));
@@ -313,6 +314,104 @@
     };
     if (q) { q.value = filtro; q.placeholder = 'Nombre del negocio'; q.oninput = () => { filtro = q.value; pintarLista(); }; }
     pintarLista();
+  }
+
+  // Pantallas del repartidor, iguales al boceto.
+  let repVista = null, repEl = null;
+  function barraRep(at, cls) {
+    const q = t => at.querySelector(`[onclick="go('${t}')"]`);
+    const boton = (v, icono, texto) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.dl = '1'; b.dataset.rep = v; b.className = cls; b.onclick = () => abrirRep(v);
+      b.innerHTML = cls === 'nb' ? ic(icono, 22) + '<span>' + texto + '</span>' : texto;
+      return b;
+    };
+    const ent = boton('entregas', 'case', 'Entregas'), din = boton('dinero', 'bag', 'Mi dinero');
+    if (cls !== 'nb') { at.prepend(ent, din); return; }
+    q('pub') ? q('pub').after(ent) : at.prepend(ent);
+    q('chat') ? q('chat').after(din) : at.appendChild(din);
+    const p = q('profile')?.querySelector('span'); if (p) p.textContent = 'Mi perfil';
+  }
+  function marcarRep() {
+    if (!S.me) return cerrarRep();
+    if (!repVista) return;
+    const v = repVista === 'dinero' ? 'dinero' : 'entregas';
+    document.querySelectorAll('#nav .nb, #nav .nlk').forEach(b => b.classList.toggle('on', b.dataset.rep === v));
+  }
+  function cerrarRep() {
+    repVista = null; repEl?.remove(); repEl = null;
+    document.querySelectorAll('[data-rep]').forEach(b => b.classList.remove('on'));
+  }
+  function abrirRep(v) {
+    if (box?.open) box.close();
+    ov(); repVista = v;
+    if (!repEl) {
+      repEl = document.createElement('div');
+      const nav = document.querySelector('#nav'), movil = nav.querySelector('.nbtm')?.offsetParent;
+      repEl.style.cssText = `position:fixed;left:0;right:0;top:${movil ? 0 : nav.offsetHeight}px;bottom:${movil ? nav.offsetHeight : 0}px;z-index:30;overflow:auto;background:#f4f6f4;color:#0a0a0a`;
+      document.body.appendChild(repEl);
+    }
+    repEl.innerHTML = ''; marcarRep(); run(pintarRep);
+  }
+  const volver = async () => { if (!repVista) return courier(); if (box?.open) box.close(); await pintarRep(); };
+
+  const CAJA = 'background:#fff;border:1px solid #e2e8e4;border-radius:14px;padding:14px';
+  const boton = (t, attr, lleno = true) => `<button ${attr} style="min-height:48px;width:100%;border-radius:12px;border:1px solid #0a7d3c;background:${lleno ? '#0a7d3c' : '#fff'};color:${lleno ? '#fff' : '#064d27'};font:700 15px Inter,sans-serif">${t}</button>`;
+  const caja = (t, extra = '') => `<div style="${CAJA};font-size:14px;line-height:1.6;${extra}">${t}</div>`;
+  const sub = t => `<h2 style="font-size:16px;margin:4px 0 0">${t}</h2>`;
+  const fila = (a, b, c = '') => `<div style="${CAJA};display:flex;gap:12px;align-items:center"><div style="width:52px;height:52px;border-radius:10px;background:#e6f4ec;flex:none"></div><div style="flex:1"><b style="font-size:15px">${a}</b><div style="font-size:13px;color:#5f6b64;margin-top:3px">${b}</div></div><span style="font-size:12px;font-weight:700;color:#0a7d3c">${c}</span></div>`;
+  const campo = (id, t, ph) => `<label style="font-size:13px;font-weight:700;display:flex;flex-direction:column;gap:6px;color:#0a0a0a">${t}<input id="${id}" inputmode="numeric" placeholder="${ph}" style="height:46px;border:1px solid #e2e8e4;border-radius:12px;padding:0 12px;font:14px Inter,sans-serif;background:#fff;color:#0a0a0a"></label>`;
+
+  async function pintarRep() {
+    const v = repVista, el = repEl;
+    const d = await DB.call('dl.courier');
+    const cuentas = v === 'dinero' ? await DB.call('dl.accounts') : null;
+    if (repVista !== v || repEl !== el) return;
+    const curso = d.mine.find(o => STEPS[o.status]);
+    let titulo = 'Entregas', h = '';
+    if (v === 'entregas') {
+      h = caja(`<label style="min-height:44px;display:flex;justify-content:space-between;align-items:center"><b>Estoy activo</b><input type="checkbox" data-on${d.active ? ' checked' : ''} style="width:24px;height:24px"></label>`)
+        + (curso ? boton('Ver entrega en curso', 'data-curso') : '') + sub('Pedidos listos para recoger')
+        + (d.free.map(o => caja(`<b>${e(o.biz)}</b><br>Entrega en: ${e(o.barrio)}<br>Cobras: ${$(+o.subtotal + +o.fee)} · Ganas: <b style="color:#0a7d3c">${$(o.fee)}</b><div style="margin-top:8px">${boton('Aceptar entrega', `data-take="${o.id}"`)}</div>`)).join('') || caja('No hay pedidos listos.'));
+    } else if (v === 'curso') {
+      titulo = 'Entrega en curso';
+      if (!curso) h = caja('No tienes una entrega en curso.');
+      else {
+        const paso = { asignado: 0, recogido: 1, 'en camino': 2 }[curso.status], total = +curso.subtotal + +curso.fee;
+        const pasos = [`1. Recoger en ${e(curso.biz)}`, '2. Voy en camino', '3. Entregar y cobrar'];
+        h = caja(pasos.map((p, i) => i === paso ? `<b>${p}</b>` : `<span style="color:#5f6b64">${p}</span>`).join('<br>'))
+          + caja(`<b>Pedido #${curso.id}</b><br>${curso.items.map(i => i.qty + ' × ' + e(i.title)).join(', ')}<br>Cliente: ${e(curso.client)}<br>${e(curso.barrio)} · ${e(curso.ref)}`)
+          + (curso.lat ? boton('Abrir mapa', 'data-mapa', false) : '');
+        if (paso === 0) h += campo('rep_code', 'Código de recogida (te lo da el negocio)', '4 dígitos') + boton('Recogí el pedido', 'data-adv="recogido"');
+        else h += campo('rep_code', 'Código de entrega (te lo da el cliente)', '4 dígitos') + campo('rep_amount', 'Dinero cobrado', $(total))
+          + (curso.status === 'recogido' ? boton('Voy en camino', 'data-adv="en camino"', false) : '')
+          + boton('Entregado y cobrado', 'data-adv="entregado"') + boton('No pude entregar', 'data-adv="no entregado"', false);
+      }
+    } else {
+      titulo = 'Mi dinero';
+      const dato = (n, t) => `<div style="${CAJA};flex:1"><b style="font-size:24px">${$(n)}</b><div style="font-size:13px;color:#5f6b64">${t}</div></div>`;
+      const debo = cuentas.list.filter(r => +r.courier === +d.me && +r.owed > 0);
+      const hechas = d.mine.filter(o => o.status === 'entregado');
+      h = `<div style="display:flex;gap:10px">${dato(d.won.today, 'Ganado hoy')}${dato(d.won.total, 'Ganado en total')}</div>` + sub('Por entregar a los negocios')
+        + (debo.map(r => fila(e(r.bname), `Debes ${$(+r.owed)} · tope ${$(cuentas.cap)}`, r.late ? 'Atrasado' : '')).join('') || caja('No debes dinero.'))
+        + (debo.length ? boton('Rendir dinero', 'data-rendir') : '') + sub('Historial de entregas')
+        + (hechas.map(o => fila(`Pedido #${o.id}`, `${e(o.biz)} · ${e(String(o.created_at).slice(0, 10))}`, $(o.fee))).join('') || caja('Aún no hay entregas.'));
+    }
+    el.innerHTML = `<div style="background:#064d27;color:#fff;padding:20px"><h1 style="margin:0;font-size:22px">${titulo}</h1></div><div style="padding:16px;display:flex;flex-direction:column;gap:12px;max-width:560px;margin:0 auto">${h}</div>`;
+    el.querySelector('[data-on]')?.addEventListener('change', ev => run(async () => { await DB.call('dl.active', { on: ev.target.checked }); await pintarRep(); }));
+    el.querySelector('[data-curso]')?.addEventListener('click', () => { repVista = 'curso'; run(pintarRep); });
+    el.querySelectorAll('[data-take]').forEach(b => b.onclick = () => run(() => take(+b.dataset.take)));
+    el.querySelector('[data-mapa]')?.addEventListener('click', () => window.open(`https://maps.google.com/?q=${+curso.lat},${+curso.lng}`, '_blank', 'noopener'));
+    el.querySelector('[data-rendir]')?.addEventListener('click', () => toast('Entrega el efectivo al negocio. Él confirma que lo recibió.'));
+    el.querySelectorAll('[data-adv]').forEach(b => b.onclick = () => run(async () => {
+      const to = b.dataset.adv, data = { id: +curso.id, status: to };
+      if (to === 'recogido' || to === 'entregado') data.code = el.querySelector('#rep_code').value.trim();
+      if (to === 'entregado') data.amount = +el.querySelector('#rep_amount').value.replace(/\D/g, '');
+      if (to === 'no entregado') { data.reason = prompt('Motivo'); if (data.reason === null) return; }
+      await DB.call('dl.advance', data);
+      if (to === 'entregado' || to === 'no entregado') repVista = 'entregas';
+      await pintarRep();
+    }));
   }
 
   // Perfil del negocio: muestra su catálogo y permite pedir.
@@ -379,6 +478,6 @@
   const route0 = window.nfRoute;
   window.nfRoute = function (d) {
     route0.apply(this, arguments);
-    if (d && d.dl && S.me && (!d.to || d.to === S.me.id)) run(d.rep ? courier : orders);
+    if (d && d.dl && S.me && (!d.to || d.to === S.me.id)) d.rep ? abrirRep('entregas') : run(orders);
   };
 })();
