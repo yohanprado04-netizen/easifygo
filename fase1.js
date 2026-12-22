@@ -32,7 +32,7 @@
       + m.items.map(p => `<p>${p.photo ? `<img src="${e(p.photo)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;vertical-align:middle"> ` : ''}<small>${e(p.section)}</small> <b>${e(p.title)}</b> · ${$(p.price)}<br>${e(p.desc)} <input class="in" type="number" min="0" max="20" value="0" data-p="${p.id}" data-price="${p.price}" aria-label="Cantidad de ${e(p.title)}"> <button type="button" class="btn b4" data-pedir="${p.id}">Pedir</button></p>`).join('')
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}</select></label>`
       + inp('ref', 'Referencia (ej. frente a la tienda X)') + '<button class="btn b4" data-geo>Usar mi ubicación</button><p>Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map style="height:220px"></div><p data-sum></p>'
-      + inp('pay', 'Pagar en efectivo al recibir: ¿con cuánto pagas?', '', 'number') + err + `<button class="btn" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button>`);
+      + '<p>Pagas el total en efectivo al recibir.</p>' + err + `<button class="btn" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button>`);
     const qs = () => [...box.querySelectorAll('[data-p]')];
     const sum = () => { const s = qs().reduce((t, i) => t + i.dataset.price * (+i.value || 0), 0), f = +box.querySelector('#dl_barrio').selectedOptions[0].dataset.fee; box.querySelector('[data-sum]').innerHTML = `Pedido ${$(s)} + domicilio ${$(f)} = <b>${$(s + f)}</b>`; };
     box.oninput = sum; sum();
@@ -50,7 +50,7 @@
     box.querySelector('[data-geo]').onclick = ev => navigator.geolocation.getCurrentPosition(p => { put(p.coords.latitude, p.coords.longitude); if (map) map.setView([pos.lat, pos.lng], 17); ev.target.textContent = 'Ubicación agregada ✓'; }, () => { ev.target.textContent = 'No se pudo; marca el mapa'; });
     box.querySelector('[data-go]').onclick = safe(async () => {
       const btn = box.querySelector('[data-go]'); btn.disabled = true;
-      try { await DB.call('dl.order', Object.assign({ biz: m.biz, barrio: v('barrio'), ref: v('ref'), payWith: +v('pay'), qty: Object.fromEntries(qs().map(i => [i.dataset.p, +i.value])) }, pos)); }
+      try { await DB.call('dl.order', Object.assign({ biz: m.biz, barrio: v('barrio'), ref: v('ref'), qty: Object.fromEntries(qs().map(i => [i.dataset.p, +i.value])) }, pos)); }
       finally { btn.disabled = false; }
       box.oninput = null; await orders();
     });
@@ -66,7 +66,7 @@
       + (role === 'client' ? '<button class="btn b4" data-shops>Negocios</button> <button class="btn b4" data-rep>Soy repartidor</button>' : '')
       + (role === 'client' ? '' : ' <button class="btn b4" data-acc>Cuentas</button>') + err + (list.map(o => {
       const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : NEXT[o.status] || [];
-      return `<div class="box"><b>#${o.id} · ${e(o.status)}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b> · paga con ${$(o.payWith)}${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Código de recogida (dáselo al repartidor)'}: ${e(o.code)}</b>` : ''}<br>${acts.map(a => `<button class="btn b4" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div>`;
+      return `<div class="box"><b>#${o.id} · ${e(o.status)}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b> · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Código de recogida (dáselo al repartidor)'}: ${e(o.code)}</b>` : ''}<br>${acts.map(a => `<button class="btn b4" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>'));
     box.querySelector('[data-r]').onclick = safe(orders);
     box.querySelector('[data-cat]')?.addEventListener('click', safe(catalog));
@@ -169,7 +169,6 @@
   const STEPS = { asignado: ['recogido'], recogido: ['en camino', 'entregado', 'no entregado'], 'en camino': ['entregado', 'no entregado'] };
   const STEP = { recogido: 'Recogí el pedido', 'en camino': 'Voy en camino', entregado: 'Entregado y cobrado', 'no entregado': 'No pude entregar' };
 
-  let riders, ridersAt = 0;
   async function domiciliarios() {
     if (!S.me || S.tab !== 'home') return;
     if (Date.now() - ridersAt > 60000) { ridersAt = Date.now(); riders = DB.call('dl.couriers').catch(() => []); }
@@ -179,12 +178,14 @@
     el.innerHTML = '<h2>Domiciliarios</h2><div style="display:flex;gap:8px;overflow-x:auto">' + list.map(c => `<div class="box" style="flex:0 0 160px"><b>${e(c.name)}</b><br>${e(c.vehicle)} · ${e(c.barrio)}<br>${e(c.mun)}<br>${+c.active ? '● Activo' : 'Inactivo'}</div>`).join('') + '</div>';
     m.appendChild(el);
   }
+  let feed, feedAt = 0;
+  let riders, ridersAt = 0;
+  let enNegocios = false, filtro = '';
   const render0 = window.render;
-  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); run(bandeja); run(productos); run(domiciliarios); return r; };
-  tabs(); run(menu); run(productos); run(domiciliarios);
+  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); run(bandeja); if (enNegocios && S.tab === 'home') run(seccionNegocios); return r; };
+  tabs(); run(menu);
 
   // Lo que publican los negocios en su catálogo sale en Inicio, igual para todos.
-  let feed, feedAt = 0;
   async function productos() {
     if (S.tab !== 'home' || S.sec !== 'all') return;
     if (Date.now() - feedAt > 60000) { feedAt = Date.now(); feed = DB.call('dl.feed').catch(() => []); }
@@ -245,7 +246,7 @@
       if (!after) return;
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.shoptab = '1'; b.className = after.className.replace(/(^|\s)on(?=\s|$)/g, ''); b.textContent = 'Negocios'; b.dataset.t = b.dataset.s = 'Negocios';
-      b.onclick = () => run(shops);
+      b.onclick = () => { enNegocios = true; filtro = ''; S.sec = 'all'; if (S.tab !== 'home') go('home'); else render(); document.querySelector('#m').scrollTop = 0; };
       after.after(b);
     });
   }
@@ -283,6 +284,35 @@
     c.type = 'button'; c.dataset.dl = '1'; c.className = 'nb'; c.onclick = () => run(catalog);
     c.innerHTML = ic('grid', 22) + '<span>Catálogo</span>';
     q('pub')?.after(c);
+  }
+
+  // Negocios es una sección como las demás (también sin cuenta).
+  for (const n of ['setSec', 'go']) {
+    const f0 = window[n];
+    window[n] = function (t) { if (n === 'setSec' || t !== 'home') enNegocios = false; return f0.apply(this, arguments); };
+  }
+  async function seccionNegocios() {
+    const m = document.querySelector('#m'), lay = m.querySelector('.cw.lay');
+    document.querySelectorAll('.ntabs button, .mtabs button').forEach(b => b.classList.toggle('on', !!b.dataset.shoptab));
+    if (!lay) return;
+    lay.style.display = 'block';
+    lay.innerHTML = '<section class="res"><p>Cargando negocios…</p></section>';
+    const titulo = m.querySelector('.sbox .bh'), q = m.querySelector('#q');
+    if (titulo) titulo.textContent = 'Negocios de tu zona';
+    const list = await DB.call('dl.shops');
+    if (!enNegocios || !lay.isConnected) return;
+    const pintarLista = () => {
+      const l = list.filter(b => (b.name + ' ' + (b.town || '')).toLowerCase().includes(filtro.toLowerCase()));
+      lay.innerHTML = `<section class="res"><div class="rh"><div class="rtw"><h2 class="rtt">Negocios</h2><span>${l.length}${l.length === 1 ? ' resultado' : ' resultados'}</span></div>${S.me ? '<button class="btn b4" data-mine style="width:auto">Mis pedidos</button>' : ''}</div>`
+        + (l.length ? '<div class="grid">' + l.map(b => `<article class="card" tabindex="0" role="button" data-biz="${b.id}">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;aspect-ratio:4/3;object-fit:cover">` : '<div style="aspect-ratio:4/3;background:var(--gt)"></div>'}<div style="padding:12px 16px"><b>${e(b.name)}</b><br><small>${e(b.town || '')}${b.open ? ' · Abierto' : ''}</small></div></article>`).join('') + '</div>' : '<div class="empty">Todavía no hay negocios con catálogo.</div>') + '</section>';
+      lay.querySelector('[data-mine]')?.addEventListener('click', () => run(orders));
+      lay.querySelectorAll('[data-biz]').forEach(c => {
+        c.onclick = () => pv(String(c.dataset.biz));
+        c.onkeydown = ev => { if (ev.key === 'Enter') c.onclick(); };
+      });
+    };
+    if (q) { q.value = filtro; q.placeholder = 'Nombre del negocio'; q.oninput = () => { filtro = q.value; pintarLista(); }; }
+    pintarLista();
   }
 
   // Perfil del negocio: muestra su catálogo y permite pedir.

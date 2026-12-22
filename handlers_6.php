@@ -128,8 +128,7 @@ function h_dl_order(array $in) {
   if (!$sel) jerr('Agrega al menos un producto');
   if ($sub > DL_CAP) jerr('El pedido no puede pasar de $150.000 en productos');
   if ($sub < $m['min']) jerr('El pedido mínimo es $' . number_format($m['min'], 0, ',', '.'));
-  $pay = (int)($in['payWith'] ?? 0);
-  if ($pay < $sub + $zone['fee'] || $pay > 5000000) jerr('Indica con cuánto pagas (mínimo el total)');
+  $pay = $sub + $zone['fee'];   // el total sale de los precios del vendedor
   rate_limit('order|' . $u['id'], 5, 60);
   $lat = is_numeric($in['lat'] ?? null) && abs((float)$in['lat']) <= 90 ? (float)$in['lat'] : null;
   $lng = is_numeric($in['lng'] ?? null) && abs((float)$in['lng']) <= 180 ? (float)$in['lng'] : null;
