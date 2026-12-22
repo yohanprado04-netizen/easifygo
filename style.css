@@ -1820,3 +1820,29 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .f0sw{align-items:flex-start}
 .f0hist{margin:8px 0 0;padding-left:18px;font-size:12px;color:var(--mut)}
 [data-only][hidden],[data-body][hidden]{display:none!important}
+/* ---- BARRA SUPERIOR: espacios ---- */
+@media(min-width:900px){
+.nin{gap:0}
+.nlogo{white-space:nowrap}
+.nuser{gap:6px;margin-left:auto;padding-left:16px}
+.nuser .nlk{white-space:nowrap}
+.nuser .nlk[data-dl]{border:1px solid var(--line2);padding:8px 14px;margin-right:6px;font-weight:600}
+.nav-av{margin:0 2px}
+.npub{margin-left:6px;white-space:nowrap}
+}
+@media(min-width:1360px){.ntabs{margin-left:24px}.ntabs button{padding:0 13px}}
+@media(min-width:1360px) and (max-width:1499px){
+.nin{padding:0 24px}
+.nlogo{font-size:22px}
+.ntabs{margin-left:16px}
+.ntabs button{padding:0 9px;font-size:15px}
+.ntabs button.on:after{left:6px;right:6px}
+.nuser{gap:2px;padding-left:12px}
+.nib{width:40px;height:40px}
+}
+
+/* ---- PANEL «MI NEGOCIO» ---- */
+.dlbox .dlhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
+.dlbox .dlhead h2{margin:0}
+.dlbox .btn.b4{width:auto;margin:0 4px 8px 0;padding:9px 14px}
+.dlbox .dlhead .btn.b4{flex:none;margin:0}

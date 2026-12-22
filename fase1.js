@@ -15,8 +15,8 @@
     }));
   }
   function show(title, html) {
-    if (!box) { box = document.createElement('dialog'); box.style.cssText = 'width:min(720px,100vw);height:100dvh;max-height:100dvh;max-width:100vw;border:0;padding:16px;background:var(--bg,#fff);color:var(--tx,#111)'; document.body.appendChild(box); }
-    box.innerHTML = `<button class="btn b4" data-x style="float:right">Cerrar</button><h2>${title}</h2>${html}`;
+    if (!box) { box = document.createElement('dialog'); box.style.cssText = 'width:min(720px,100vw);height:100dvh;max-height:100dvh;max-width:100vw;border:0;padding:16px;background:var(--bg,#fff);color:var(--tx,#111)'; box.className = 'dlbox'; document.body.appendChild(box); }
+    box.innerHTML = `<div class="dlhead"><h2>${title}</h2><button class="btn b4" data-x>Cerrar</button></div>${html}`;
     box.querySelector('[data-x]').onclick = () => box.close();
     if (!box.open) box.showModal();
   }
