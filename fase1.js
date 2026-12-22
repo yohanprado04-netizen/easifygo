@@ -268,12 +268,12 @@
       if (role === 'biz') at.querySelector(`[onclick="go('favs')"]`)?.remove();
       if (role === 'biz' && cls === 'nb') { barraNegocio(at); continue; }
       b.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>' + label + '</span>' : label;
-      cls === 'nb' ? at.appendChild(b) : at.prepend(b);
+      if (role !== 'biz') cls === 'nb' ? at.appendChild(b) : at.prepend(b);   // el negocio ve sus pedidos en Mensajes
       if (role === 'biz') {
         const c = document.createElement('button');
         c.type = 'button'; c.dataset.dl = '1'; c.className = cls; c.onclick = () => run(catalog);
         c.innerHTML = cls === 'nb' ? ic('plus', 22) + '<span>Catálogo</span>' : 'Catálogo';
-        cls === 'nb' ? at.appendChild(c) : b.after(c);
+        cls === 'nb' ? at.appendChild(c) : at.prepend(c);
       }
     }
   }
