@@ -3,7 +3,7 @@ declare(strict_types=1);
 defined('CM_API') or exit;
 /* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
 function ensure_fase1_schema(): void {
-  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
+  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
 }
 function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
 function dl_cfg(int $id): array {
@@ -16,18 +16,48 @@ function dl_open(array $c): bool {
   return $c['openNow'] && ($c['from'] <= $c['to'] ? $n >= $c['from'] && $n < $c['to'] : $n >= $c['from'] || $n < $c['to']);
 }
 function dl_products(int $id): array {
-  $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
-  return array_map(fn($l) => ['id'=>(int)$l['id'], 'title'=>$l['title'],
-      'price'=>(int)($l['promo_price'] > 0 && $l['promo_price'] < $l['price'] && $l['promo_until'] >= $hoy ? $l['promo_price'] : $l['price'])],
-    rows("SELECT id, title, price, promo_price, promo_until FROM listings WHERE user_id = ? AND status = 'ok' AND pub_sec = 'prod' AND price > 0 ORDER BY title", [$id]));
+  return array_map(fn($p) => ['id'=>(int)$p['id'], 'title'=>$p['name'], 'desc'=>$p['description'], 'section'=>$p['section'], 'price'=>(int)$p['price'],
+      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'available'=>(bool)$p['available']],
+    rows('SELECT * FROM catalog_items WHERE biz_id = ? ORDER BY section, name', [$id]));
 }
 function h_dl_menu(array $in) {
-  $u = row("SELECT u.* FROM users u JOIN listings l ON l.user_id = u.id WHERE l.id = ? AND l.status = 'ok'", [(int)($in['listing'] ?? 0)]);
+  $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['biz'] ?? 0)]);
   if (!$u || !dl_biz_ok($u)) return null;
   $c = dl_cfg((int)$u['id']);
   if (!$c['active']) return null;
   return ['biz'=>(int)$u['id'], 'name'=>$u['name'], 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
-    'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => !in_array($p['id'], $c['off'])))];
+    'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
+}
+/** Sección «Negocios»: los que hacen domicilios, primero los de mi municipio. */
+function h_dl_shops(array $in) {
+  $u = me(); $out = [];
+  foreach (rows("SELECT u.*, d.nom_mpio town FROM delivery_settings s JOIN users u ON u.id = s.user_id LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE s.active = 1 ORDER BY (u.mun_code = ?) DESC, u.name", [$u['mun_code'] ?? '']) as $b) {
+    if (!dl_biz_ok($b)) continue;
+    $items = dl_products((int)$b['id']);
+    if ($items) $out[] = ['id'=>(int)$b['id'], 'name'=>$b['name'], 'town'=>$b['town'], 'open'=>dl_open(dl_cfg((int)$b['id'])), 'photo'=>current(array_filter(array_column($items, 'photo'))) ?: ''];
+  }
+  return $out;
+}
+function h_dl_role(array $in) {
+  $u = need_user(); $c = dl_courier((int)$u['id']);
+  return $u['role'] === 'admin' ? 'admin' : (($c['status'] ?? '') === 'ok' ? 'courier' : ($u['acc_type'] === 'empresa' ? 'biz' : 'client'));
+}
+function h_dl_itemSave(array $in) {
+  $u = need_active(); $me = (int)$u['id']; $id = (int)($in['id'] ?? 0);
+  if (!dl_biz_ok($u)) jerr('Solo los negocios verificados pueden subir catálogo', 403);
+  $old = $id ? row('SELECT * FROM catalog_items WHERE id = ? AND biz_id = ?', [$id, $me]) : null;
+  if ($id && !$old) jerr('Producto no encontrado', 404);
+  if (!empty($in['remove']) && $old) { q('DELETE FROM catalog_items WHERE id = ?', [$id]); rm_file('listing', $old['photo']); return true; }
+  $name = s($in, 'name', 80); $price = (int)($in['price'] ?? 0);
+  if (mb_strlen($name) < 2 || $price < 100 || $price > DL_CAP) jerr('Escribe el nombre y un precio entre $100 y $150.000');
+  if (!$old && (int)val('SELECT COUNT(*) FROM catalog_items WHERE biz_id = ?', [$me]) >= 100) jerr('Máximo 100 productos');
+  rate_limit('catalog|' . $me, 60, 60);
+  $photo = $old['photo'] ?? null;
+  if (!empty($in['photo'])) { $photo = save_image((string)$in['photo'], 'listing', (string)$me); if ($old) rm_file('listing', $old['photo']); }
+  $v = [$name, s($in, 'desc', 200), s($in, 'section', 40), $price, $photo, (int)!empty($in['available'])];
+  if ($old) q('UPDATE catalog_items SET name=?, description=?, section=?, price=?, photo=?, available=? WHERE id=?', [...$v, $id]);
+  else q('INSERT INTO catalog_items (name,description,section,price,photo,available,biz_id) VALUES (?,?,?,?,?,?,?)', [...$v, $me]);
+  return true;
 }
 function dl_zones($list): array {
   $zones = [];
