@@ -1911,3 +1911,10 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .dlsel>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}.dlsel small{display:block;color:var(--mut)}
 [data-dlp]{position:relative}
 .dlbdg{position:absolute;top:0;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:#c62828;color:#fff;font:700 11px/18px Inter,sans-serif;font-style:normal;text-align:center}
+
+/* ---- VOLVER ---- */
+.dlbox .dlhead h2{flex:1;min-width:0}
+.dlback{flex:none;width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:50%;background:var(--gt);color:var(--tx);cursor:pointer}
+.dlbox [data-back]{display:none!important}
+.dlbox .btn[data-save]{min-height:48px}
+.dluno{width:100%;margin:10px 0 0}

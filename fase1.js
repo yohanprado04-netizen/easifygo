@@ -16,8 +16,14 @@
   }
   function show(title, html) {
     if (!box) { box = document.createElement('dialog'); box.style.cssText = 'width:min(720px,100vw);height:100dvh;max-height:100dvh;max-width:100vw;border:0;padding:16px;background:var(--bg,#fff);color:var(--tx,#111)'; box.className = 'dlbox'; document.body.appendChild(box); }
-    box.innerHTML = `<div class="dlhead"><h2>${title}</h2><button class="btn b4" data-x>Cerrar</button></div>${html}`;
+    box.innerHTML = `<div class="dlhead"><button type="button" class="dlback" data-atras aria-label="Volver">${ic('back', 22)}</button><h2>${title}</h2><button class="btn b4" data-x>Cerrar</button></div>${html}`;
     box.dataset.v = '';
+    box.querySelector('[data-atras]').onclick = () => {
+      const b = box.querySelector('[data-back]');
+      if (b) return b.click();
+      if (!S.me || box.dataset.v === 'orders') return box.close();
+      run(orders);
+    };
     box.querySelector('[data-x]').onclick = () => box.close();
     if (!box.open) box.showModal();
   }
@@ -40,7 +46,7 @@
   }, true);
 
   const carritos = {};   // lo que la persona va agregando en cada negocio
-  function cart(m) {
+  function cart(m, elegido) {
     let pos = {};
     const card = p => `<article class="dlprod">${ph(p) || '<div class="dlph dlnoph">Sin foto</div>'}<div class="dlinfo"><b>${e(p.title)}</b>${p.desc ? `<small>${e(p.desc)}</small>` : ''}<div class="dlbuy"><strong>${$(p.price)}</strong><div class="dlqty"><button type="button" data-step="-1" aria-label="Quitar ${e(p.title)}">−</button><input data-p="${p.id}" data-price="${p.price}" value="0" readonly aria-label="Cantidad de ${e(p.title)}"><button type="button" data-step="1" aria-label="Agregar ${e(p.title)}">+</button></div></div></div></article>`;
     const secs = [...new Set(m.items.map(p => p.section || 'Productos'))];
@@ -55,6 +61,7 @@
     box.scrollTop = 0;
     const qs = () => [...box.querySelectorAll('[data-p]')];
     const guardado = carritos[m.biz] || {};
+    if (elegido && !guardado[elegido]) guardado[elegido] = 1;
     qs().forEach(i => { i.value = guardado[i.dataset.p] || 0; });
     const esOtro = () => box.querySelector('#dl_barrio').selectedOptions[0].hasAttribute('data-otro');
     const sum = () => {
@@ -62,7 +69,7 @@
       carritos[m.biz] = Object.fromEntries(qs().map(i => [i.dataset.p, +i.value]));
       box.querySelector('[data-go]').textContent = otro ? 'Pedir precio del domicilio' : 'Enviar pedido';
       const s = qs().reduce((t, i) => t + i.dataset.price * +i.value, 0), n = qs().reduce((t, i) => t + +i.value, 0), f = +box.querySelector('#dl_barrio').selectedOptions[0].dataset.fee;
-      box.querySelector('[data-sum]').innerHTML = n ? `<span>Productos (${n})</span><span>${$(s)}</span><span>Domicilio</span><span>${otro ? 'Por confirmar' : $(f)}</span><b>Total</b><b>${otro ? $(s) + ' + domicilio' : $(s + f)}</b>` : '<span>Agrega productos con el botón +</span>';
+      box.querySelector('[data-sum]').innerHTML = n ? `<span>Productos (${n})</span><span>${$(s)}</span><span>Domicilio</span><span>${otro ? 'Por confirmar' : $(f)}</span><b>Total</b><b>${otro ? $(s) + ' + domicilio' : $(s + f)}</b>` : '';
       const sel = qs().filter(i => +i.value).map(i => { const p = m.items.find(x => String(x.id) === i.dataset.p); return `<div><span>${+i.value} × ${e(p.title)}<small>${$(p.price)} c/u</small></span><b>${$(p.price * i.value)}</b></div>`; }).join('');
       box.querySelector('[data-sel]').innerHTML = sel ? `<div class="dlsel"><h3 class="dlh">Tu pedido</h3>${sel}</div>` : '';
       box.querySelector('[data-go]').disabled = !m.open || !n || s < m.min;
@@ -140,8 +147,9 @@
     const txt = z => e(z.map(x => x.name + ': ' + x.fee).join('\n'));
     const parse = s => s.split('\n').map(l => l.match(/^(.+):\s*\$?([\d.]+)\s*$/)).filter(Boolean).map(m => ({ name: m[1].trim(), fee: +m[2].replace(/\./g, '') }));
     if (S.role === 'admin') {
-      show('Barrios y tarifas base', `<label>Municipio<select class="in" id="dl_mun">${muns.map(m => `<option value="${m.id}"${m.id === mun ? ' selected' : ''}>${e(m.name)}</option>`).join('')}</select></label><label>Uno por línea (Niño Jesús: 4000)<textarea class="in" id="dl_zones" rows="10">${txt(base)}</textarea></label>` + err + '<button class="btn" data-save>Guardar</button>');
-      box.querySelector('[data-save]').onclick = safe(async () => { await DB.call('dl.baseSave', { mun, zones: parse(v('zones')) }); await orders(); });
+      show('Barrios y tarifas base', `<label>Municipio<select class="in" id="dl_mun">${muns.map(m => `<option value="${m.id}"${m.id === mun ? ' selected' : ''}>${e(m.name)}</option>`).join('')}</select></label><label>Uno por línea (Niño Jesús: 4000)<textarea class="in" id="dl_zones" rows="10">${txt(base)}</textarea></label>` + err + '<button class="btn dlok" data-save>Guardar</button>');
+      box.querySelector('[data-save]').onclick = safe(async () => { await DB.call('dl.baseSave', { mun, zones: parse(v('zones')) }); toast('Guardado');
+        box.querySelector('[data-save]').textContent = 'Guardado ✓'; });
       box.querySelector('#dl_mun').onchange = ev => run(() => config(ev.target.value));
       return;
     }
@@ -149,11 +157,11 @@
     const chk = (id, label, on) => `<p><label><input type="checkbox" id="dl_${id}"${on ? ' checked' : ''}> ${label}</label></p>`;
     show('Mis domicilios', chk('active', 'Hago domicilios', c.active) + chk('open', 'Abierto (quítalo para cerrar ya)', c.openNow) + inp('from', 'Abre', c.from, 'time') + inp('to', 'Cierra', c.to, 'time') + inp('min', 'Pedido mínimo', c.min, 'number')
       + `<label>Barrios y tarifa, uno por línea (Niño Jesús: 4000)<textarea class="in" id="dl_zones" rows="5">${txt(c.zones.length ? c.zones : base)}</textarea></label>`
-      + err + '<button class="btn" data-save>Guardar</button>');
+      + err + '<button class="btn dlok" data-save>Guardar</button>');
     box.querySelector('[data-save]').onclick = safe(async () => {
       const zones = parse(v('zones'));
       await DB.call('dl.save', { active: box.querySelector('#dl_active').checked, openNow: box.querySelector('#dl_open').checked, from: v('from'), to: v('to'), min: +v('min'), zones });
-      await orders();
+      box.querySelector('[data-save]').textContent = 'Guardado ✓';
     });
   }
 
@@ -247,11 +255,11 @@
     const list = await feed, m = document.querySelector('#m');
     if (!list.length || S.tab !== 'home' || S.sec !== 'all' || m.querySelector('[data-feed]')) return;
     const el = document.createElement('section'); el.dataset.feed = '1'; el.className = 'wrap'; el.style.cssText = 'flex:none;padding-top:16px';
-    el.innerHTML = '<h2>Pide a los negocios</h2><div class="dlfeed">' + list.map(p => `<div class="box">${ph(p, 'wide')}<b>${e(p.title)}</b><br><small>${e(p.shop)}</small><br>${$(p.price)}<br><button type="button" class="btn" data-shop="${p.biz}">Pedir</button></div>`).join('') + '</div>';
+    el.innerHTML = '<h2>Pide a los negocios</h2><div class="dlfeed">' + list.map(p => `<div class="box">${ph(p, 'wide')}<b>${e(p.title)}</b><br><small>${e(p.shop)}</small><br>${$(p.price)}<br><button type="button" class="btn" data-shop="${p.biz}" data-title="${e(p.title)}">Pedir</button></div>`).join('') + '</div>';
     el.querySelectorAll('[data-shop]').forEach(b => b.onclick = () => run(async () => {
       if (!S.me) return needAcc();
       const shop = await DB.call('dl.menu', { biz: +b.dataset.shop });
-      if (shop) cart(shop);
+      if (shop) cart(shop, shop.items.find(x => x.title === b.dataset.title)?.id);
     }));
     m.prepend(el);
   }
@@ -286,7 +294,7 @@
       let fotos = [...(p.photos || [])];
       show(p.id ? 'Editar producto' : 'Nuevo producto', inp('name', 'Nombre', p.title || '') + inp('section', 'Sección (ej. Salchipapas, Bebidas)', p.section || '') + inp('desc', 'Descripción', p.desc || '') + inp('price', 'Precio', p.price || '', 'number')
         + '<p><b>Fotos</b> (hasta 6). La primera es la portada.</p><div class="dlfotos" data-fotos></div><input type="file" accept="image/*" multiple id="dl_photo" hidden><p><label><input type="checkbox" id="dl_av"' + (p.available === false ? '' : ' checked') + '> Disponible</label></p>' + err
-        + '<div class="dlsave"><button class="btn b4" data-back>Volver</button>' + (p.id ? '<button class="btn b4" data-del>Eliminar</button>' : '') + '<button class="btn" data-save>Guardar</button></div>');
+        + '<div class="dlsave"><button class="btn b4" data-back>Volver</button>' + (p.id ? '<button class="btn b4" data-del>Eliminar</button>' : '') + '<button class="btn dlok" data-save>Guardar</button></div>');
       const grid = box.querySelector('[data-fotos]'), file = box.querySelector('#dl_photo');
       const draw = () => {
         grid.innerHTML = fotos.map((u, i) => `<figure><button type="button" class="dlph" data-ph="${e(JSON.stringify([u]))}" aria-label="Ver foto ${i + 1}"><img src="${e(u)}" alt=""></button>${i ? `<button type="button" data-first="${i}">Portada</button>` : '<small>Portada</small>'}<button type="button" data-rm="${i}">Quitar</button></figure>`).join('')
@@ -538,13 +546,13 @@
     const at = document.querySelector('#ov .pvc');
     if (!c || !c.items.length || S.pvId !== id || !at || at.querySelector('[data-catp]')) return;
     const el = document.createElement('div'); el.dataset.catp = '1';
-    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + c.items.map(p => `<div class="box">${ph(p)} <b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small></div>`).join('')
-      + (S.me && String(S.me.id) === id ? '' : c.orders ? '<button class="btn b3" data-pedir-neg>Hacer pedido</button>' : '<p>Este negocio aún no recibe pedidos.</p>');
-    el.querySelector('[data-pedir-neg]')?.addEventListener('click', () => run(async () => {
+    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + c.items.map(p => `<div class="box">${ph(p)} <b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small>${S.me && String(S.me.id) === id || !c.orders ? '' : `<button type="button" class="btn dlok dluno" data-pedir-neg="${p.id}">Hacer pedido</button>`}</div>`).join('')
+      + (S.me && String(S.me.id) === id ? '' : c.orders ? '' : '<p>Este negocio aún no recibe pedidos.</p>');
+    el.querySelectorAll('[data-pedir-neg]').forEach(b => b.onclick = () => run(async () => {
       if (!S.me) return needAcc();
       const m = await DB.call('dl.menu', { biz: +id });
       if (!m) throw new Error('Este negocio ya no recibe pedidos');
-      ov(); cart(m);
+      ov(); cart(m, b.dataset.pedirNeg);
     }));
     at.prepend(el);
   }
