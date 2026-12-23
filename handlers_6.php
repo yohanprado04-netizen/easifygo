@@ -50,14 +50,15 @@ function dl_var_owner(array $r): ?array {
 function dl_var_items(array $r): array {
   $photos = json_arr($r['photos']); $out = [];
   foreach (items_of($r) as $i => $x) {
-    if (!isset($photos[$i], $x['q']) || $x['d'] === '' || $x['p'] <= 0) continue;
+    $bajo = !empty($x['b']);
+    if (!isset($photos[$i]) || (!$bajo && !isset($x['q'])) || $x['d'] === '' || $x['p'] <= 0) continue;
     $url = img_url('listing', $photos[$i]); $corto = mb_substr($x['d'], 0, 60);
-    $out[] = ['id'=>$i + 1, 'title'=>$corto, 'desc'=>$x['d'] === $corto ? '' : $x['d'], 'price'=>$x['p'], 'photo'=>$url, 'photos'=>[$url], 'stock'=>$x['q'], 'file'=>$photos[$i]];
+    $out[] = ['id'=>$i + 1, 'title'=>$corto, 'desc'=>$x['d'] === $corto ? '' : $x['d'], 'price'=>$x['p'], 'photo'=>$url, 'photos'=>[$url], 'stock'=>$bajo ? null : $x['q'], 'bajo'=>$bajo, 'file'=>$photos[$i]];
   }
   return $out;
 }
 function dl_var_pedir(array $r): bool {
-  return dl_var_owner($r) !== null && (bool)array_filter(dl_var_items($r), fn($p) => $p['stock'] > 0);
+  return dl_var_owner($r) !== null && (bool)array_filter(dl_var_items($r), fn($p) => $p['stock'] === null || $p['stock'] > 0);
 }
 function dl_var_menu(int $lid): ?array {
   $r = row('SELECT * FROM listings WHERE id = ?', [$lid]);
@@ -71,6 +72,7 @@ function dl_var_stock(int $order, int $signo): bool {
     $r = row('SELECT photos, items FROM listings WHERE id = ? FOR UPDATE', [$v['listing_id']]);
     $i = $r ? array_search($v['photo'], json_arr($r['photos']), true) : false;
     $items = $r ? items_of($r) : [];
+    if ($i !== false && !empty($items[$i]['b'])) continue;   // bajo pedido: no hay unidades que descontar
     if ($i === false || !isset($items[$i]['q'])) { if ($signo < 0) return false; continue; }
     $queda = $items[$i]['q'] + $signo * (int)$v['qty'];
     if ($queda < 0) return false;
@@ -210,6 +212,8 @@ function h_dl_order(array $in) {
   if (!$sel) jerr('Agrega al menos un producto');
   if ($sub > DL_CAP) jerr('El pedido no puede pasar de $150.000 en productos');
   if ($sub < $m['min']) jerr('El pedido mínimo es $' . number_format($m['min'], 0, ',', '.'));
+  foreach ($sel as &$x) if (!empty($x[0]['bajo'])) $x[0]['title'] .= ' (bajo pedido)';   // lo ven el negocio y el cliente en el pedido y el chat
+  unset($x);
   $pay = $sub + $zone['fee'];   // el total sale de los precios del vendedor
   rate_limit('order|' . $u['id'], 5, 60);
   $lat = is_numeric($in['lat'] ?? null) && abs((float)$in['lat']) <= 90 ? (float)$in['lat'] : null;

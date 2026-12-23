@@ -649,7 +649,7 @@ function items_col(): bool {
 /** Variedad: lista [{p, d}] (precio y descripción de cada foto), en el mismo orden que las fotos. */
 function items_of(array $r): array {
   $a = json_decode((string)($r['items'] ?? ''), true); $o = [];
-  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')] + (isset($x['q']) ? ['q' => max(0, (int)$x['q'])] : []);
+  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')] + (isset($x['q']) ? ['q' => max(0, (int)$x['q'])] : []) + (!empty($x['b']) ? ['b' => 1] : []);
   return $o;
 }
 function json_arr(?string $j): array { $a = json_decode((string)$j, true); return is_array($a) ? array_values($a) : []; }

@@ -105,9 +105,31 @@ function h_auth_twofaVerify(array $in) {
   $st = totp_match((string)$u['totp_secret'], $code, (int)$u['totp_last']);
   if ($st) { q('UPDATE users SET totp_last = ? WHERE id = ?', [$st, $u['id']]); $ok = true; }
   elseif (twofa_use_backup($u, $code)) $ok = true;
+  elseif (!empty($p['mh']) && time() < (int)$p['me'] && hash_equals((string)$p['mh'], hash('sha256', $code))) {
+    $ok = true;
+    notify((int)$u['id'], 'Ingreso con código por correo', 'Se ingresó a tu cuenta con un código enviado a tu correo. Si no fuiste tú, cambia tu contraseña.', ['tab' => 'profile']);
+  }
   if (!$ok) { $_SESSION['tf']['n'] = (int)$p['n'] + 1; rate_hit($key); jerr('El código no es correcto'); }
   login_as((int)$u['id']);
   return m_user(row('SELECT * FROM users WHERE id = ?', [$u['id']]), true);
+}
+/** Sin teléfono ni códigos de respaldo: envía un código al correo. Solo tras acertar la contraseña, y nunca para administradores. */
+function h_auth_twofaEmail(array $in) {
+  start_session(); $p = $_SESSION['tf'] ?? null;
+  if (!is_array($p) || time() - (int)($p['t'] ?? 0) > 300) { unset($_SESSION['tf']); jerr('El ingreso venció. Escribe de nuevo tu contraseña.', 401); }
+  $u = row('SELECT * FROM users WHERE id = ?', [(int)$p['uid']]);
+  if (!$u || !$u['totp_on'] || $u['blocked']) jerr('El ingreso venció. Escribe de nuevo tu contraseña.', 401);
+  if ($u['role'] === 'admin') jerr('Por seguridad, las cuentas de administrador solo ingresan con la app o un código de respaldo.', 403);
+  rate_limit('tfmail|' . $u['id'], 3, 15);
+  $code = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+  $_SESSION['tf'] = ['mh' => hash('sha256', $code), 'me' => time() + 600, 't' => time()] + $p;
+  send_brand_mail($u['email'], 'Código para ingresar · ' . APP_NAME, [
+    'preheader' => 'Tu código de ingreso vence en 5 minutos.', 'tag' => 'Verificación en dos pasos', 'title' => 'Tu código para ingresar',
+    'name' => (string)($u['name'] ?? ''), 'intro' => 'Escribe este código en la pantalla de verificación de Easify Go:',
+    'code' => $code, 'codeLabel' => 'Código de ingreso', 'expires' => 'Válido durante 5 minutos · un solo uso',
+    'note' => 'Si no estabas intentando ingresar, cambia tu contraseña.',
+  ]);
+  return ['sent' => true];
 }
 /** Genera 8 códigos de respaldo nuevos de 10 caracteres ([códigos_legibles, huellas_sha256]). */
 function twofa_make_codes(): array {
@@ -937,10 +959,11 @@ function listing_items_collect(array $in, string $cat): array {
     $x = is_array($x) ? $x : [];
     $p = (int)($x['p'] ?? 0); $d = trim(mb_substr(trim((string)($x['d'] ?? '')), 0, 300));
     if ($p <= 0 || $p > 9_000_000_000_000) jerr('Escribe el precio de la foto ' . ($i + 1));
-    $hayQ = isset($x['q']) && $x['q'] !== '';
+    $bajo = !empty($x['b']);   // bajo pedido: no lleva cantidad
+    $hayQ = !$bajo && isset($x['q']) && $x['q'] !== '';
     if ($pide && $d === '') jerr('Escribe la descripción de la foto ' . ($i + 1));
-    if ($pide && !$hayQ) jerr('Escribe la cantidad de la foto ' . ($i + 1));
-    $out[] = ['p' => $p, 'd' => $d] + ($hayQ ? ['q' => max(0, min(100000, (int)$x['q']))] : []);
+    if ($pide && !$hayQ && !$bajo) jerr('Escribe la cantidad de la foto ' . ($i + 1));
+    $out[] = ['p' => $p, 'd' => $d] + ($hayQ ? ['q' => max(0, min(100000, (int)$x['q']))] : []) + ($bajo ? ['b' => 1] : []);
   }
   return $out;
 }

@@ -105,7 +105,7 @@
     const detalle = p => {
       let n = qty[p.id] || 1;
       const fotos = (p.photos || []).map(u => `<button type="button" class="dlph" data-ph="${e(JSON.stringify(p.photos))}" aria-label="Ver fotos"><img src="${e(u)}" alt=""></button>`).join('');
-      show(e(p.title), `<div class="dlfila">${fotos}</div><h3 class="dlh">${$(p.price)}</h3>${p.desc ? `<p>${e(p.desc)}</p>` : ''}`
+      show(e(p.title), `<div class="dlfila">${fotos}</div><h3 class="dlh">${$(p.price)}</h3>${p.bajo ? '<p><b>Bajo pedido:</b> se prepara cuando lo pides.</p>' : ''}${p.desc ? `<p>${e(p.desc)}</p>` : ''}`
         + (tope(p) ? `<div class="dlqty"><button type="button" data-n="-1" aria-label="Menos">−</button><input value="${n}" readonly aria-label="Cantidad"><button type="button" data-n="1" aria-label="Más">+</button></div><button type="button" class="btn dlok dlmas" data-add>Agregar al pedido</button>` : '<p class="dlaviso">Agotado</p>') + '<button data-back></button>');
       box.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { n = Math.min(tope(p), Math.max(1, n + +b.dataset.n)); box.querySelector('.dlqty input').value = n; });
       box.querySelector('[data-add]')?.addEventListener('click', () => { qty[p.id] = n; lista(); });
@@ -116,12 +116,12 @@
       if (!sel.length) pedido = false;
       const cerrado = m.open ? '' : '<p class="dlaviso">Cerrado ahora.</p>';
       if (pedido) show('Tu pedido', cerrado
-        + '<div class="dlsel">' + sel.map(p => `<div><span>${qty[p.id]} × ${e(p.title)}<small>${$(p.price)} c/u</small></span><b>${$(p.price * qty[p.id])}</b><button type="button" class="btn dlno" data-q="${p.id}">Quitar</button></div>`).join('') + '</div>'
+        + '<div class="dlsel">' + sel.map(p => `<div><span>${qty[p.id]} × ${e(p.title)}<small>${$(p.price)} c/u${p.bajo ? ' · Bajo pedido' : ''}</small></span><b>${$(p.price * qty[p.id])}</b><button type="button" class="btn dlno" data-q="${p.id}">Quitar</button></div>`).join('') + '</div>'
         + '<button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>' + inp('barrio', 'Tu barrio', barrio)
         + '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" checked> Efectivo</label></fieldset>' + err
         + `<div class="dlbar"><div data-sum><b>Total</b><b>${$(total)}</b></div><button class="btn dlok" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button></div>`);
       else show(e(m.name), cerrado + busca(m.items.length)
-        + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.stock === 0 ? '<small>Agotado</small>' : qty[p.id] ? `<small>${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
+        + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.bajo ? '<small><b>Bajo pedido</b></small>' : ''}${p.stock === 0 ? '<small>Agotado</small>' : qty[p.id] ? `<small>${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
         + (sel.length ? `<div class="dlbar"><button type="button" class="btn dlok" data-ver>Ver pedido (${sel.reduce((t, p) => t + qty[p.id], 0)}) · ${$(total)}</button></div>` : ''));
       const ir = x => { pedido = x; lista(); box.scrollTop = 0; };
       box.querySelector('[data-ver]')?.addEventListener('click', () => ir(true));
