@@ -100,7 +100,7 @@
 
   // Negocio sin repartidor: productos de dos en dos, detalle al tocar, pedido en efectivo.
   function directo(m, elegido) {
-    const qty = carritos[m.biz] || (carritos[m.biz] = {}); let barrio = '', pedido = false;
+    const clave = m.listing ? 'v' + m.listing : m.biz; const qty = carritos[clave] || (carritos[clave] = {}); let barrio = '', pedido = false;
     const tope = p => Math.min(20, p.stock ?? 20);
     const detalle = p => {
       let n = qty[p.id] || 1;
@@ -127,18 +127,27 @@
       box.querySelector('[data-ver]')?.addEventListener('click', () => ir(true));
       box.querySelector('[data-more]')?.addEventListener('click', () => ir(false));
       if (pedido) box.querySelector('[data-atras]').onclick = () => ir(false);
+      else if (m.listing) box.querySelector('[data-atras]').onclick = () => box.close();
       box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => detalle(m.items.find(p => String(p.id) === b.dataset.it)));
       box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { delete qty[b.dataset.q]; lista(); });
       box.oninput = ev => { if (ev.target.id === 'dl_barrio') barrio = ev.target.value; };
       box.querySelector('[data-go]')?.addEventListener('click', safe(async () => {
         const btn = box.querySelector('[data-go]'); btn.disabled = true;
-        try { await DB.call('dl.order', { biz: m.biz, barrio: v('barrio'), ref: '', qty }); } finally { btn.disabled = false; }
-        delete carritos[m.biz]; box.oninput = null; await orders();
+        try { await DB.call('dl.order', { biz: m.biz, listing: m.listing, barrio: v('barrio'), ref: '', qty }); } finally { btn.disabled = false; }
+        delete carritos[clave]; box.oninput = null; await orders();
       }));
     };
     const p = m.items.find(x => String(x.id) === String(elegido));
     p ? detalle(p) : lista();
   }
+
+  // Anuncio de Variedad en Productos: pide sin entrar al perfil del negocio.
+  window.egPedirVar = id => run(async () => {
+    if (!S.me) return needAcc();
+    const m = await DB.call('dl.menu', { listing: id });
+    if (!m) throw new Error('Este anuncio ya no recibe pedidos');
+    cart(m);
+  });
 
   // Buscador de los catálogos: filtra por nombre, descripción o sección, sin importar tildes.
   const busca = n => n ? '<input type="search" class="in dlbusca" data-busca placeholder="Buscar en el catálogo" aria-label="Buscar en el catálogo"><p data-nada hidden>No encontramos productos con esa búsqueda.</p>' : '';
@@ -165,7 +174,7 @@
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}<option value="" data-otro data-fee="0">Mi barrio no está en la lista</option></select></label><div data-otrobox hidden>${inp('otro', 'Escribe tu barrio')}<p class="dlhint">El negocio te envía el precio del domicilio y tú confirmas.</p></div>`
       + inp('ref', 'Referencia (ej. frente a la tienda X)')
       + '<button type="button" class="btn b4" data-geo>Usar mi ubicación</button><p class="dlhint">Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map class="dlmap"></div></div>'
-      + `<div class="dlbar"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small>Pagas en efectivo al recibir.</small></div><div class="dlbar dlver"><button type="button" class="btn dlok" data-ver></button></div>`);
+      + `<div class="dlbar dlfin"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small>Pagas en efectivo al recibir.</small></div><div class="dlbar dlver"><button type="button" class="btn dlok" data-ver></button></div>`);
     box.scrollTop = 0;
     const qs = () => [...box.querySelectorAll('[data-p]')];
     const guardado = carritos[m.biz] || {};
@@ -178,7 +187,7 @@
       box.querySelector('[data-go]').textContent = otro ? 'Pedir precio del domicilio' : 'Enviar pedido';
       const s = qs().reduce((t, i) => t + i.dataset.price * +i.value, 0), n = qs().reduce((t, i) => t + +i.value, 0), f = +box.querySelector('#dl_barrio').selectedOptions[0].dataset.fee;
       box.querySelector('[data-sum]').innerHTML = n ? `<span>Productos (${n})</span><span>${$(s)}</span><span>Domicilio</span><span>${otro ? 'Por confirmar' : $(f)}</span><b>Total</b><b>${otro ? $(s) + ' + domicilio' : $(s + f)}</b>` : '';
-      const ver = box.querySelector('[data-ver]'); ver.disabled = !n; ver.textContent = n ? `Ver pedido (${n}) · ${$(s)}` : 'Elige tus productos';
+      const ver = box.querySelector('[data-ver]'); ver.disabled = !n; ver.textContent = n ? `Confirmar selección (${n}) · ${$(s)}` : 'Elige tus productos';
       box.querySelector('[data-go]').disabled = !m.open || !n || s < m.min;
       qs().forEach(i => i.closest('.dlprod').classList.toggle('on', +i.value > 0));
     };
@@ -190,11 +199,15 @@
       box.scrollTop = 0;
       if (p === 'pedido' && map) setTimeout(() => map.invalidateSize(), 50);
     };
-    box.querySelector('[data-more]').onclick = () => paso('elegir');
+    let antes = null;   // lo que había en el pedido al entrar a «Agregar más», por si vuelve sin confirmar
+    box.querySelector('[data-more]').onclick = () => { antes = qs().map(i => i.value); paso('elegir'); };
     box.querySelector('[data-ver]').onclick = () => paso('pedido');
-    box.querySelector('[data-atras]').onclick = () => box.dataset.paso === 'pedido' ? paso('elegir') : box.close();
+    box.querySelector('[data-atras]').onclick = () => {
+      if (box.dataset.paso === 'pedido' || !antes) return box.close();
+      qs().forEach((i, k) => { i.value = antes[k]; }); sum(); paso('pedido');
+    };
     paso(elegido ? 'pedido' : 'elegir');
-    box.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = b.parentNode.querySelector('input'); i.value = Math.min(20, Math.max(0, +i.value + +b.dataset.step)); sum(); if (box.dataset.paso === 'pedido' && !qs().some(x => +x.value)) paso('elegir'); });
+    box.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = b.parentNode.querySelector('input'); i.value = Math.min(20, Math.max(0, +i.value + +b.dataset.step)); sum(); if (box.dataset.paso === 'pedido' && !qs().some(x => +x.value)) { antes = null; paso('elegir'); } });
     const put = (lat, lng) => { pos = { lat, lng }; if (!map) return; if (!pin) { pin = L2.marker([lat, lng], { draggable: true }).addTo(map); pin.on('dragend', () => { pos = pin.getLatLng(); }); } pin.setLatLng([lat, lng]); };
     const el = box.querySelector('[data-map]');
     leaflet().then(() => {

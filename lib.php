@@ -649,7 +649,7 @@ function items_col(): bool {
 /** Variedad: lista [{p, d}] (precio y descripción de cada foto), en el mismo orden que las fotos. */
 function items_of(array $r): array {
   $a = json_decode((string)($r['items'] ?? ''), true); $o = [];
-  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')];
+  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')] + (isset($x['q']) ? ['q' => max(0, (int)$x['q'])] : []);
   return $o;
 }
 function json_arr(?string $j): array { $a = json_decode((string)$j, true); return is_array($a) ? array_values($a) : []; }
@@ -754,6 +754,8 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
     'ea' => !empty($r['event_at']) ? substr((string)$r['event_at'], 0, 16) : '', 'et' => $r['event_type'] ?? '',
     'd' => $r['description'], 'o' => $s['name'] ?? '', 'uid' => (int)$r['user_id'],
     'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos, 'it' => ($r['category_id'] ?? '') === 'var' ? items_of($r) : [], 'docs' => $docs,
+    /* pedir = Variedad de un negocio sin repartidor: se puede pedir desde Productos sin entrar al perfil */
+    'pedir' => function_exists('dl_var_pedir') && dl_var_pedir($r),
     's' => $r['status'], 'paused' => (bool)$r['paused'], 'sold' => (bool)$r['sold'],
     'vw' => (int)$r['view_count'], 'ch' => (int)$r['chat_count'], 'fv' => (int)$r['fav_count'], 'ts' => ms($r['created_at']),
     'seller' => $s ? ['id' => $s['id'], 'name' => $s['name'], 'uname' => $s['uname'], 'av' => $s['av'], 'vf' => $s['vf']] : null,

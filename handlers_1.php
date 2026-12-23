@@ -930,12 +930,17 @@ function listing_items_collect(array $in, string $cat): array {
   if ($cat !== 'var') return [];
   if (!items_col()) jerr('El servidor necesita aplicar la actualización 023 de la base de datos (categoría Variedad)', 500);
   $src = is_array($in['it'] ?? null) ? array_values($in['it']) : [];
+  // Negocio sin repartidor en Productos: para poder recibir pedidos, cada foto exige precio, descripción y cantidad.
+  $pide = ($in['sec'] ?? '') === 'prod' && function_exists('dl_var_biz') && dl_var_biz(me());
   $out = [];
   foreach (array_slice($src, 0, 15) as $i => $x) {
     $x = is_array($x) ? $x : [];
     $p = (int)($x['p'] ?? 0); $d = trim(mb_substr(trim((string)($x['d'] ?? '')), 0, 300));
     if ($p <= 0 || $p > 9_000_000_000_000) jerr('Escribe el precio de la foto ' . ($i + 1));
-    $out[] = ['p' => $p, 'd' => $d];
+    $hayQ = isset($x['q']) && $x['q'] !== '';
+    if ($pide && $d === '') jerr('Escribe la descripción de la foto ' . ($i + 1));
+    if ($pide && !$hayQ) jerr('Escribe la cantidad de la foto ' . ($i + 1));
+    $out[] = ['p' => $p, 'd' => $d] + ($hayQ ? ['q' => max(0, min(100000, (int)$x['q']))] : []);
   }
   return $out;
 }
@@ -1009,6 +1014,8 @@ function h_listings_update(array $in) {
     $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;
   }
   $oldItems = items_col() ? items_of($r) : []; $itemsChanged = $items !== $oldItems && ($items || $oldItems);
+  $sinQ = fn(array $l) => array_map(fn($x) => ['p' => $x['p'], 'd' => $x['d']], $l);   // cambiar solo la cantidad no manda el anuncio a revisión
+  $itemsContent = $sinQ($items) !== $sinQ($oldItems);
   if (count($new) < listing_photo_min($f['pub_sec'])) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Deja mínimo ' . listing_photo_min($f['pub_sec']) . ' fotos'); }
   $docsChanged = $docs != docs_of($r);
   $oldPrice = (int)$r['price']; $newPrice = (int)$f['price'];
@@ -1018,7 +1025,7 @@ function h_listings_update(array $in) {
   /* Si el anuncio YA estaba aprobado ('ok'), bajar su precio, activar/ajustar/quitar una promoción (sin subir el precio normal aprobado)
    * o reordenar sus fotos ya aprobadas (sin subir fotos nuevas) NO lo oculta ni lo devuelve a revisión. */
   $contentChanged = $f['title'] !== $r['title'] || $f['category_id'] !== $r['category_id'] || $f['pub_sec'] !== $oldSec || $f['event_at'] !== $r['event_at'] || $f['event_type'] !== $r['event_type']
-    || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh) || $docsChanged || $itemsChanged;
+    || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh) || $docsChanged || $itemsContent;
   $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
   $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
   $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;

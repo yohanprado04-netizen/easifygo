@@ -4,6 +4,7 @@ defined('CM_API') or exit;
 /* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
 function ensure_fase1_schema(): void {
   foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos', '032_cotizaciones', '033_sin_repartidor'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
+  db()->exec('CREATE TABLE IF NOT EXISTS order_var (order_id INT NOT NULL, idx INT NOT NULL, listing_id INT NOT NULL, photo VARCHAR(255) NOT NULL, qty INT NOT NULL, PRIMARY KEY (order_id, idx))');
 }
 function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
 function dl_courier_on(int $id): bool { $r = row('SELECT courier FROM dl_modes WHERE user_id = ?', [$id]); return !$r || (bool)$r['courier']; }
@@ -28,7 +29,58 @@ function dl_products(int $id): array {
       'stock'=>($k = row('SELECT stock FROM catalog_stock WHERE item_id = ?', [$p['id']])) ? (int)$k['stock'] : null],
     rows('SELECT * FROM catalog_items WHERE biz_id = ? ORDER BY section, name', [$id]));
 }
+/* ---------- Variedad en Productos: pedir directo desde el anuncio (solo negocios sin repartidor). ---------- */
+function dl_var_biz(?array $u): bool {
+  try { return $u && dl_biz_ok($u) && !dl_courier_on((int)$u['id']); }
+  catch (Throwable $e) { error_log('[easifygo] dl_var_biz: ' . $e->getMessage()); return false; }
+}
+/** El negocio dueño del anuncio, solo si el anuncio se puede pedir (Productos + Variedad, aprobado, sin repartidor). */
+function dl_var_owner(array $r): ?array {
+  static $cache = [];
+  if ($r['category_id'] !== 'var' || listing_sec_of($r) !== 'prod' || $r['status'] !== 'ok' || $r['paused'] || $r['sold']) return null;
+  $id = (int)$r['user_id'];
+  if (!array_key_exists($id, $cache)) {
+    $u = row('SELECT * FROM users WHERE id = ?', [$id]); $ok = dl_var_biz($u);
+    try { $ok = $ok && dl_cfg($id)['active']; } catch (Throwable $e) { $ok = false; }
+    $cache[$id] = $ok ? $u : null;
+  }
+  return $cache[$id];
+}
+/** Cada foto con descripción y cantidad es un producto que se puede pedir. La clave es la posición de la foto (desde 1). */
+function dl_var_items(array $r): array {
+  $photos = json_arr($r['photos']); $out = [];
+  foreach (items_of($r) as $i => $x) {
+    if (!isset($photos[$i], $x['q']) || $x['d'] === '' || $x['p'] <= 0) continue;
+    $url = img_url('listing', $photos[$i]); $corto = mb_substr($x['d'], 0, 60);
+    $out[] = ['id'=>$i + 1, 'title'=>$corto, 'desc'=>$x['d'] === $corto ? '' : $x['d'], 'price'=>$x['p'], 'photo'=>$url, 'photos'=>[$url], 'stock'=>$x['q'], 'file'=>$photos[$i]];
+  }
+  return $out;
+}
+function dl_var_pedir(array $r): bool {
+  return dl_var_owner($r) !== null && (bool)array_filter(dl_var_items($r), fn($p) => $p['stock'] > 0);
+}
+function dl_var_menu(int $lid): ?array {
+  $r = row('SELECT * FROM listings WHERE id = ?', [$lid]);
+  if (!$r || !($u = dl_var_owner($r)) || !($items = dl_var_items($r))) return null;
+  $c = dl_cfg((int)$u['id']);
+  return ['direct'=>true, 'listing'=>$lid, 'biz'=>(int)$u['id'], 'name'=>$r['title'], 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>[], 'items'=>$items];
+}
+/** Al confirmar el pedido se descuentan las unidades; si se cancela, vuelven. false = no alcanzan. */
+function dl_var_stock(int $order, int $signo): bool {
+  foreach (rows('SELECT * FROM order_var WHERE order_id = ?', [$order]) as $v) {
+    $r = row('SELECT photos, items FROM listings WHERE id = ? FOR UPDATE', [$v['listing_id']]);
+    $i = $r ? array_search($v['photo'], json_arr($r['photos']), true) : false;
+    $items = $r ? items_of($r) : [];
+    if ($i === false || !isset($items[$i]['q'])) { if ($signo < 0) return false; continue; }
+    $queda = $items[$i]['q'] + $signo * (int)$v['qty'];
+    if ($queda < 0) return false;
+    $items[$i]['q'] = $queda;
+    q('UPDATE listings SET items = ? WHERE id = ?', [json_encode($items, JSON_UNESCAPED_UNICODE), $v['listing_id']]);
+  }
+  return true;
+}
 function h_dl_menu(array $in) {
+  if (!empty($in['listing'])) return dl_var_menu((int)$in['listing']);
   $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['biz'] ?? 0)]);
   if (!$u || !dl_biz_ok($u)) return null;
   $c = dl_cfg((int)$u['id']);
@@ -169,7 +221,10 @@ function h_dl_order(array $in) {
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'creado', $u['id'], now()]);
   if ($direct) {
     q('INSERT INTO order_direct VALUES (?)', [$id]);
-    foreach ($sel as [$p, $n]) q('INSERT INTO order_stock VALUES (?,?,?)', [$id, $p['id'], $n]);
+    foreach ($sel as [$p, $n]) {
+      if (!empty($m['listing'])) q('INSERT INTO order_var VALUES (?,?,?,?,?)', [$id, $p['id'], $m['listing'], $p['file'], $n]);
+      else q('INSERT INTO order_stock VALUES (?,?,?)', [$id, $p['id'], $n]);
+    }
   }
   if ($otro) q('INSERT INTO order_quotes VALUES (?,?)', [$id, 'pendiente']);
   db()->commit();
@@ -218,6 +273,8 @@ function h_dl_status(array $in) {
       if ($queda <= 3) $pocos[] = $x['name'] . ': quedan ' . $queda;
     } elseif ($to === 'cancelado' && $o['status'] !== 'creado') q('UPDATE catalog_stock SET stock = stock + ? WHERE item_id = ?', [$x['qty'], $x['item_id']]);
   }
+  if ($direct && $to === 'aceptado' && !dl_var_stock($id, -1)) { db()->rollBack(); jerr('No hay suficientes unidades en el anuncio', 409); }
+  if ($direct && $to === 'cancelado' && $o['status'] !== 'creado') dl_var_stock($id, 1);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $u['id'], now()]);
   db()->commit();
   if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
