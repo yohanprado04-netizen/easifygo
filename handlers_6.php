@@ -3,12 +3,14 @@ declare(strict_types=1);
 defined('CM_API') or exit;
 /* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
 function ensure_fase1_schema(): void {
-  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos', '032_cotizaciones'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
+  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos', '032_cotizaciones', '033_sin_repartidor'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
 }
 function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
+function dl_courier_on(int $id): bool { $r = row('SELECT courier FROM dl_modes WHERE user_id = ?', [$id]); return !$r || (bool)$r['courier']; }
 function dl_cfg(int $id): array {
-  $c = row('SELECT * FROM delivery_settings WHERE user_id = ?', [$id]) ?? ['active'=>0,'open_now'=>1,'open_time'=>'08:00','close_time'=>'20:00','min_order'=>0,'zones'=>'[]','off_items'=>'[]'];
-  return ['active'=>(bool)$c['active'], 'openNow'=>(bool)$c['open_now'], 'from'=>$c['open_time'], 'to'=>$c['close_time'], 'min'=>(int)$c['min_order'],
+  $rep = dl_courier_on($id);
+  $c = row('SELECT * FROM delivery_settings WHERE user_id = ?', [$id]) ?? ['active'=>$rep ? 0 : 1,'open_now'=>1,'open_time'=>$rep ? '08:00' : '00:00','close_time'=>$rep ? '20:00' : '23:59','min_order'=>0,'zones'=>'[]','off_items'=>'[]'];
+  return ['courier'=>$rep, 'active'=>(bool)$c['active'], 'openNow'=>(bool)$c['open_now'], 'from'=>$c['open_time'], 'to'=>$c['close_time'], 'min'=>(int)$c['min_order'],
     'zones'=>json_decode($c['zones'], true) ?: [], 'off'=>json_decode($c['off_items'], true) ?: []];
 }
 function dl_open(array $c): bool {
@@ -22,7 +24,8 @@ function dl_files(int $item, ?string $cover): array {
 function dl_urls(int $item, ?string $cover): array { return array_map(fn($f) => img_url('listing', $f), dl_files($item, $cover)); }
 function dl_products(int $id): array {
   return array_map(fn($p) => ['id'=>(int)$p['id'], 'title'=>$p['name'], 'desc'=>$p['description'], 'section'=>$p['section'], 'price'=>(int)$p['price'],
-      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo']), 'available'=>(bool)$p['available']],
+      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo']), 'available'=>(bool)$p['available'],
+      'stock'=>($k = row('SELECT stock FROM catalog_stock WHERE item_id = ?', [$p['id']])) ? (int)$k['stock'] : null],
     rows('SELECT * FROM catalog_items WHERE biz_id = ? ORDER BY section, name', [$id]));
 }
 function h_dl_menu(array $in) {
@@ -30,7 +33,7 @@ function h_dl_menu(array $in) {
   if (!$u || !dl_biz_ok($u)) return null;
   $c = dl_cfg((int)$u['id']);
   if (!$c['active']) return null;
-  return ['biz'=>(int)$u['id'], 'name'=>$u['name'], 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
+  return ['direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
     'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
 }
 /** Inicio: últimos productos disponibles de los negocios que reciben pedidos. */
@@ -59,7 +62,7 @@ function h_dl_shops(array $in) {
 function h_dl_profile(array $in) {
   $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['biz'] ?? 0)]);
   if (!$u || !dl_biz_ok($u)) return null;
-  return ['orders'=>dl_cfg((int)$u['id'])['active'], 'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
+  return ['direct'=>!dl_courier_on((int)$u['id']), 'orders'=>dl_cfg((int)$u['id'])['active'], 'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
 }
 function h_dl_role(array $in) {
   $u = need_user(); $c = dl_courier((int)$u['id']);
@@ -91,6 +94,10 @@ function h_dl_itemSave(array $in) {
   $v = [$name, s($in, 'desc', 200), s($in, 'section', 40), $price, $files[0] ?? null, (int)!empty($in['available'])];
   if ($old) q('UPDATE catalog_items SET name=?, description=?, section=?, price=?, photo=?, available=? WHERE id=?', [...$v, $id]);
   else { q('INSERT INTO catalog_items (name,description,section,price,photo,available,biz_id) VALUES (?,?,?,?,?,?,?)', [...$v, $me]); $id = (int)db()->lastInsertId(); }
+  if (isset($in['stock'])) {
+    if ((string)$in['stock'] === '') q('DELETE FROM catalog_stock WHERE item_id = ?', [$id]);
+    else q('REPLACE INTO catalog_stock VALUES (?,?)', [$id, max(0, min(100000, (int)$in['stock']))]);
+  }
   q('DELETE FROM catalog_photos WHERE item_id = ?', [$id]);
   foreach (array_slice($files, 1) as $f) q('INSERT INTO catalog_photos (item_id, file) VALUES (?,?)', [$id, $f]);
   foreach (array_diff($had, $files) as $f) rm_file('listing', $f);
@@ -123,7 +130,8 @@ function h_dl_save(array $in) {
   $zones = dl_zones($in['zones'] ?? []);
   $from = s($in, 'from', 5); $to = s($in, 'to', 5);
   foreach ([$from, $to] as $t) if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t)) jerr('Horario no válido');
-  if (!empty($in['active']) && !$zones) jerr('Agrega al menos un barrio con su tarifa');
+  if (isset($in['courier'])) q('REPLACE INTO dl_modes VALUES (?,?)', [$u['id'], (int)!empty($in['courier'])]);
+  if (!empty($in['active']) && !$zones && dl_courier_on((int)$u['id'])) jerr('Agrega al menos un barrio con su tarifa');
   q('REPLACE INTO delivery_settings VALUES (?,?,?,?,?,?,?,?)', [$u['id'], (int)!empty($in['active']), (int)!empty($in['openNow']), $from, $to,
     max(0, min(1000000, (int)($in['min'] ?? 0))), json_encode($zones, JSON_UNESCAPED_UNICODE), json_encode(array_map('intval', (array)($in['off'] ?? [])))]);
   return h_dl_config([]);
@@ -136,13 +144,15 @@ function h_dl_order(array $in) {
   if ($m['biz'] === (int)$u['id']) jerr('No puedes pedirte a ti mismo');
   if (!$m['open']) jerr('El negocio está cerrado');
   $otro = !empty($in['otro']);   // barrio fuera de la lista: el negocio pone el precio del domicilio
-  $zone = $otro ? ['name'=>s($in, 'barrio', 80), 'fee'=>0] : current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80)));
+  $direct = !empty($m['direct']); $otro = $otro && !$direct;
+  $zone = ($otro || $direct) ? ['name'=>s($in, 'barrio', 80), 'fee'=>0] : current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80)));
   if (!$zone || mb_strlen($zone['name']) < 3) jerr($otro ? 'Escribe tu barrio' : 'Elige tu barrio');
   $ref = s($in, 'ref', 160);
-  if (mb_strlen($ref) < 4) jerr('Escribe una referencia para encontrarte');
+  if (mb_strlen($ref) < 4 && !$direct) jerr('Escribe una referencia para encontrarte');
   $sel = []; $sub = 0;
   foreach ($m['items'] as $p) {
     $n = min(20, max(0, (int)($in['qty'][$p['id']] ?? 0)));
+    if ($n && $p['stock'] !== null && $n > $p['stock']) jerr('Solo quedan ' . $p['stock'] . ' de ' . $p['title']);
     if ($n) { $sel[] = [$p, $n]; $sub += $p['price'] * $n; }
   }
   if (!$sel) jerr('Agrega al menos un producto');
@@ -157,6 +167,10 @@ function h_dl_order(array $in) {
   $id = (int)db()->lastInsertId();
   foreach ($sel as [$p, $n]) q('INSERT INTO order_items VALUES (?,?,?,?,?)', [$id, $p['id'], $p['title'], $p['price'], $n]);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'creado', $u['id'], now()]);
+  if ($direct) {
+    q('INSERT INTO order_direct VALUES (?)', [$id]);
+    foreach ($sel as [$p, $n]) q('INSERT INTO order_stock VALUES (?,?,?)', [$id, $p['id'], $n]);
+  }
   if ($otro) q('INSERT INTO order_quotes VALUES (?,?)', [$id, 'pendiente']);
   db()->commit();
   dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . ($otro ? '. Productos: $' . number_format($sub, 0, ',', '.') . '. Falta el precio del domicilio' : '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.')) . '. Barrio: ' . $zone['name'] . '.');
@@ -167,6 +181,7 @@ function h_dl_list(array $in) {
   $u = need_user(); $me = (int)$u['id'];
   return array_map(fn($o) => ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
+      'direct'=>(bool)val('SELECT 1 FROM order_direct WHERE order_id = ?', [$o['id']]),
       'quote'=>$o['status'] === 'creado' ? (string)val('SELECT state FROM order_quotes WHERE order_id = ?', [$o['id']]) : '',
       'code'=>(int)$o['buyer_id'] === $me   // el cliente ve el de entrega; el negocio el de recogida desde que confirma
         ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
@@ -189,13 +204,26 @@ function h_dl_status(array $in) {
   if (!$o || (!$biz && (int)$o['buyer_id'] !== (int)$u['id'])) jerr('Pedido no encontrado', 404);
   $next = $biz ? ['creado'=>['aceptado','rechazado'], 'aceptado'=>['listo','preparando','cancelado'], 'preparando'=>['listo','cancelado']] : ['creado'=>['cancelado']];
   if ($to === 'aceptado' && val('SELECT 1 FROM order_quotes WHERE order_id = ?', [$id])) jerr('Primero envía el precio del domicilio y espera la confirmación del cliente', 409);
+  $direct = (bool)val('SELECT 1 FROM order_direct WHERE order_id = ?', [$id]);
+  if ($direct && $biz) $next['listo'] = ['entregado','cancelado'];
   if (!in_array($to, $next[$o['status']] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
   if (in_array($to, ['rechazado','cancelado'], true) && $biz && $why === '') jerr('Escribe el motivo');
-  if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) jerr('El pedido ya cambió', 409);
+  $pocos = [];
+  db()->beginTransaction();
+  if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) { db()->rollBack(); jerr('El pedido ya cambió', 409); }
+  foreach ($direct ? rows('SELECT s.item_id, s.qty, i.name, k.stock FROM order_stock s JOIN catalog_items i ON i.id = s.item_id JOIN catalog_stock k ON k.item_id = s.item_id WHERE s.order_id = ?', [$id]) : [] as $x) {
+    if ($to === 'aceptado') {
+      if (!q('UPDATE catalog_stock SET stock = stock - ? WHERE item_id = ? AND stock >= ?', [$x['qty'], $x['item_id'], $x['qty']])->rowCount()) { db()->rollBack(); jerr('No hay suficientes unidades de ' . $x['name'], 409); }
+      $queda = (int)$x['stock'] - (int)$x['qty'];
+      if ($queda <= 3) $pocos[] = $x['name'] . ': quedan ' . $queda;
+    } elseif ($to === 'cancelado' && $o['status'] !== 'creado') q('UPDATE catalog_stock SET stock = stock + ? WHERE item_id = ?', [$x['qty'], $x['item_id']]);
+  }
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $u['id'], now()]);
-  if ($to === 'listo') foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
+  db()->commit();
+  if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
+  if ($to === 'listo' && !$direct) foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
     notify((int)$c['user_id'], "Pedido #$id listo para recoger", $u['name'] . ' · ' . $o['barrio'], ['tab'=>'profile', 'dl'=>$id, 'rep'=>1]);
-  if ($biz) dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id " . (['aceptado'=>'CONFIRMADO', 'rechazado'=>'RECHAZADO', 'preparando'=>'en preparación', 'listo'=>'listo para recoger', 'cancelado'=>'CANCELADO'][$to]) . ($why ? ": $why" : '.'));
+  if ($biz) dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id " . (['aceptado'=>'CONFIRMADO', 'rechazado'=>'RECHAZADO', 'preparando'=>'en preparación', 'listo'=>'listo para recoger', 'cancelado'=>'CANCELADO', 'entregado'=>'entregado'][$to]) . ($why ? ": $why" : '.'));
   notify((int)($biz ? $o['buyer_id'] : $o['biz_id']), "Pedido #$id: $to", $why, ['tab'=>'profile', 'dl'=>$id]);
   return true;
 }
@@ -235,7 +263,7 @@ function h_dl_courier(array $in) {
   $u = need_user(); $me = (int)$u['id']; $c = dl_courier($me);
   $sel = 'SELECT o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
   $free = $c && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
-    ? rows("$sel WHERE o.status = 'listo' AND b.mun_code = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$u['mun_code'], $me, $me]) : [];
+    ? rows("$sel WHERE o.status = 'listo' AND o.id NOT IN (SELECT order_id FROM order_direct) AND b.mun_code = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$u['mun_code'], $me, $me]) : [];
   // Antes de aceptar no se muestran los datos del cliente.
   $free = array_map(fn($o) => array_diff_key($o, ['ref'=>1, 'lat'=>1, 'lng'=>1, 'client'=>1]), $free);
   $mine = rows("$sel JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? ORDER BY o.id DESC LIMIT 30", [$me]);
@@ -312,7 +340,7 @@ function h_dl_claim(array $in) {
   $d = dl_debt($me, (int)$o['biz_id']);
   if ($d['late']) { db()->rollBack(); jerr('Tienes dinero de días anteriores sin rendir a este negocio'); }
   if ($d['total'] + (int)$o['subtotal'] > DL_CAP) { db()->rollBack(); jerr('Con este pedido pasarías el tope de $150.000 con este negocio. Rinde primero.'); }
-  if (!q("UPDATE orders SET status = 'asignado' WHERE id = ? AND status = 'listo'", [$id])->rowCount()) { db()->rollBack(); jerr('Otro repartidor ya tomó este pedido', 409); }
+  if (!q("UPDATE orders SET status = 'asignado' WHERE id = ? AND status = 'listo' AND id NOT IN (SELECT order_id FROM order_direct)", [$id])->rowCount()) { db()->rollBack(); jerr('Otro repartidor ya tomó este pedido', 409); }
   q('INSERT INTO order_courier VALUES (?,?)', [$id, $me]);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'asignado', $me, now()]);
   db()->commit();

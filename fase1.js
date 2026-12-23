@@ -45,13 +45,66 @@
     CUR = JSON.parse(b.dataset.ph); lb(0);
   }, true);
 
+  const emp0 = window.actEmp, val0 = window.actVal;
+  window.actEmp = function (p) {
+    const h = emp0.apply(this, arguments);
+    return p !== 'a' ? h : h.replace(/(<div id="a_emp"[^>]*>)/, '$1<fieldset class="dlmodo"><legend>¿Cómo entregas tus pedidos?</legend><label><input type="radio" name="a_rep" value="1" checked> Necesito repartidor</label><label><input type="radio" name="a_rep" value="0"> Sin repartidor</label></fieldset>');
+  };
+  window.actVal = function (p) { const r = val0.apply(this, arguments); if (r && p === 'a') r.sinRep = !!document.querySelector('[name="a_rep"][value="0"]:checked'); return r; };
+
+  // Negocio sin repartidor: productos de dos en dos, detalle al tocar, pedido en efectivo.
+  function directo(m, elegido) {
+    const qty = carritos[m.biz] || (carritos[m.biz] = {}); let barrio = '';
+    const tope = p => Math.min(20, p.stock ?? 20);
+    const detalle = p => {
+      let n = qty[p.id] || 1;
+      const fotos = (p.photos || []).map(u => `<button type="button" class="dlph" data-ph="${e(JSON.stringify(p.photos))}" aria-label="Ver fotos"><img src="${e(u)}" alt=""></button>`).join('');
+      show(e(p.title), `<div class="dlfila">${fotos}</div><h3 class="dlh">${$(p.price)}</h3>${p.desc ? `<p>${e(p.desc)}</p>` : ''}`
+        + (tope(p) ? `<div class="dlqty"><button type="button" data-n="-1" aria-label="Menos">−</button><input value="${n}" readonly aria-label="Cantidad"><button type="button" data-n="1" aria-label="Más">+</button></div><button type="button" class="btn dlok dlmas" data-add>Agregar al pedido</button>` : '<p class="dlaviso">Agotado</p>') + '<button data-back></button>');
+      box.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { n = Math.min(tope(p), Math.max(1, n + +b.dataset.n)); box.querySelector('.dlqty input').value = n; });
+      box.querySelector('[data-add]')?.addEventListener('click', () => { qty[p.id] = n; lista(); });
+      box.querySelector('[data-back]').onclick = () => lista();
+    };
+    const lista = () => {
+      const sel = m.items.filter(p => qty[p.id]), total = sel.reduce((t, p) => t + p.price * qty[p.id], 0);
+      show(e(m.name), (m.open ? '' : '<p class="dlaviso">Cerrado ahora.</p>')
+        + busca(m.items.length) + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.stock === 0 ? '<small>Agotado</small>' : qty[p.id] ? `<small>${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
+        + (sel.length ? '<div class="dlsel"><h3 class="dlh">Tu pedido</h3>' + sel.map(p => `<div><span>${qty[p.id]} × ${e(p.title)}<small>${$(p.price)} c/u</small></span><b>${$(p.price * qty[p.id])}</b><button type="button" class="btn dlno" data-q="${p.id}">Quitar</button></div>`).join('') + '</div>'
+          + inp('barrio', 'Tu barrio', barrio) + '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" checked> Efectivo</label></fieldset>' : '')
+        + err + (sel.length ? `<div class="dlbar"><div data-sum><b>Total</b><b>${$(total)}</b></div><button class="btn dlok" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button></div>` : ''));
+      box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => detalle(m.items.find(p => String(p.id) === b.dataset.it)));
+      box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { delete qty[b.dataset.q]; lista(); });
+      box.oninput = ev => { if (ev.target.id === 'dl_barrio') barrio = ev.target.value; };
+      box.querySelector('[data-go]')?.addEventListener('click', safe(async () => {
+        const btn = box.querySelector('[data-go]'); btn.disabled = true;
+        try { await DB.call('dl.order', { biz: m.biz, barrio: v('barrio'), ref: '', qty }); } finally { btn.disabled = false; }
+        delete carritos[m.biz]; box.oninput = null; await orders();
+      }));
+    };
+    const p = m.items.find(x => String(x.id) === String(elegido));
+    p ? detalle(p) : lista();
+  }
+
+  // Buscador de los catálogos: filtra por nombre, descripción o sección, sin importar tildes.
+  const busca = n => n ? '<input type="search" class="in dlbusca" data-busca placeholder="Buscar en el catálogo" aria-label="Buscar en el catálogo"><p data-nada hidden>No encontramos productos con esa búsqueda.</p>' : '';
+  const llano = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  document.addEventListener('input', ev => {
+    if (!ev.target.matches('[data-busca]')) return;
+    const root = ev.target.closest('[data-catp], dialog'), q = llano(ev.target.value.trim());
+    const items = [...root.querySelectorAll('.dlprod, .dlitem, :scope > .box')];
+    items.forEach(x => { x.hidden = !llano(x.textContent + ' ' + (x.dataset.sec || '')).includes(q); });
+    root.querySelectorAll('h3[data-sec]').forEach(h => { h.hidden = !items.some(x => !x.hidden && x.dataset.sec === h.dataset.sec); });
+    root.querySelector('[data-nada]').hidden = items.some(x => !x.hidden);
+  });
+
   const carritos = {};   // lo que la persona va agregando en cada negocio
   function cart(m, elegido) {
+    if (m.direct) return directo(m, elegido);
     let pos = {};
-    const card = p => `<article class="dlprod">${ph(p) || '<div class="dlph dlnoph">Sin foto</div>'}<div class="dlinfo"><b>${e(p.title)}</b>${p.desc ? `<small>${e(p.desc)}</small>` : ''}<div class="dlbuy"><strong>${$(p.price)}</strong><div class="dlqty"><button type="button" data-step="-1" aria-label="Quitar ${e(p.title)}">−</button><input data-p="${p.id}" data-price="${p.price}" value="0" readonly aria-label="Cantidad de ${e(p.title)}"><button type="button" data-step="1" aria-label="Agregar ${e(p.title)}">+</button></div></div></div></article>`;
+    const card = p => `<article class="dlprod" data-sec="${e(p.section || 'Productos')}">${ph(p) || '<div class="dlph dlnoph">Sin foto</div>'}<div class="dlinfo"><b>${e(p.title)}</b>${p.desc ? `<small>${e(p.desc)}</small>` : ''}<div class="dlbuy"><strong>${$(p.price)}</strong><div class="dlqty"><button type="button" data-step="-1" aria-label="Quitar ${e(p.title)}">−</button><input data-p="${p.id}" data-price="${p.price}" value="0" readonly aria-label="Cantidad de ${e(p.title)}"><button type="button" data-step="1" aria-label="Agregar ${e(p.title)}">+</button></div></div></div></article>`;
     const secs = [...new Set(m.items.map(p => p.section || 'Productos'))];
     show(e(m.name), (m.open ? '' : `<p class="dlaviso">Cerrado ahora. Atiende de ${e(m.from)} a ${e(m.to)}.</p>`)
-      + secs.map(x => `<h3 class="dlh">${e(x)}</h3>` + m.items.filter(p => (p.section || 'Productos') === x).map(card).join('')).join('')
+      + busca(m.items.length) + secs.map(x => `<h3 class="dlh" data-sec="${e(x)}">${e(x)}</h3>` + m.items.filter(p => (p.section || 'Productos') === x).map(card).join('')).join('')
       + '<div data-sel></div><button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>'
       + '<h3 class="dlh">¿Dónde te lo entregamos?</h3>'
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}<option value="" data-otro data-fee="0">Mi barrio no está en la lista</option></select></label><div data-otrobox hidden>${inp('otro', 'Escribe tu barrio')}<p class="dlhint">El negocio te envía el precio del domicilio y tú confirmas.</p></div>`
@@ -98,7 +151,7 @@
   }
 
   const NEXT = { creado: ['aceptado', 'rechazado'], aceptado: ['preparando', 'listo', 'cancelado'], preparando: ['listo', 'cancelado'] };
-  const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar' };
+  const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar', entregado: 'Marcar entregado' };
   async function orders() {
     let list = await DB.call('dl.list'); const crudo = list; box && (box.oninput = null);
     if (role === 'biz') list = list.filter(o => o.mine || o.status !== 'entregado');   // los entregados están en Historial
@@ -109,11 +162,11 @@
       + (role === 'client' ? nav('data-shops', 'case', 'Negocios') + nav('data-rep', 'case', 'Soy repartidor') : '')
       + (role === 'client' ? '' : nav('data-acc', 'case', 'Cuentas'))
       + `</div><div class="dlsec"><h3>Pedidos (${list.length})</h3><button type="button" class="btn b4" data-r>Actualizar</button></div>` + err + (list.map(o => {
-      const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : o.quote ? ['rechazado'] : NEXT[o.status] || [];
+      const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : o.quote ? ['rechazado'] : o.direct && o.status === 'listo' ? ['entregado', 'cancelado'] : NEXT[o.status] || [];
       const estado = o.quote === 'pendiente' ? 'por cotizar' : o.quote === 'enviado' ? 'por confirmar' : o.status;
       const extra = o.quote === 'pendiente' ? (o.mine ? '<p>Esperando que el negocio envíe el precio del domicilio.</p>' : `<label>Precio del domicilio<input class="in" type="number" inputmode="numeric" min="0" data-fee-in="${o.id}"></label><button class="btn dlok" data-quote="${o.id}">Enviar precio</button>`)
         : o.quote === 'enviado' ? (o.mine ? `<button class="btn dlok" data-ok="${o.id}">Confirmar pedido por ${$(o.sub + o.fee)}</button>` : '<p>Esperando que el cliente confirme.</p>') : '';
-      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
+      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>'));
     box.dataset.v = 'orders'; box.dataset.sig = JSON.stringify(crudo); badge(crudo);
     box.querySelector('[data-r]').onclick = safe(orders);
@@ -155,12 +208,12 @@
     }
     if (!allowed) return show('Mis domicilios', '<p>Disponible para empresas y negocios aprobados y verificados.</p>');
     const chk = (id, label, on) => `<p><label><input type="checkbox" id="dl_${id}"${on ? ' checked' : ''}> ${label}</label></p>`;
-    show('Mis domicilios', chk('active', 'Hago domicilios', c.active) + chk('open', 'Abierto (quítalo para cerrar ya)', c.openNow) + inp('from', 'Abre', c.from, 'time') + inp('to', 'Cierra', c.to, 'time') + inp('min', 'Pedido mínimo', c.min, 'number')
+    show('Mis domicilios', chk('active', 'Recibo pedidos', c.active) + chk('courier', 'Necesito repartidores', c.courier) + chk('open', 'Abierto (quítalo para cerrar ya)', c.openNow) + inp('from', 'Abre', c.from, 'time') + inp('to', 'Cierra', c.to, 'time') + inp('min', 'Pedido mínimo', c.min, 'number')
       + `<label>Barrios y tarifa, uno por línea (Niño Jesús: 4000)<textarea class="in" id="dl_zones" rows="5">${txt(c.zones.length ? c.zones : base)}</textarea></label>`
       + err + '<button class="btn dlok" data-save>Guardar</button>');
     box.querySelector('[data-save]').onclick = safe(async () => {
       const zones = parse(v('zones'));
-      await DB.call('dl.save', { active: box.querySelector('#dl_active').checked, openNow: box.querySelector('#dl_open').checked, from: v('from'), to: v('to'), min: +v('min'), zones });
+      await DB.call('dl.save', { active: box.querySelector('#dl_active').checked, courier: box.querySelector('#dl_courier').checked, openNow: box.querySelector('#dl_open').checked, from: v('from'), to: v('to'), min: +v('min'), zones });
       box.querySelector('[data-save]').textContent = 'Guardado ✓';
     });
   }
@@ -288,11 +341,11 @@
     const { allowed, items } = await DB.call('dl.config', {});
     if (!allowed) return config();
     show('Catálogo', '<div class="dltop"><button class="btn b4" data-back>Volver</button><button class="btn" data-new>Agregar producto</button></div>' + err
-      + (items.length ? '<div class="dlcat">' + items.map(p => `<article class="dlitem">${ph(p, 'wide') || '<div class="dlnoph">Sin foto</div>'}<div><b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.available ? '' : '<small>Agotado</small>'}<button class="btn b4" data-ed="${p.id}">Editar</button></div></article>`).join('') + '</div>'
+      + busca(items.length) + (items.length ? '<div class="dlcat">' + items.map(p => `<article class="dlitem" data-sec="${e(p.section || '')}">${ph(p, 'wide') || '<div class="dlnoph">Sin foto</div>'}<div><b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.available ? '' : '<small>Agotado</small>'}${p.stock == null ? '' : `<small>Quedan ${p.stock}</small>`}<button class="btn b4" data-ed="${p.id}">Editar</button></div></article>`).join('') + '</div>'
         : '<p>Tu catálogo está vacío. Agrega tu primer producto.</p>'));
     const form = p => {
       let fotos = [...(p.photos || [])];
-      show(p.id ? 'Editar producto' : 'Nuevo producto', inp('name', 'Nombre', p.title || '') + inp('section', 'Sección (ej. Salchipapas, Bebidas)', p.section || '') + inp('desc', 'Descripción', p.desc || '') + inp('price', 'Precio', p.price || '', 'number')
+      show(p.id ? 'Editar producto' : 'Nuevo producto', inp('name', 'Nombre', p.title || '') + inp('section', 'Sección (ej. Salchipapas, Bebidas)', p.section || '') + inp('desc', 'Descripción (opcional)', p.desc || '') + inp('price', 'Precio', p.price || '', 'number') + inp('stock', 'Cantidad disponible (vacío = sin límite)', p.stock ?? '', 'number')
         + '<p><b>Fotos</b> (hasta 6). La primera es la portada.</p><div class="dlfotos" data-fotos></div><input type="file" accept="image/*" multiple id="dl_photo" hidden><p><label><input type="checkbox" id="dl_av"' + (p.available === false ? '' : ' checked') + '> Disponible</label></p>' + err
         + '<div class="dlsave"><button class="btn b4" data-back>Volver</button>' + (p.id ? '<button class="btn b4" data-del>Eliminar</button>' : '') + '<button class="btn dlok" data-save>Guardar</button></div>');
       const grid = box.querySelector('[data-fotos]'), file = box.querySelector('#dl_photo');
@@ -311,7 +364,7 @@
       })); };
       box.querySelector('[data-save]').onclick = safe(async () => {
         const btn = box.querySelector('[data-save]'); btn.disabled = true;
-        try { await cargando; await DB.call('dl.itemSave', { id: p.id, name: v('name'), section: v('section'), desc: v('desc'), price: +v('price'), available: box.querySelector('#dl_av').checked, photos: fotos }); }
+        try { await cargando; await DB.call('dl.itemSave', { id: p.id, name: v('name'), section: v('section'), desc: v('desc'), price: +v('price'), stock: v('stock'), available: box.querySelector('#dl_av').checked, photos: fotos }); }
         finally { btn.disabled = false; }
         feedAt = 0; await catalog();
       });
@@ -546,7 +599,7 @@
     const at = document.querySelector('#ov .pvc');
     if (!c || !c.items.length || S.pvId !== id || !at || at.querySelector('[data-catp]')) return;
     const el = document.createElement('div'); el.dataset.catp = '1';
-    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + c.items.map(p => `<div class="box">${ph(p)} <b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small>${S.me && String(S.me.id) === id || !c.orders ? '' : `<button type="button" class="btn dlok dluno" data-pedir-neg="${p.id}">Hacer pedido</button>`}</div>`).join('')
+    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + busca(c.items.length) + (c.direct ? '<div class="dlcat">' + c.items.map(p => `<button type="button" class="dlitem dltap"${c.orders && !(S.me && String(S.me.id) === id) ? ` data-pedir-neg="${p.id}"` : ''}>${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.stock === 0 ? '<small>Agotado</small>' : ''}</button>`).join('') + '</div>' : '') + (c.direct ? [] : c.items).map(p => `<div class="box">${ph(p)} <b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small>${S.me && String(S.me.id) === id || !c.orders ? '' : `<button type="button" class="btn dlok dluno" data-pedir-neg="${p.id}">Hacer pedido</button>`}</div>`).join('')
       + (S.me && String(S.me.id) === id ? '' : c.orders ? '' : '<p>Este negocio aún no recibe pedidos.</p>');
     el.querySelectorAll('[data-pedir-neg]').forEach(b => b.onclick = () => run(async () => {
       if (!S.me) return needAcc();

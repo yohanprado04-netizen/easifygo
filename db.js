@@ -73,7 +73,7 @@
     user: () => call('auth.me'),
     async signUp(o) {
       const u = await call('auth.signUp', { email: o.email, password: o.password, name: o.name, uname: o.uname, tel: o.tel, mun: o.mun, terms: !!o.terms,
-        tipo: o.tipo || 'persona', nit: o.nit || '', contact: o.contact || '', biz: o.biz || null });   // tipo: persona | empresa | limitado
+        tipo: o.tipo || 'persona', nit: o.nit || '', contact: o.contact || '', biz: o.biz || null, sinRep: !!o.sinRep });   // tipo: persona | empresa | limitado
       emit(u); return { user: u, needsConfirmation: false };
     },
     /** email = correo o nombre de usuario. Si la cuenta tiene verificación en dos pasos devuelve { twofa:true } y la sesión aún no se abre. */

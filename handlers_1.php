@@ -51,6 +51,7 @@ function h_auth_signUp(array $in) {
   $id = (int)db()->lastInsertId();
   if ($biz) biz_apply($id, $biz);
   db()->commit();
+  if ($tipo === 'empresa' && !empty($in['sinRep'])) { ensure_fase1_schema(); q('REPLACE INTO dl_modes VALUES (?,0)', [$id]); }
   notify_admins('Nueva cuenta por revisar', $name . ' se registró como ' . ($biz ? $biz['kind'] : acc_label($tipo)), ['tab' => 'admin']);
   login_as($id);
   return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
