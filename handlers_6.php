@@ -3,7 +3,7 @@ declare(strict_types=1);
 defined('CM_API') or exit;
 /* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
 function ensure_fase1_schema(): void {
-  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
+  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
 }
 function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
 function dl_cfg(int $id): array {
@@ -15,9 +15,14 @@ function dl_open(array $c): bool {
   $n = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('H:i');
   return $c['openNow'] && ($c['from'] <= $c['to'] ? $n >= $c['from'] && $n < $c['to'] : $n >= $c['from'] || $n < $c['to']);
 }
+/** Archivos de un producto: la portada primero y luego las demás fotos. */
+function dl_files(int $item, ?string $cover): array {
+  return array_merge($cover ? [$cover] : [], array_column(rows('SELECT file FROM catalog_photos WHERE item_id = ? ORDER BY id', [$item]), 'file'));
+}
+function dl_urls(int $item, ?string $cover): array { return array_map(fn($f) => img_url('listing', $f), dl_files($item, $cover)); }
 function dl_products(int $id): array {
   return array_map(fn($p) => ['id'=>(int)$p['id'], 'title'=>$p['name'], 'desc'=>$p['description'], 'section'=>$p['section'], 'price'=>(int)$p['price'],
-      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'available'=>(bool)$p['available']],
+      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo']), 'available'=>(bool)$p['available']],
     rows('SELECT * FROM catalog_items WHERE biz_id = ? ORDER BY section, name', [$id]));
 }
 function h_dl_menu(array $in) {
@@ -35,7 +40,7 @@ function h_dl_feed(array $in) {
     $id = (int)$p['biz_id'];
     if (!array_key_exists($id, $ok)) { $b = row('SELECT * FROM users WHERE id = ?', [$id]); $ok[$id] = $b && dl_biz_ok($b) ? $b['name'] : null; }
     if ($ok[$id] === null) continue;
-    $out[] = ['biz'=>$id, 'shop'=>$ok[$id], 'title'=>$p['name'], 'price'=>(int)$p['price'], 'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : ''];
+    $out[] = ['biz'=>$id, 'shop'=>$ok[$id], 'title'=>$p['name'], 'price'=>(int)$p['price'], 'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo'])];
     if (count($out) >= 12) break;
   }
   return $out;
@@ -65,16 +70,30 @@ function h_dl_itemSave(array $in) {
   if (!dl_biz_ok($u)) jerr('Solo los negocios verificados pueden subir catálogo', 403);
   $old = $id ? row('SELECT * FROM catalog_items WHERE id = ? AND biz_id = ?', [$id, $me]) : null;
   if ($id && !$old) jerr('Producto no encontrado', 404);
-  if (!empty($in['remove']) && $old) { q('DELETE FROM catalog_items WHERE id = ?', [$id]); rm_file('listing', $old['photo']); return true; }
+  if (!empty($in['remove']) && $old) { $files = dl_files($id, $old['photo']); q('DELETE FROM catalog_photos WHERE item_id = ?', [$id]); q('DELETE FROM catalog_items WHERE id = ?', [$id]); foreach ($files as $f) rm_file('listing', $f); return true; }
   $name = s($in, 'name', 80); $price = (int)($in['price'] ?? 0);
   if (mb_strlen($name) < 2 || $price < 100 || $price > DL_CAP) jerr('Escribe el nombre y un precio entre $100 y $150.000');
   if (!$old && (int)val('SELECT COUNT(*) FROM catalog_items WHERE biz_id = ?', [$me]) >= 100) jerr('Máximo 100 productos');
   rate_limit('catalog|' . $me, 60, 60);
-  $photo = $old['photo'] ?? null;
-  if (!empty($in['photo'])) { $photo = save_image((string)$in['photo'], 'listing', (string)$me); if ($old) rm_file('listing', $old['photo']); }
-  $v = [$name, s($in, 'desc', 200), s($in, 'section', 40), $price, $photo, (int)!empty($in['available'])];
+  // «photos» trae, en orden, las fotos que quedan (URL) y las nuevas (data:). Sin «photos» no se tocan.
+  $had = $old ? dl_files($id, $old['photo']) : []; $files = $had;
+  if (isset($in['photos'])) {
+    $list = array_values((array)$in['photos']);
+    if (count($list) > 6) jerr('Máximo 6 fotos por producto');
+    $known = []; foreach ($had as $f) $known[img_url('listing', $f)] = $f;
+    $files = [];
+    foreach ($list as $x) {
+      $x = (string)$x;
+      if (isset($known[$x])) $files[] = $known[$x];
+      elseif (str_starts_with($x, 'data:')) $files[] = save_image($x, 'listing', (string)$me);
+    }
+  }
+  $v = [$name, s($in, 'desc', 200), s($in, 'section', 40), $price, $files[0] ?? null, (int)!empty($in['available'])];
   if ($old) q('UPDATE catalog_items SET name=?, description=?, section=?, price=?, photo=?, available=? WHERE id=?', [...$v, $id]);
-  else q('INSERT INTO catalog_items (name,description,section,price,photo,available,biz_id) VALUES (?,?,?,?,?,?,?)', [...$v, $me]);
+  else { q('INSERT INTO catalog_items (name,description,section,price,photo,available,biz_id) VALUES (?,?,?,?,?,?,?)', [...$v, $me]); $id = (int)db()->lastInsertId(); }
+  q('DELETE FROM catalog_photos WHERE item_id = ?', [$id]);
+  foreach (array_slice($files, 1) as $f) q('INSERT INTO catalog_photos (item_id, file) VALUES (?,?)', [$id, $f]);
+  foreach (array_diff($had, $files) as $f) rm_file('listing', $f);
   return true;
 }
 function dl_zones($list): array {

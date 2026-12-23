@@ -26,10 +26,22 @@
   const inp = (id, label, val = '', type = 'text') => `<label>${label}<input class="in" id="dl_${id}" type="${type}" value="${e(val)}"></label>`;
   const v = id => box.querySelector('#dl_' + id).value.trim();
 
+  // Miniatura que abre el visor de la app (deslizar y acercar).
+  const ph = (p, cls = '') => { const l = p.photos && p.photos.length ? p.photos : p.photo ? [p.photo] : []; return l.length ? `<button type="button" class="dlph ${cls}" data-ph="${e(JSON.stringify(l))}" aria-label="Ver fotos de ${e(p.title)}"><img src="${e(l[0])}" alt="">${l.length > 1 ? `<span>${l.length} fotos</span>` : ''}</button>` : ''; };
+  document.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-ph]'); if (!b) return;
+    ev.preventDefault(); ev.stopPropagation();
+    document.querySelector('#lb')?.remove();
+    // El visor va dentro del diálogo abierto; si no, quedaría detrás.
+    const d = b.closest('dialog');
+    if (d) { const o = document.createElement('div'); o.id = 'lb'; o.className = 'lb'; d.appendChild(o); if (!d.dataset.lb) { d.dataset.lb = 1; d.addEventListener('cancel', x => { if (document.querySelector('#lb')) { x.preventDefault(); lbClose(); } }); } }
+    CUR = JSON.parse(b.dataset.ph); lb(0);
+  }, true);
+
   function cart(m) {
     let pos = {};
     show(e(m.name), (m.open ? '' : `<p><b>Cerrado ahora.</b> Horario: ${m.from} a ${m.to}</p>`)
-      + m.items.map(p => `<p>${p.photo ? `<img src="${e(p.photo)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;vertical-align:middle"> ` : ''}<small>${e(p.section)}</small> <b>${e(p.title)}</b> · ${$(p.price)}<br>${e(p.desc)} <input class="in" type="number" min="0" max="20" value="0" data-p="${p.id}" data-price="${p.price}" aria-label="Cantidad de ${e(p.title)}"> <button type="button" class="btn b4" data-pedir="${p.id}">Pedir</button></p>`).join('')
+      + m.items.map(p => `<p>${ph(p)} <small>${e(p.section)}</small> <b>${e(p.title)}</b> · ${$(p.price)}<br>${e(p.desc)} <input class="in" type="number" min="0" max="20" value="0" data-p="${p.id}" data-price="${p.price}" aria-label="Cantidad de ${e(p.title)}"> <button type="button" class="btn b4" data-pedir="${p.id}">Pedir</button></p>`).join('')
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}</select></label>`
       + inp('ref', 'Referencia (ej. frente a la tienda X)') + '<button class="btn b4" data-geo>Usar mi ubicación</button><p>Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map style="height:220px"></div><p data-sum></p>'
       + '<p>Pagas el total en efectivo al recibir.</p>' + err + `<button class="btn" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button>`);
@@ -60,13 +72,14 @@
   const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar' };
   async function orders() {
     const list = await DB.call('dl.list'); box && (box.oninput = null);
-    show(role === 'biz' ? 'Mi negocio' : 'Mis pedidos', '<button class="btn b4" data-r>Actualizar</button> '
-      + (role === 'biz' ? '<button class="btn b4" data-cat>Catálogo</button> <button class="btn b4" data-cfg>Horario y barrios</button> <button class="btn b4" data-shops>Ver negocios</button>' : '')
-      + (role === 'admin' ? '<button class="btn b4" data-cfg>Barrios y tarifas</button> <button class="btn b4" data-rep>Repartidores</button>' : '')
-      + (role === 'client' ? '<button class="btn b4" data-shops>Negocios</button> <button class="btn b4" data-rep>Soy repartidor</button>' : '')
-      + (role === 'client' ? '' : ' <button class="btn b4" data-acc>Cuentas</button>') + err + (list.map(o => {
+    const nav = (attr, icon, text) => `<button type="button" class="dlact" ${attr}>${ic(icon, 22)}<span>${text}</span></button>`;
+    show(role === 'biz' ? 'Mi negocio' : 'Mis pedidos', '<div class="dlnav">' + nav('data-r', 'back', 'Actualizar')
+      + (role === 'biz' ? nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-shops', 'case', 'Ver negocios') : '')
+      + (role === 'admin' ? nav('data-cfg', 'case', 'Barrios y tarifas') + nav('data-rep', 'case', 'Repartidores') : '')
+      + (role === 'client' ? nav('data-shops', 'case', 'Negocios') + nav('data-rep', 'case', 'Soy repartidor') : '')
+      + (role === 'client' ? '' : nav('data-acc', 'case', 'Cuentas')) + '</div>' + err + (list.map(o => {
       const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : NEXT[o.status] || [];
-      return `<div class="box"><b>#${o.id} · ${e(o.status)}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b> · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Código de recogida (dáselo al repartidor)'}: ${e(o.code)}</b>` : ''}<br>${acts.map(a => `<button class="btn b4" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div>`;
+      return `<div class="box dlorder"><span class="dlst ${e(o.status)}">${e(o.status)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b> · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Código de recogida (dáselo al repartidor)'}: ${e(o.code)}</b>` : ''}<br>${acts.map(a => `<button class="btn b4" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>'));
     box.querySelector('[data-r]').onclick = safe(orders);
     box.querySelector('[data-cat]')?.addEventListener('click', safe(catalog));
@@ -192,7 +205,7 @@
     const list = await feed, m = document.querySelector('#m');
     if (!list.length || S.tab !== 'home' || S.sec !== 'all' || m.querySelector('[data-feed]')) return;
     const el = document.createElement('section'); el.dataset.feed = '1'; el.className = 'wrap'; el.style.cssText = 'flex:none;padding-top:16px';
-    el.innerHTML = '<h2>Pide a los negocios</h2><div class="dlfeed">' + list.map(p => `<div class="box">${p.photo ? `<img src="${e(p.photo)}" alt="">` : ''}<b>${e(p.title)}</b><br><small>${e(p.shop)}</small><br>${$(p.price)}<br><button type="button" class="btn" data-shop="${p.biz}">Pedir</button></div>`).join('') + '</div>';
+    el.innerHTML = '<h2>Pide a los negocios</h2><div class="dlfeed">' + list.map(p => `<div class="box">${ph(p, 'wide')}<b>${e(p.title)}</b><br><small>${e(p.shop)}</small><br>${$(p.price)}<br><button type="button" class="btn" data-shop="${p.biz}">Pedir</button></div>`).join('') + '</div>';
     el.querySelectorAll('[data-shop]').forEach(b => b.onclick = () => run(async () => {
       if (!S.me) return needAcc();
       const shop = await DB.call('dl.menu', { biz: +b.dataset.shop });
@@ -221,14 +234,32 @@
   async function catalog() {
     const { allowed, items } = await DB.call('dl.config', {});
     if (!allowed) return config();
-    show('Catálogo', '<button class="btn" data-new>Agregar producto</button> <button class="btn b4" data-back>Volver</button>' + err + items.map(p => `<div class="box">${p.photo ? `<img src="${e(p.photo)}" alt="" style="width:64px;height:64px;object-fit:cover"> ` : ''}<b>${e(p.title)}</b> · ${$(p.price)}${p.available ? '' : ' · Agotado'} <button class="btn b4" data-ed="${p.id}">Editar</button></div>`).join(''));
+    show('Catálogo', '<div class="dltop"><button class="btn b4" data-back>Volver</button><button class="btn" data-new>Agregar producto</button></div>' + err
+      + (items.length ? '<div class="dlcat">' + items.map(p => `<article class="dlitem">${ph(p, 'wide') || '<div class="dlnoph">Sin foto</div>'}<div><b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.available ? '' : '<small>Agotado</small>'}<button class="btn b4" data-ed="${p.id}">Editar</button></div></article>`).join('') + '</div>'
+        : '<p>Tu catálogo está vacío. Agrega tu primer producto.</p>'));
     const form = p => {
+      let fotos = [...(p.photos || [])];
       show(p.id ? 'Editar producto' : 'Nuevo producto', inp('name', 'Nombre', p.title || '') + inp('section', 'Sección (ej. Salchipapas, Bebidas)', p.section || '') + inp('desc', 'Descripción', p.desc || '') + inp('price', 'Precio', p.price || '', 'number')
-        + '<label>Foto<input class="in" type="file" accept="image/*" id="dl_photo"></label><p><label><input type="checkbox" id="dl_av"' + (p.available === false ? '' : ' checked') + '> Disponible</label></p>' + err
-        + '<button class="btn" data-save>Guardar</button> <button class="btn b4" data-back>Volver</button>' + (p.id ? ' <button class="btn b4" data-del>Eliminar</button>' : ''));
+        + '<p><b>Fotos</b> (hasta 6). La primera es la portada.</p><div class="dlfotos" data-fotos></div><input type="file" accept="image/*" multiple id="dl_photo" hidden><p><label><input type="checkbox" id="dl_av"' + (p.available === false ? '' : ' checked') + '> Disponible</label></p>' + err
+        + '<div class="dlsave"><button class="btn b4" data-back>Volver</button>' + (p.id ? '<button class="btn b4" data-del>Eliminar</button>' : '') + '<button class="btn" data-save>Guardar</button></div>');
+      const grid = box.querySelector('[data-fotos]'), file = box.querySelector('#dl_photo');
+      const draw = () => {
+        grid.innerHTML = fotos.map((u, i) => `<figure><button type="button" class="dlph" data-ph="${e(JSON.stringify([u]))}" aria-label="Ver foto ${i + 1}"><img src="${e(u)}" alt=""></button>${i ? `<button type="button" data-first="${i}">Portada</button>` : '<small>Portada</small>'}<button type="button" data-rm="${i}">Quitar</button></figure>`).join('')
+          + (fotos.length < 6 ? '<button type="button" class="dladd" data-add>+ Agregar fotos</button>' : '');
+        grid.querySelector('[data-add]')?.addEventListener('click', () => file.click());
+        grid.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { fotos.splice(+b.dataset.rm, 1); draw(); });
+        grid.querySelectorAll('[data-first]').forEach(b => b.onclick = () => { fotos.unshift(...fotos.splice(+b.dataset.first, 1)); draw(); });
+      };
+      draw();
+      let cargando = Promise.resolve();
+      file.onchange = () => { const nuevas = [...file.files]; file.value = ''; cargando = cargando.then(safe(async () => {
+        for (const f of nuevas.slice(0, 6 - fotos.length)) { fotos.push(await shrink(f)); draw(); }
+        if (nuevas.length && fotos.length >= 6) box.querySelector('[data-err]').textContent = 'Máximo 6 fotos por producto.';
+      })); };
       box.querySelector('[data-save]').onclick = safe(async () => {
-        const f = box.querySelector('#dl_photo').files[0];
-        await DB.call('dl.itemSave', { id: p.id, name: v('name'), section: v('section'), desc: v('desc'), price: +v('price'), available: box.querySelector('#dl_av').checked, photo: f ? await shrink(f) : '' });
+        const btn = box.querySelector('[data-save]'); btn.disabled = true;
+        try { await cargando; await DB.call('dl.itemSave', { id: p.id, name: v('name'), section: v('section'), desc: v('desc'), price: +v('price'), available: box.querySelector('#dl_av').checked, photos: fotos }); }
+        finally { btn.disabled = false; }
         feedAt = 0; await catalog();
       });
       box.querySelector('[data-back]').onclick = safe(catalog);
@@ -422,7 +453,7 @@
     const at = document.querySelector('#ov .pvc');
     if (!c || !c.items.length || S.pvId !== id || !at || at.querySelector('[data-catp]')) return;
     const el = document.createElement('div'); el.dataset.catp = '1';
-    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + c.items.map(p => `<div class="box">${p.photo ? `<img src="${e(p.photo)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:10px;vertical-align:middle"> ` : ''}<b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small></div>`).join('')
+    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + c.items.map(p => `<div class="box">${ph(p)} <b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small></div>`).join('')
       + (S.me && String(S.me.id) === id ? '' : c.orders ? '<button class="btn b3" data-pedir-neg>Hacer pedido</button>' : '<p>Este negocio aún no recibe pedidos.</p>');
     el.querySelector('[data-pedir-neg]')?.addEventListener('click', () => run(async () => {
       if (!S.me) return needAcc();
