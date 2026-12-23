@@ -1873,3 +1873,5 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .dlfotos figure>button:not(.dlph),.dladd{min-height:36px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--tx);cursor:pointer}
 .dlfotos figure>small{min-height:36px;display:grid;place-items:center;color:var(--ga);font-weight:700}
 .dladd{min-height:100px;border:2px dashed var(--ga)}
+
+.dlsec{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 4px}.dlsec h3{margin:0;font-size:18px}.dlbox .dlsec .btn.b4{margin:0;flex:none}

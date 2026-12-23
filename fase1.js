@@ -71,17 +71,20 @@
   const NEXT = { creado: ['aceptado', 'rechazado'], aceptado: ['listo', 'preparando', 'cancelado'], preparando: ['listo', 'cancelado'] };
   const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar' };
   async function orders() {
-    const list = await DB.call('dl.list'); box && (box.oninput = null);
+    let list = await DB.call('dl.list'); box && (box.oninput = null);
+    if (role === 'biz') list = list.filter(o => o.mine || o.status !== 'entregado');   // los entregados están en Historial
     const nav = (attr, icon, text) => `<button type="button" class="dlact" ${attr}>${ic(icon, 22)}<span>${text}</span></button>`;
-    show(role === 'biz' ? 'Mi negocio' : 'Mis pedidos', '<div class="dlnav">' + nav('data-r', 'back', 'Actualizar')
-      + (role === 'biz' ? nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-shops', 'case', 'Ver negocios') : '')
+    show(role === 'biz' ? 'Mi negocio' : 'Mis pedidos', '<div class="dlnav">'
+      + (role === 'biz' ? nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-hist', 'case', 'Historial') : '')
       + (role === 'admin' ? nav('data-cfg', 'case', 'Barrios y tarifas') + nav('data-rep', 'case', 'Repartidores') : '')
       + (role === 'client' ? nav('data-shops', 'case', 'Negocios') + nav('data-rep', 'case', 'Soy repartidor') : '')
-      + (role === 'client' ? '' : nav('data-acc', 'case', 'Cuentas')) + '</div>' + err + (list.map(o => {
+      + (role === 'client' ? '' : nav('data-acc', 'case', 'Cuentas'))
+      + `</div><div class="dlsec"><h3>Pedidos (${list.length})</h3><button type="button" class="btn b4" data-r>Actualizar</button></div>` + err + (list.map(o => {
       const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : NEXT[o.status] || [];
       return `<div class="box dlorder"><span class="dlst ${e(o.status)}">${e(o.status)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b> · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Código de recogida (dáselo al repartidor)'}: ${e(o.code)}</b>` : ''}<br>${acts.map(a => `<button class="btn b4" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>'));
     box.querySelector('[data-r]').onclick = safe(orders);
+    box.querySelector('[data-hist]')?.addEventListener('click', safe(historial));
     box.querySelector('[data-cat]')?.addEventListener('click', safe(catalog));
     box.querySelector('[data-shops]')?.addEventListener('click', safe(shops));
     box.querySelector('[data-cfg]')?.addEventListener('click', safe(() => config()));
@@ -92,6 +95,13 @@
       if (/rechazado|cancelado/.test(b.dataset.s)) { reason = prompt('Motivo'); if (reason === null) return; }
       await DB.call('dl.status', { id: +b.dataset.id, status: b.dataset.s, reason }); await orders();
     }));
+  }
+  async function historial() {
+    const h = await DB.call('dl.history'); box.oninput = null;
+    show('Historial', '<button class="btn b4" data-back>Volver</button>' + err
+      + `<div class="box">Total ganado (pedidos entregados)<h2>${$(h.total)}</h2></div>`
+      + (h.orders.map(o => `<div class="box dlorder"><span class="dlst">${e(o.status)}</span><b>Pedido #${o.id}</b><br>Cliente: ${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>Entrega: ${e(o.barrio)} · ${e(o.ref)}<br>Fecha: ${e(o.date)}<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b><br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b></div>`).join('') || '<p>Aún no has confirmado pedidos.</p>'));
+    box.querySelector('[data-back]').onclick = safe(orders);
   }
   async function config(mun = '27001') {
     const { allowed, cfg: c, base, muns } = await DB.call('dl.config', { mun });
@@ -302,8 +312,8 @@
       if (role !== 'biz') cls === 'nb' ? at.appendChild(b) : at.prepend(b);   // el negocio ve sus pedidos en Mensajes
       if (role === 'biz') {
         const c = document.createElement('button');
-        c.type = 'button'; c.dataset.dl = '1'; c.className = cls; c.onclick = () => run(catalog);
-        c.innerHTML = cls === 'nb' ? ic('plus', 22) + '<span>Catálogo</span>' : 'Catálogo';
+        c.type = 'button'; c.dataset.dl = '1'; c.className = cls; c.onclick = () => run(orders);
+        c.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>Mi negocio</span>' : 'Mi negocio';
         cls === 'nb' ? at.appendChild(c) : at.prepend(c);
       }
     }
@@ -313,8 +323,8 @@
   function barraNegocio(at) {
     const q = t => at.querySelector(`[onclick="go('${t}')"]`);
     const c = document.createElement('button');
-    c.type = 'button'; c.dataset.dl = '1'; c.className = 'nb'; c.onclick = () => run(catalog);
-    c.innerHTML = ic('grid', 22) + '<span>Catálogo</span>';
+    c.type = 'button'; c.dataset.dl = '1'; c.className = 'nb'; c.onclick = () => run(orders);
+    c.innerHTML = ic('case', 22) + '<span>Mi negocio</span>';
     q('pub')?.after(c);
   }
 
@@ -481,7 +491,7 @@
     el.style.cssText = 'padding:12px 16px' + (vista === 'chats' ? '' : ';flex:1;min-height:0;overflow:auto');
     const btn = (v, t) => `<button class="btn${vista === v ? '' : ' b4'}" data-v="${v}">${t}</button> `;
     const items = o => o.items.map(i => i.qty + '× ' + e(i.title)).join(', ');
-    let html = btn('pedidos', 'Pedidos') + btn('chats', 'Chats') + btn('historial', 'Historial');
+    let html = btn('pedidos', 'Pedidos') + btn('chats', 'Chats') ;
     const v0 = vista;
     if (v0 === 'pedidos') {
       const list = (await DB.call('dl.list')).filter(o => !o.mine && NEXT[o.status]);
@@ -489,10 +499,6 @@
         + NEXT[o.status].map(s => `<button class="btn${s === 'rechazado' || s === 'cancelado' ? ' b4' : ''}" data-s="${s}" data-id="${o.id}">${LABEL[s]}</button> `).join('') + '</div>').join('') || '<p>No hay pedidos por atender.</p>';
       if (!(await DB.call('dl.config', {})).cfg.active) html += '<div class="box">Para recibir pedidos activa «Hago domicilios» y agrega tus barrios.<br><button class="btn" data-cfg>Activar domicilios</button></div>';
       html += '<p><button class="btn b4" data-mas>Opciones de mi negocio</button></p>';
-    }
-    if (v0 === 'historial') {
-      const h = await DB.call('dl.history');
-      html += `<div class="box">Total ganado (pedidos entregados)<h2>${$(h.total)}</h2></div>` + (h.orders.map(o => `<div class="box"><b>Pedido #${o.id}</b> · ${e(o.status)}<br>Cliente: ${e(o.who)}<br>${items(o)}<br>Entrega: ${e(o.barrio)} · ${e(o.ref)}<br>Fecha: ${e(o.date)}<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b><br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b></div>`).join('') || '<p>Aún no has confirmado pedidos.</p>');
     }
     if (v0 !== vista) return;
     el.innerHTML = html;
