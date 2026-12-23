@@ -3,7 +3,7 @@ declare(strict_types=1);
 defined('CM_API') or exit;
 /* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
 function ensure_fase1_schema(): void {
-  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
+  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos', '032_cotizaciones'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
 }
 function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
 function dl_cfg(int $id): array {
@@ -135,8 +135,9 @@ function h_dl_order(array $in) {
   if (!$m) jerr('Este negocio no recibe pedidos', 404);
   if ($m['biz'] === (int)$u['id']) jerr('No puedes pedirte a ti mismo');
   if (!$m['open']) jerr('El negocio está cerrado');
-  $zone = current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80)));
-  if (!$zone) jerr('Elige tu barrio');
+  $otro = !empty($in['otro']);   // barrio fuera de la lista: el negocio pone el precio del domicilio
+  $zone = $otro ? ['name'=>s($in, 'barrio', 80), 'fee'=>0] : current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80)));
+  if (!$zone || mb_strlen($zone['name']) < 3) jerr($otro ? 'Escribe tu barrio' : 'Elige tu barrio');
   $ref = s($in, 'ref', 160);
   if (mb_strlen($ref) < 4) jerr('Escribe una referencia para encontrarte');
   $sel = []; $sub = 0;
@@ -156,8 +157,9 @@ function h_dl_order(array $in) {
   $id = (int)db()->lastInsertId();
   foreach ($sel as [$p, $n]) q('INSERT INTO order_items VALUES (?,?,?,?,?)', [$id, $p['id'], $p['title'], $p['price'], $n]);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'creado', $u['id'], now()]);
+  if ($otro) q('INSERT INTO order_quotes VALUES (?,?)', [$id, 'pendiente']);
   db()->commit();
-  dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.') . '. Barrio: ' . $zone['name'] . '.');
+  dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . ($otro ? '. Productos: $' . number_format($sub, 0, ',', '.') . '. Falta el precio del domicilio' : '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.')) . '. Barrio: ' . $zone['name'] . '.');
   notify($m['biz'], "Nuevo pedido #$id", $u['name'] . ' · ' . $zone['name'], ['tab'=>'profile', 'dl'=>$id]);
   return ['id'=>$id];
 }
@@ -165,6 +167,7 @@ function h_dl_list(array $in) {
   $u = need_user(); $me = (int)$u['id'];
   return array_map(fn($o) => ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
+      'quote'=>$o['status'] === 'creado' ? (string)val('SELECT state FROM order_quotes WHERE order_id = ?', [$o['id']]) : '',
       'code'=>(int)$o['buyer_id'] === $me   // el cliente ve el de entrega; el negocio el de recogida desde que confirma
         ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
         : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes((int)$o['id'])['pickup'] : ''),
@@ -185,6 +188,7 @@ function h_dl_status(array $in) {
   $biz = $o && (int)$o['biz_id'] === (int)$u['id'];
   if (!$o || (!$biz && (int)$o['buyer_id'] !== (int)$u['id'])) jerr('Pedido no encontrado', 404);
   $next = $biz ? ['creado'=>['aceptado','rechazado'], 'aceptado'=>['listo','preparando','cancelado'], 'preparando'=>['listo','cancelado']] : ['creado'=>['cancelado']];
+  if ($to === 'aceptado' && val('SELECT 1 FROM order_quotes WHERE order_id = ?', [$id])) jerr('Primero envía el precio del domicilio y espera la confirmación del cliente', 409);
   if (!in_array($to, $next[$o['status']] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
   if (in_array($to, ['rechazado','cancelado'], true) && $biz && $why === '') jerr('Escribe el motivo');
   if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) jerr('El pedido ya cambió', 409);
@@ -196,6 +200,29 @@ function h_dl_status(array $in) {
   return true;
 }
 
+/** Barrio fuera de la lista: el negocio envía el precio del domicilio. */
+function h_dl_quote(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0); $fee = (int)($in['fee'] ?? -1);
+  $o = row('SELECT o.* FROM orders o JOIN order_quotes k ON k.order_id = o.id WHERE o.id = ? AND o.biz_id = ? AND o.status = ?', [$id, $u['id'], 'creado']);
+  if (!$o) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  if ($fee < 0 || $fee > 100000) jerr('Escribe un precio de domicilio entre $0 y $100.000');
+  q('UPDATE orders SET fee = ? WHERE id = ?', [$fee, $id]);
+  q('UPDATE order_quotes SET state = ? WHERE order_id = ?', ['enviado', $id]);
+  $txt = 'El domicilio cuesta $' . number_format($fee, 0, ',', '.') . '. Total: $' . number_format((int)$o['subtotal'] + $fee, 0, ',', '.') . '. Confírmalo en Pedidos.';
+  dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id: $txt");
+  notify((int)$o['buyer_id'], "Pedido #$id: precio del domicilio", $txt, ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
+/** El cliente acepta el precio: el pedido sigue el camino normal. */
+function h_dl_confirm(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0);
+  $o = row('SELECT o.* FROM orders o JOIN order_quotes k ON k.order_id = o.id WHERE o.id = ? AND o.buyer_id = ? AND o.status = ? AND k.state = ?', [$id, $u['id'], 'creado', 'enviado']);
+  if (!$o) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  q('DELETE FROM order_quotes WHERE order_id = ?', [$id]);
+  dl_chat((int)$u['id'], (int)$o['biz_id'], "Pedido #$id: acepto el precio del domicilio.");
+  notify((int)$o['biz_id'], "Pedido #$id confirmado por el cliente", $u['name'], ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
 
 /* ---------- Fase 2: repartidores. «Cerca» = mismo municipio del negocio. ---------- */
 function dl_courier(int $id): ?array { return row('SELECT * FROM couriers WHERE user_id = ?', [$id]); }

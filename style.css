@@ -1893,3 +1893,10 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .dlbar{position:sticky;bottom:-16px;z-index:2;margin:16px -16px -16px;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line);text-align:center}
 .dlbar [data-sum]{display:grid;grid-template-columns:1fr auto;gap:2px 12px;text-align:left;margin-bottom:8px}
 .dlbar .btn{width:100%;margin:0 0 4px}.dlbar .btn:disabled{opacity:.45;cursor:not-allowed}.dlbar small{display:block;color:var(--mut)}.dlbar [data-err]{margin:0}
+
+/* ---- CUENTAS ---- */
+.dlcta>div:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.dlcta small{color:var(--mut)}
+.dltarde{margin-left:auto;color:#c00;font-weight:700}
+.dlcta p{margin:10px 0;color:var(--mut)}.dlcta p strong{display:block;color:var(--tx);font-size:26px}
+.dlcta dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 12px}.dlcta dl div{padding:8px;border-radius:10px;background:var(--gt)}
+.dlcta dt{font-size:12px;color:var(--mut)}.dlcta dd{margin:0;font-weight:700}.dlcta .btn{width:100%;margin:0}
