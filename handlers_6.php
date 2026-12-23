@@ -165,8 +165,9 @@ function h_dl_list(array $in) {
   $u = need_user(); $me = (int)$u['id'];
   return array_map(fn($o) => ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
-      'code'=>in_array($o['status'], ['asignado', 'recogido', 'en camino'], true)   // el negocio ve el de recogida; el cliente, el de entrega
-        ? ((int)$o['buyer_id'] === $me ? dl_codes((int)$o['id'])['delivery'] : ($o['status'] === 'asignado' ? dl_codes((int)$o['id'])['pickup'] : '')) : '',
+      'code'=>(int)$o['buyer_id'] === $me   // el cliente ve el de entrega; el negocio el de recogida desde que confirma
+        ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
+        : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes((int)$o['id'])['pickup'] : ''),
       'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])],
     rows('SELECT o.*, b.name bname, c.name cname FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id WHERE o.buyer_id = ? OR o.biz_id = ? ORDER BY o.id DESC LIMIT 40', [$me, $me]));
 }
@@ -321,7 +322,7 @@ function h_dl_advance(array $in) {
   $u = need_user(); $me = (int)$u['id']; $id = (int)($in['id'] ?? 0); $to = s($in, 'status', 12); $why = s($in, 'reason', 160);
   $o = row('SELECT o.* FROM orders o JOIN order_courier oc ON oc.order_id = o.id WHERE o.id = ? AND oc.courier_id = ?', [$id, $me]);
   if (!$o) jerr('Pedido no encontrado', 404);
-  $from = ['recogido'=>['asignado'], 'en camino'=>['recogido'], 'entregado'=>['recogido', 'en camino'], 'no entregado'=>['recogido', 'en camino']];
+  $from = ['recogido'=>['asignado'], 'en camino'=>['recogido'], 'entregado'=>['en camino'], 'no entregado'=>['recogido', 'en camino']];
   if (!in_array($o['status'], $from[$to] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
   $k = dl_codes($id); $money = null;
   if ($to === 'recogido' || $to === 'entregado') {
@@ -337,7 +338,14 @@ function h_dl_advance(array $in) {
   if ($money !== null) q('UPDATE order_codes SET collected = ? WHERE order_id = ?', [$money, $id]);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $me, now()]);
   if ($to === 'entregado' && dl_debt($me, (int)$o['biz_id'])['owed'] >= DL_CAP * 0.8) notify($me, 'Estás cerca del tope de efectivo', 'Rinde al negocio para seguir tomando sus pedidos.', ['tab'=>'profile', 'dl'=>1]);
-  foreach ([$o['biz_id'], $o['buyer_id']] as $who) notify((int)$who, "Pedido #$id: $to", $why, ['tab'=>'profile', 'dl'=>$id]);
+  foreach ([$o['biz_id'], $o['buyer_id']] as $who) {
+    $body = $why;
+    if ($to === 'en camino' && (int)$who === (int)$o['buyer_id']) {   // el código de entrega solo va al cliente: aviso y chat
+      $body = "Tu código de entrega es {$k['delivery']}. Dáselo al repartidor cuando recibas el pedido.";
+      dl_chat((int)$o['biz_id'], (int)$o['buyer_id'], "Pedido #$id va en camino. $body");
+    }
+    notify((int)$who, "Pedido #$id: $to", $body, ['tab'=>'profile', 'dl'=>$id]);
+  }
   return true;
 }
 /** Lista pública: solo nombre, medio, barrio y municipio. Sin teléfono ni documentos. */
