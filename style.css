@@ -1900,3 +1900,14 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .dlcta p{margin:10px 0;color:var(--mut)}.dlcta p strong{display:block;color:var(--tx);font-size:26px}
 .dlcta dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 12px}.dlcta dl div{padding:8px;border-radius:10px;background:var(--gt)}
 .dlcta dt{font-size:12px;color:var(--mut)}.dlcta dd{margin:0;font-weight:700}.dlcta .btn{width:100%;margin:0}
+
+/* ---- BOTONES Y CONTADOR DE PEDIDOS ---- */
+.btn.dlok{background:#0a7d3c;border:1px solid #0a7d3c;color:#fff}
+.btn.dlno{background:transparent;border:1px solid #c62828;color:#c62828;min-height:48px}
+.dlacts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.dlacts:empty{display:none}
+.dlacts .btn{flex:1 1 130px;width:auto;margin:0}
+.dlorder .btn[data-ok],.dlorder .btn[data-quote]{width:100%;margin:10px 0 0}
+.dlmas{width:100%;margin:12px 0}
+.dlsel>div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}.dlsel small{display:block;color:var(--mut)}
+[data-dlp]{position:relative}
+.dlbdg{position:absolute;top:0;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:#c62828;color:#fff;font:700 11px/18px Inter,sans-serif;font-style:normal;text-align:center}
