@@ -649,8 +649,16 @@ function items_col(): bool {
 /** Variedad: lista [{p, d}] (precio y descripción de cada foto), en el mismo orden que las fotos. */
 function items_of(array $r): array {
   $a = json_decode((string)($r['items'] ?? ''), true); $o = [];
-  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')] + (isset($x['q']) ? ['q' => max(0, (int)$x['q'])] : []) + (!empty($x['b']) ? ['b' => 1] : []);
+  if (is_array($a)) foreach ($a as $x) if (is_array($x)) $o[] = ['p' => max(0, (int)($x['p'] ?? 0)), 'd' => (string)($x['d'] ?? '')] + (isset($x['q']) ? ['q' => max(0, (int)$x['q'])] : []) + (!empty($x['b']) ? ['b' => 1] : []) + (!empty($x['o']) ? ['o' => min(99, max(0, (int)$x['o']))] : []);
   return $o;
+}
+/** Precio de un producto de Variedad ya con su descuento. */
+function var_final(array $x): int { return max(1, (int)round($x['p'] * (100 - (int)($x['o'] ?? 0)) / 100)); }
+/** Productos de Variedad como se muestran: el descuento solo aparece mientras está vigente. */
+function var_items_view(array $r): array {
+  $items = items_of($r);
+  if (!promo_on($r)) foreach ($items as &$x) unset($x['o']);
+  return $items;
 }
 function json_arr(?string $j): array { $a = json_decode((string)$j, true); return is_array($a) ? array_values($a) : []; }
 
@@ -749,11 +757,11 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
   return [
     'id' => (int)$r['id'], 't' => $r['title'], 'c' => $r['category_id'], 'sec' => listing_sec_of($r),
     /* p = precio que se cobra hoy; en promoción, op = precio normal (tachado) y pu = último día de la oferta */
-    'p' => $promo ? (int)$r['promo_price'] : (int)$r['price'], 'op' => $promo ? (int)$r['price'] : 0, 'pu' => $promo ? $r['promo_until'] : '', 'loc' => $r['barrio'], 'mun' => $r['mun'], 'mc' => $r['mun_code'] ?? '',
+    'p' => $promo ? (int)$r['promo_price'] : (($r['category_id'] ?? '') === 'var' && items_of($r) ? min(array_column(items_of($r), 'p')) : (int)$r['price']), 'op' => $promo ? (int)$r['price'] : 0, 'pu' => $promo ? $r['promo_until'] : '', 'loc' => $r['barrio'], 'mun' => $r['mun'], 'mc' => $r['mun_code'] ?? '',
     /* eventos: ea = fecha y hora de inicio (AAAA-MM-DD HH:MM, hora de Colombia), et = tipo de evento */
     'ea' => !empty($r['event_at']) ? substr((string)$r['event_at'], 0, 16) : '', 'et' => $r['event_type'] ?? '',
     'd' => $r['description'], 'o' => $s['name'] ?? '', 'uid' => (int)$r['user_id'],
-    'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos, 'it' => ($r['category_id'] ?? '') === 'var' ? items_of($r) : [], 'docs' => $docs,
+    'ph' => array_map(fn($p) => img_url('listing', $p), $photos), 'phPaths' => $photos, 'it' => ($r['category_id'] ?? '') === 'var' ? var_items_view($r) : [], 'docs' => $docs,
     /* pedir = Variedad de un negocio sin repartidor: se puede pedir desde Productos sin entrar al perfil */
     'pedir' => function_exists('dl_var_pedir') && dl_var_pedir($r),
     's' => $r['status'], 'paused' => (bool)$r['paused'], 'sold' => (bool)$r['sold'],

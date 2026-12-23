@@ -963,9 +963,23 @@ function listing_items_collect(array $in, string $cat): array {
     $hayQ = !$bajo && isset($x['q']) && $x['q'] !== '';
     if ($pide && $d === '') jerr('Escribe la descripción de la foto ' . ($i + 1));
     if ($pide && !$hayQ && !$bajo) jerr('Escribe la cantidad de la foto ' . ($i + 1));
-    $out[] = ['p' => $p, 'd' => $d] + ($hayQ ? ['q' => max(0, min(100000, (int)$x['q']))] : []) + ($bajo ? ['b' => 1] : []);
+    $out[] = ['p' => $p, 'd' => $d] + ($hayQ ? ['q' => max(0, min(100000, (int)$x['q']))] : []) + ($bajo ? ['b' => 1] : [])
+      + (!empty($in['vd']) && (int)($x['o'] ?? 0) > 0 ? ['o' => min(99, (int)$x['o'])] : []);   // o = % de descuento de este producto
   }
   return $out;
+}
+/** Precio del anuncio de Variedad: [normal, con descuento, válido hasta]. Con descuento se muestra el producto rebajado más barato. */
+function listing_var_price(array $items, array $in): array {
+  $best = null;
+  foreach ($items as $x) {
+    if (empty($x['o'])) continue;
+    $f = var_final($x);
+    if (!$best || $f < $best[1]) $best = [$x['p'], $f];
+  }
+  if (!$best) return [min(array_column($items, 'p')), 0, null];
+  $vu = s($in, 'vu', 10); $d = DateTime::createFromFormat('!Y-m-d', $vu);
+  if (!$d || $d->format('Y-m-d') !== $vu || $vu < date('Y-m-d')) jerr('Indica hasta qué día valen los descuentos');
+  return [$best[0], $best[1], $vu];
 }
 /** Eventos y Empresas: fotos libres (0 a 15). Productos y servicios: mínimo 4. */
 function listing_photo_min(string $sec): int { return in_array($sec, ['evt', 'emp'], true) ? 0 : LISTING_PHOTO_MIN; }
@@ -1004,7 +1018,7 @@ function h_listings_create(array $in) {
   $items = listing_items_collect($in, $f['category_id']);
   if ($items) {
     if (count($items) !== count($ph)) jerr('Cada foto necesita su precio');
-    $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;   // Variedad: el precio del anuncio es el más bajo («Desde»), sin promoción general
+    [$f['price'], $f['promo_price'], $f['promo_until']] = listing_var_price($items, $in);
   }
   [$docs, $docF] = listing_docs_collect($in, $f['category_id'], $u, []);
   $paths = []; foreach ($ph as $d) $paths[] = save_image((string)$d, 'listing', (string)$u['id']);
@@ -1034,7 +1048,7 @@ function h_listings_update(array $in) {
   }
   if ($itemsIn) {
     if (count($items) !== count($new)) { rm_files('listing', $fresh); rm_files('ldoc', $docF); jerr('Cada foto necesita su precio'); }
-    $f['price'] = min(array_column($items, 'p')); $f['promo_price'] = 0; $f['promo_until'] = null;
+    [$f['price'], $f['promo_price'], $f['promo_until']] = listing_var_price($items, $in);
   }
   $oldItems = items_col() ? items_of($r) : []; $itemsChanged = $items !== $oldItems && ($items || $oldItems);
   $sinQ = fn(array $l) => array_map(fn($x) => ['p' => $x['p'], 'd' => $x['d']], $l);   // cambiar solo la cantidad no manda el anuncio a revisión
@@ -1051,6 +1065,7 @@ function h_listings_update(array $in) {
     || $f['barrio'] !== $r['barrio'] || $f['mun_code'] !== $r['mun_code'] || $f['description'] !== $r['description'] || !empty($fresh) || $docsChanged || $itemsContent;
   $priceChanged = $newPrice !== $oldPrice || $f['promo_price'] !== (int)$r['promo_price'] || $f['promo_until'] !== $r['promo_until'];
   $safePriceEdit = !$priceChanged || ($oldPrice > 0 && $newPrice > 0 && $newPrice <= $oldPrice);
+  if ($f['category_id'] === 'var' && !$itemsContent) $safePriceEdit = true;   // en Variedad, poner o quitar descuentos no oculta el anuncio
   $keepApproved = $r['status'] === 'ok' && !$contentChanged && $safePriceEdit;
   $status = !$changed ? $r['status'] : ($keepApproved ? 'ok' : 'pend');
   $toPend = $changed && $status === 'pend';
@@ -1061,7 +1076,7 @@ function h_listings_update(array $in) {
   if (items_col() && ($items || $oldItems)) q('UPDATE listings SET items = ? WHERE id = ?', [$items ? json_encode($items, JSON_UNESCAPED_UNICODE) : null, $id]);
   if ($f['category_id'] === 'otros' && s($in, 'sug', 22) !== '') sug_add((int)$u['id'], $id, s($in, 'sug', 22));
   if (docs_col()) { q('UPDATE listings SET docs = ? WHERE id = ?', [$docs ? json_encode($docs) : null, $id]); rm_files('ldoc', array_diff(docs_flat(docs_of($r)), docs_flat($docs))); }
-  if ($status === 'ok' && $priceChanged && function_exists('follow_fanout')) follow_fanout(row('SELECT * FROM listings WHERE id = ?', [$id]));   // oferta nueva sobre un anuncio aprobado
+  if ($status === 'ok' && $priceChanged && function_exists('follow_fanout')) { $n = row('SELECT * FROM listings WHERE id = ?', [$id]); follow_fanout($n); near_fanout($n); }   // oferta nueva sobre un anuncio aprobado
   if ($toPend && $r['status'] !== 'pend') notify_admins('Anuncio editado por revisar', '«' . $f['title'] . '»', ['tab' => 'admin']);
   pay_sync_listing((int)($in['id'] ?? 0));
   return m_listings([row('SELECT * FROM listings WHERE id = ?', [$id])])[0];
@@ -1092,7 +1107,7 @@ function h_listings_decide(array $in) {
   q('UPDATE listings SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?', [$st, $a['id'], now(), $r['id']]);
   $ret = $st === 'rej' && !empty($in['retired']);   // retirado por un reporte (no por la revisión inicial)
   if ($st === 'ok') notify((int)$r['user_id'], 'Anuncio aprobado', '«' . $r['title'] . '» ya está publicado en Easify Go.', ['tab' => 'profile']);
-  if ($st === 'ok' && function_exists('follow_fanout')) { $r['status'] = 'ok'; follow_fanout($r); }   // avisa a quienes siguen al vendedor
+  if ($st === 'ok' && function_exists('follow_fanout')) { $r['status'] = 'ok'; follow_fanout($r); near_fanout($r); }   // avisa a quienes siguen al vendedor
   elseif ($ret) notify((int)$r['user_id'], 'Anuncio retirado', '«' . $r['title'] . '» fue retirado por el equipo de Easify Go.', ['tab' => 'profile']);
   else notify((int)$r['user_id'], 'Anuncio rechazado', '«' . $r['title'] . '» no fue aprobado. Revisa tu anuncio y vuelve a enviarlo.', ['tab' => 'profile']);
   log_act($st, ($ret ? 'Retiró' : ($st === 'ok' ? 'Aprobó' : 'Rechazó')) . ' el anuncio «' . $r['title'] . '»');

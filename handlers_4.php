@@ -101,6 +101,34 @@ function listing_is_offer(array $r): bool {
   return empty($r['promo_until']) || strtotime((string)$r['promo_until']) > time();
 }
 /** Avisa a los seguidores de quien publica. Una sola vez por anuncio y tipo, con tope diario por vendedor. */
+/** Avisa a quienes están cerca (mismo departamento), aunque no sigan: ofertas de negocios y eventos. Un aviso de ofertas por negocio al día. */
+function near_fanout(array $r): void {
+  try {
+    if (($r['status'] ?? '') !== 'ok' || !empty($r['paused']) || !empty($r['sold'])) return;
+    $evt = listing_sec_of($r) === 'evt';
+    if (!$evt && !promo_on($r)) return;
+    $sid = (int)$r['user_id']; $dep = substr((string)($r['mun_code'] ?? ''), 0, 2);
+    $s = row('SELECT name, acc_type FROM users WHERE id = ?', [$sid]);
+    if (strlen($dep) < 2 || !$s || (!$evt && $s['acc_type'] !== 'empresa')) return;
+    ensure_follow_schema();
+    db()->exec('CREATE TABLE IF NOT EXISTS near_sent (k VARCHAR(60) NOT NULL PRIMARY KEY)');
+    if (q('INSERT IGNORE INTO near_sent (k) VALUES (?)', [$evt ? 'e' . $r['id'] : 'o' . $sid . '-' . date('Ymd')])->rowCount() === 0) return;
+    $title = $evt ? 'Evento cerca de ti' : $s['name'] . ' tiene descuentos';
+    $body = $r['title'] . ($r['mun'] ? ' · ' . $r['mun'] : '');
+    // Los seguidores que ya recibieron su aviso no reciben otro.
+    $ya = val('SELECT kind FROM follow_sent WHERE listing_id = ? LIMIT 1', [$r['id']]);
+    $sin = $ya === 'offer' ? "('all','offers')" : ($ya ? "('all')" : "('')");
+    $from = push_enabled() ? (int)val('SELECT COALESCE(MAX(id), 0) FROM notifications') : null;
+    q("INSERT INTO notifications (user_id, title, body, data)
+       SELECT u.id, ?, ?, ? FROM users u
+       WHERE LEFT(u.mun_code, 2) = ? AND u.id <> ? AND u.blocked = 0
+         AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.followed_id = ? AND f.alerts IN $sin)
+         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = u.id AND b.blocked_id = ?) OR (b.blocker_id = ? AND b.blocked_id = u.id))
+       ORDER BY (u.mun_code = ?) DESC, u.id LIMIT 2000",
+      [mb_substr($title, 0, 160), mb_substr($body, 0, 140), json_encode(['tab' => 'home', 'ad' => (int)$r['id']]), $dep, $sid, $sid, $sid, $sid, $r['mun_code']]);
+    if ($from !== null) push_queue(null, $from);
+  } catch (Throwable $e) { error_log('[easifygo] near_fanout: ' . $e->getMessage()); }
+}
 function follow_fanout(array $r): void {
   try {
     ensure_follow_schema();

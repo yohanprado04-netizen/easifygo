@@ -49,11 +49,11 @@ function dl_var_owner(array $r): ?array {
 /** Cada foto con descripción y cantidad es un producto que se puede pedir. La clave es la posición de la foto (desde 1). */
 function dl_var_items(array $r): array {
   $photos = json_arr($r['photos']); $out = [];
-  foreach (items_of($r) as $i => $x) {
+  foreach (var_items_view($r) as $i => $x) {
     $bajo = !empty($x['b']);
     if (!isset($photos[$i]) || (!$bajo && !isset($x['q'])) || $x['d'] === '' || $x['p'] <= 0) continue;
     $url = img_url('listing', $photos[$i]); $corto = mb_substr($x['d'], 0, 60);
-    $out[] = ['id'=>$i + 1, 'title'=>$corto, 'desc'=>$x['d'] === $corto ? '' : $x['d'], 'price'=>$x['p'], 'photo'=>$url, 'photos'=>[$url], 'stock'=>$bajo ? null : $x['q'], 'bajo'=>$bajo, 'file'=>$photos[$i]];
+    $out[] = ['id'=>$i + 1, 'title'=>$corto, 'desc'=>$x['d'] === $corto ? '' : $x['d'], 'price'=>var_final($x), 'before'=>empty($x['o']) ? 0 : $x['p'], 'off'=>$x['o'] ?? 0, 'photo'=>$url, 'photos'=>[$url], 'stock'=>$bajo ? null : $x['q'], 'bajo'=>$bajo, 'file'=>$photos[$i]];
   }
   return $out;
 }
