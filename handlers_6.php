@@ -275,7 +275,7 @@ function h_dl_courier(array $in) {
     'won'=>['total'=>(int)val($gan, [$me]), 'today'=>(int)val("$gan AND EXISTS (SELECT 1 FROM order_history h WHERE h.order_id = o.id AND h.status = 'entregado' AND DATE(h.at - INTERVAL 5 HOUR) = ?)", [$me, $hoy])]];
 }
 function h_dl_apply(array $in) {
-  $u = need_active(); $id = (int)$u['id']; $c = dl_courier($id);
+  $u = need_user(); $id = (int)$u['id']; $c = dl_courier($id);
   if ($c && $c['status'] !== 'rej') jerr('Ya enviaste tu registro');
   if (empty($u['mun_code'])) jerr('Primero elige tu municipio en tu perfil');
   $d = [];

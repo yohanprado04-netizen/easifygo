@@ -1931,3 +1931,12 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 /* ---- BUSCADOR DE CATÁLOGOS ---- */
 .dlbusca{display:block;width:100%;margin:0 0 12px;font-size:16px;min-height:46px}
 .dlbox [hidden],[data-catp] [hidden]{display:none!important}
+
+/* ---- CONTADOR EN COMPUTADOR Y REGISTRO DE REPARTIDOR ---- */
+.nlk .dlbdg{left:auto;right:-9px;top:-9px}
+.dlacepto{display:flex;gap:8px;align-items:flex-start;margin:10px 0}
+
+/* ---- PEDIDO EN DOS PASOS ---- */
+.dlbox[data-paso="elegir"] .dlentrega,.dlbox[data-paso="elegir"] .dlfin{display:none}
+.dlbox[data-paso="pedido"] .dlver,.dlbox[data-paso="pedido"] .dlbusca,.dlbox[data-paso="pedido"] h3[data-sec],.dlbox[data-paso="pedido"] .dlprod:not(.on){display:none}
+.dlver .btn{margin:0;min-height:50px}

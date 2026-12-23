@@ -17,7 +17,7 @@
   function show(title, html) {
     if (!box) { box = document.createElement('dialog'); box.style.cssText = 'width:min(720px,100vw);height:100dvh;max-height:100dvh;max-width:100vw;border:0;padding:16px;background:var(--bg,#fff);color:var(--tx,#111)'; box.className = 'dlbox'; document.body.appendChild(box); }
     box.innerHTML = `<div class="dlhead"><button type="button" class="dlback" data-atras aria-label="Volver">${ic('back', 22)}</button><h2>${title}</h2><button class="btn b4" data-x>Cerrar</button></div>${html}`;
-    box.dataset.v = '';
+    box.dataset.v = ''; delete box.dataset.paso;
     box.querySelector('[data-atras]').onclick = () => {
       const b = box.querySelector('[data-back]');
       if (b) return b.click();
@@ -52,9 +52,55 @@
   };
   window.actVal = function (p) { const r = val0.apply(this, arguments); if (r && p === 'a') r.sinRep = !!document.querySelector('[name="a_rep"][value="0"]:checked'); return r; };
 
+  // Registro: «Empresa o negocio» y «Repartidor» con sus datos.
+  ACT.empresa[0] = 'Empresa o negocio';
+  const pick0 = window.actPick, set0 = window.actSet, emp1 = window.actEmp, val1 = window.actVal;
+  let repPend = null;
+  window.actPick = function (p) {
+    const h = pick0.apply(this, arguments);
+    if (p !== 'a') return h;
+    const on = S.rt === 'repartidor', base = on ? h.replace(/data-v="\w+"/, 'data-v="repartidor"').replace(/aria-checked="true" class="on"/, 'aria-checked="false" class=""') : h;
+    return base.replace(/<\/div>$/, `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-k="repartidor" onclick="actSet('a','repartidor')">${ic('case', 20)}<span><b>Repartidor</b><small>Lleva pedidos de los negocios y gana por cada domicilio.</small></span></button></div>`);
+  };
+  window.actSet = function (p, k) { set0.apply(this, arguments); const r = p === 'a' && document.querySelector('#a_repdatos'); if (r) r.hidden = k !== 'repartidor'; };
+  window.actEmp = function (p) {
+    const h = emp1.apply(this, arguments);
+    if (p !== 'a') return h;
+    const campo = (id, t, tipo = 'text', extra = '') => `<label for="a_r_${id}">${t}</label><input class="in" id="a_r_${id}" type="${tipo}" ${extra}>`;
+    const foto = (id, t) => campo(id, t, 'file', 'accept="image/*"');
+    return h + `<div id="a_repdatos"${S.rt === 'repartidor' ? '' : ' hidden'}>` + campo('doc', 'Número de cédula', 'text', 'inputmode="numeric"') + campo('barrio', 'Barrio base')
+      + '<label for="a_r_vehicle">Cómo repartes</label><select class="in" id="a_r_vehicle"><option>moto</option><option>bicicleta</option><option>a pie</option></select>' + campo('plate', 'Placa (si es moto)')
+      + campo('refName', 'Referencia personal: nombre') + campo('refPhone', 'Referencia: teléfono', 'tel') + foto('cedula', 'Cédula (frente)') + foto('selfie', 'Selfie con la cara visible') + foto('vehiculo', 'Foto del vehículo (si no vas a pie)')
+      + '<label class="dlacepto"><input type="checkbox" id="a_r_consent"> Acepto ser repartidor independiente, responder por el dinero que reciba y el tratamiento de mis datos (Ley 1581 de 2012).</label></div>';
+  };
+  window.actVal = function (p) {
+    const r = val1.apply(this, arguments);
+    if (p !== 'a') return r;
+    repPend = null;
+    if (!r || r.tipo !== 'repartidor') return r;
+    const q = id => document.querySelector('#a_r_' + id), t = id => q(id).value.trim(), file = id => q(id).files[0];
+    const d = { name: document.querySelector('#a_n').value.trim(), phone: document.querySelector('#a_t').value.trim(), consent: q('consent').checked };
+    ['doc', 'barrio', 'vehicle', 'plate', 'refName', 'refPhone'].forEach(k => { d[k] = t(k); });
+    const fotos = { cedula: file('cedula'), selfie: file('selfie'), vehiculo: file('vehiculo') };
+    const falta = [d.name, d.phone, d.doc, d.barrio, d.refName, d.refPhone].some(x => x.length < 3) ? 'Completa todos los datos de repartidor, incluido el celular'
+      : d.vehicle === 'moto' && d.plate.length < 5 ? 'Escribe la placa' : !fotos.cedula || !fotos.selfie || (d.vehicle !== 'a pie' && !fotos.vehiculo) ? 'Sube la cédula, la selfie y la foto del vehículo' : !d.consent ? 'Acepta las condiciones de repartidor' : '';
+    if (falta) { toast(falta); return null; }
+    repPend = { d, fotos };
+    return { tipo: 'persona', nit: '', contact: '' };
+  };
+  const alta0 = DB.auth.signUp;
+  DB.auth.signUp = async function (o) {
+    const r = await alta0.call(this, o), rep = repPend; repPend = null;
+    if (rep) try {
+      for (const [k, f] of Object.entries(rep.fotos)) if (f) rep.d[k] = await shrink(f);
+      await DB.call('dl.apply', rep.d);
+    } catch (x) { toast('Tu cuenta se creó, pero faltó el registro de repartidor: ' + x.message + '. Complétalo en Pedidos → Soy repartidor.', 'err'); }
+    return r;
+  };
+
   // Negocio sin repartidor: productos de dos en dos, detalle al tocar, pedido en efectivo.
   function directo(m, elegido) {
-    const qty = carritos[m.biz] || (carritos[m.biz] = {}); let barrio = '';
+    const qty = carritos[m.biz] || (carritos[m.biz] = {}); let barrio = '', pedido = false;
     const tope = p => Math.min(20, p.stock ?? 20);
     const detalle = p => {
       let n = qty[p.id] || 1;
@@ -67,11 +113,20 @@
     };
     const lista = () => {
       const sel = m.items.filter(p => qty[p.id]), total = sel.reduce((t, p) => t + p.price * qty[p.id], 0);
-      show(e(m.name), (m.open ? '' : '<p class="dlaviso">Cerrado ahora.</p>')
-        + busca(m.items.length) + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.stock === 0 ? '<small>Agotado</small>' : qty[p.id] ? `<small>${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
-        + (sel.length ? '<div class="dlsel"><h3 class="dlh">Tu pedido</h3>' + sel.map(p => `<div><span>${qty[p.id]} × ${e(p.title)}<small>${$(p.price)} c/u</small></span><b>${$(p.price * qty[p.id])}</b><button type="button" class="btn dlno" data-q="${p.id}">Quitar</button></div>`).join('') + '</div>'
-          + inp('barrio', 'Tu barrio', barrio) + '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" checked> Efectivo</label></fieldset>' : '')
-        + err + (sel.length ? `<div class="dlbar"><div data-sum><b>Total</b><b>${$(total)}</b></div><button class="btn dlok" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button></div>` : ''));
+      if (!sel.length) pedido = false;
+      const cerrado = m.open ? '' : '<p class="dlaviso">Cerrado ahora.</p>';
+      if (pedido) show('Tu pedido', cerrado
+        + '<div class="dlsel">' + sel.map(p => `<div><span>${qty[p.id]} × ${e(p.title)}<small>${$(p.price)} c/u</small></span><b>${$(p.price * qty[p.id])}</b><button type="button" class="btn dlno" data-q="${p.id}">Quitar</button></div>`).join('') + '</div>'
+        + '<button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>' + inp('barrio', 'Tu barrio', barrio)
+        + '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" checked> Efectivo</label></fieldset>' + err
+        + `<div class="dlbar"><div data-sum><b>Total</b><b>${$(total)}</b></div><button class="btn dlok" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button></div>`);
+      else show(e(m.name), cerrado + busca(m.items.length)
+        + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.stock === 0 ? '<small>Agotado</small>' : qty[p.id] ? `<small>${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
+        + (sel.length ? `<div class="dlbar"><button type="button" class="btn dlok" data-ver>Ver pedido (${sel.reduce((t, p) => t + qty[p.id], 0)}) · ${$(total)}</button></div>` : ''));
+      const ir = x => { pedido = x; lista(); box.scrollTop = 0; };
+      box.querySelector('[data-ver]')?.addEventListener('click', () => ir(true));
+      box.querySelector('[data-more]')?.addEventListener('click', () => ir(false));
+      if (pedido) box.querySelector('[data-atras]').onclick = () => ir(false);
       box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => detalle(m.items.find(p => String(p.id) === b.dataset.it)));
       box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { delete qty[b.dataset.q]; lista(); });
       box.oninput = ev => { if (ev.target.id === 'dl_barrio') barrio = ev.target.value; };
@@ -105,12 +160,12 @@
     const secs = [...new Set(m.items.map(p => p.section || 'Productos'))];
     show(e(m.name), (m.open ? '' : `<p class="dlaviso">Cerrado ahora. Atiende de ${e(m.from)} a ${e(m.to)}.</p>`)
       + busca(m.items.length) + secs.map(x => `<h3 class="dlh" data-sec="${e(x)}">${e(x)}</h3>` + m.items.filter(p => (p.section || 'Productos') === x).map(card).join('')).join('')
-      + '<div data-sel></div><button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>'
+      + '<div class="dlentrega"><button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>'
       + '<h3 class="dlh">¿Dónde te lo entregamos?</h3>'
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}<option value="" data-otro data-fee="0">Mi barrio no está en la lista</option></select></label><div data-otrobox hidden>${inp('otro', 'Escribe tu barrio')}<p class="dlhint">El negocio te envía el precio del domicilio y tú confirmas.</p></div>`
       + inp('ref', 'Referencia (ej. frente a la tienda X)')
-      + '<button type="button" class="btn b4" data-geo>Usar mi ubicación</button><p class="dlhint">Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map class="dlmap"></div>'
-      + `<div class="dlbar"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small>Pagas en efectivo al recibir.</small></div>`);
+      + '<button type="button" class="btn b4" data-geo>Usar mi ubicación</button><p class="dlhint">Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map class="dlmap"></div></div>'
+      + `<div class="dlbar"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small>Pagas en efectivo al recibir.</small></div><div class="dlbar dlver"><button type="button" class="btn dlok" data-ver></button></div>`);
     box.scrollTop = 0;
     const qs = () => [...box.querySelectorAll('[data-p]')];
     const guardado = carritos[m.biz] || {};
@@ -123,15 +178,23 @@
       box.querySelector('[data-go]').textContent = otro ? 'Pedir precio del domicilio' : 'Enviar pedido';
       const s = qs().reduce((t, i) => t + i.dataset.price * +i.value, 0), n = qs().reduce((t, i) => t + +i.value, 0), f = +box.querySelector('#dl_barrio').selectedOptions[0].dataset.fee;
       box.querySelector('[data-sum]').innerHTML = n ? `<span>Productos (${n})</span><span>${$(s)}</span><span>Domicilio</span><span>${otro ? 'Por confirmar' : $(f)}</span><b>Total</b><b>${otro ? $(s) + ' + domicilio' : $(s + f)}</b>` : '';
-      const sel = qs().filter(i => +i.value).map(i => { const p = m.items.find(x => String(x.id) === i.dataset.p); return `<div><span>${+i.value} × ${e(p.title)}<small>${$(p.price)} c/u</small></span><b>${$(p.price * i.value)}</b></div>`; }).join('');
-      box.querySelector('[data-sel]').innerHTML = sel ? `<div class="dlsel"><h3 class="dlh">Tu pedido</h3>${sel}</div>` : '';
+      const ver = box.querySelector('[data-ver]'); ver.disabled = !n; ver.textContent = n ? `Ver pedido (${n}) · ${$(s)}` : 'Elige tus productos';
       box.querySelector('[data-go]').disabled = !m.open || !n || s < m.min;
       qs().forEach(i => i.closest('.dlprod').classList.toggle('on', +i.value > 0));
     };
     box.oninput = sum; sum();
-    box.querySelector('[data-more]').onclick = () => box.scrollTo({ top: 0, behavior: 'smooth' });
-    box.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = b.parentNode.querySelector('input'); i.value = Math.min(20, Math.max(0, +i.value + +b.dataset.step)); sum(); });
     let map, pin;
+    const paso = p => {
+      box.dataset.paso = p;
+      const q = box.querySelector('[data-busca]'); if (q) { q.value = ''; box.querySelectorAll('.dlprod, h3[data-sec]').forEach(x => { x.hidden = false; }); box.querySelector('[data-nada]').hidden = true; }
+      box.scrollTop = 0;
+      if (p === 'pedido' && map) setTimeout(() => map.invalidateSize(), 50);
+    };
+    box.querySelector('[data-more]').onclick = () => paso('elegir');
+    box.querySelector('[data-ver]').onclick = () => paso('pedido');
+    box.querySelector('[data-atras]').onclick = () => box.dataset.paso === 'pedido' ? paso('elegir') : box.close();
+    paso(elegido ? 'pedido' : 'elegir');
+    box.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = b.parentNode.querySelector('input'); i.value = Math.min(20, Math.max(0, +i.value + +b.dataset.step)); sum(); if (box.dataset.paso === 'pedido' && !qs().some(x => +x.value)) paso('elegir'); });
     const put = (lat, lng) => { pos = { lat, lng }; if (!map) return; if (!pin) { pin = L2.marker([lat, lng], { draggable: true }).addTo(map); pin.on('dragend', () => { pos = pin.getLatLng(); }); } pin.setLatLng([lat, lng]); };
     const el = box.querySelector('[data-map]');
     leaflet().then(() => {
