@@ -56,12 +56,43 @@ if ($arg === '--baseline') {
 if ($arg !== '') { fwrite(STDERR, "Opción desconocida: $arg\n"); exit(1); }
 
 if (!$pending) { echo "Todo al día: no hay migraciones pendientes.\n"; exit(0); }
+
+/** Divide un archivo SQL en sentencias individuales ignorando comentarios y puntos y coma dentro de comillas. */
+function split_sql_statements(string $sql): array {
+  $sql = (string)preg_replace('/^\s*--.*$/m', '', $sql);
+  $out = []; $cur = ''; $q = ''; $len = strlen($sql);
+  for ($i = 0; $i < $len; $i++) {
+    $c = $sql[$i];
+    if ($q !== '') {
+      $cur .= $c;
+      if ($c === '\\' && $i + 1 < $len) { $cur .= $sql[++$i]; continue; }
+      if ($c === $q) {
+        if ($i + 1 < $len && $sql[$i + 1] === $q) { $cur .= $sql[++$i]; continue; }
+        $q = '';
+      }
+      continue;
+    }
+    if ($c === "'" || $c === '"' || $c === '`') { $q = $c; $cur .= $c; continue; }
+    if ($c === ';') { if (trim($cur) !== '') $out[] = trim($cur); $cur = ''; continue; }
+    $cur .= $c;
+  }
+  if (trim($cur) !== '') $out[] = trim($cur);
+  return $out;
+}
+
 foreach ($pending as $f) {
   $v = basename($f);
   echo "Aplicando $v ... ";
   try {
-    $st = $pdo->query((string)file_get_contents($f));
-    if ($st) { do { /* recorre cada sentencia para que un error en cualquiera se detecte */ } while ($st->nextRowset()); }
+    foreach (split_sql_statements((string)file_get_contents($f)) as $stmt) {
+      try {
+        $pdo->exec($stmt);
+      } catch (PDOException $e) {
+        // Si una columna, tabla, índice o clave foránea ya había sido creada antes por ensure_*_schema o database.sql, continúa sin romper
+        $errno = (int)($e->errorInfo[1] ?? 0);
+        if (!in_array($errno, [1050, 1060, 1061, 1091, 1826], true)) throw $e;
+      }
+    }
   } catch (Throwable $e) {
     echo "ERROR\n" . $e->getMessage() . "\nSe detiene aquí. Corrige el archivo (o la base) y vuelve a ejecutar. Esta migración NO quedó registrada.\n";
     exit(1);

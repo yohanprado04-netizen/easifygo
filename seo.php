@@ -131,6 +131,8 @@ function seo_pdo(): ?PDO {
   try {
     require_once __DIR__ . '/config.php';
     if (!defined('DB_HOST') || !defined('DB_NAME') || !defined('DB_USER') || !defined('DB_PASS')) return null;
+    $env = defined('APP_ENV') ? (string)APP_ENV : 'production';
+    if ($env !== 'development' && (strtolower((string)DB_USER) === 'root' || (string)DB_PASS === '' || DB_PASS === 'TU_CONTRASENA_FUERTE')) return null;
     if (defined('TIMEZONE')) @date_default_timezone_set((string)TIMEZONE);
     $pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [
       PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,

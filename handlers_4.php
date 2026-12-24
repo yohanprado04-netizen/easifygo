@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+defined('CM_API') or exit;
 /* Easify Go · handlers_4.php — seguir vendedores y empresas.
  *   follows.toggle  { id, on }          seguir / dejar de seguir
  *   follows.alerts  { id, alerts }      all (todo) · offers (solo ofertas) · none (silenciado)
@@ -12,30 +13,8 @@ const FOLLOW_MAX = 500;             // a cuántas cuentas puede seguir una perso
 const FOLLOW_FANOUT_MAX = 3000;     // seguidores avisados por publicación
 const FOLLOW_DAILY_MAX = 3;         // avisos de seguidores por vendedor al día (evita el spam)
 
-function ensure_follow_schema(): void {
-  static $done = false;
-  if ($done) return;
-  $done = true;
-  try {
-    db()->exec("CREATE TABLE IF NOT EXISTS follows (
-      id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-      follower_id BIGINT UNSIGNED NOT NULL,
-      followed_id BIGINT UNSIGNED NOT NULL,
-      alerts ENUM('all','offers','none') NOT NULL DEFAULT 'all',
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      UNIQUE KEY f_pair (follower_id, followed_id),
-      KEY f_followed (followed_id, alerts)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-    db()->exec("CREATE TABLE IF NOT EXISTS follow_sent (
-      listing_id BIGINT UNSIGNED NOT NULL,
-      kind ENUM('new','offer') NOT NULL,
-      seller_id BIGINT UNSIGNED NOT NULL,
-      created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-      PRIMARY KEY (listing_id, kind),
-      KEY fs_seller (seller_id, created_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (Throwable $e) { error_log('[easifygo] ensure_follow_schema: ' . $e->getMessage()); }
-}
+/* Esquema aplicado con php bin/migrar.php (034_seguidores_sugerencias_indices.sql). */
+function ensure_follow_schema(): void {}
 
 /** ¿Se puede seguir a esta cuenta? (persona o empresa aprobada, no bloqueada, no administrador). */
 function follow_target(int $id): ?array {
@@ -73,18 +52,54 @@ function follow_card(array $u): array {
 }
 function h_follows_mine(array $in) {
   ensure_follow_schema(); $u = need_user();
-  $rs = rows("SELECT u.*, f.alerts, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0) n_ads
+  $rs = rows("SELECT u.id, u.name, u.uname, u.avatar, u.acc_type, u.mun, u.vf, f.alerts,
+              (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0) n_ads
               FROM follows f JOIN users u ON u.id = f.followed_id WHERE f.follower_id = ? AND u.blocked = 0 ORDER BY f.created_at DESC LIMIT " . FOLLOW_MAX, [$u['id']]);
   return array_map(fn($r) => follow_card($r) + ['a' => $r['alerts']], $rs);
 }
 function h_users_search(array $in) {
   $q = trim(s($in, 'q', 40)); $me = me();
   if (mb_strlen($q) < 2) return [];
-  rate_limit('usrch|' . ($me ? $me['id'] : ($_SERVER['REMOTE_ADDR'] ?? '0')), 60, 1);
+  rate_limit('usrch|' . ($me ? $me['id'] : client_ip()), 60, 1);
   $like = '%' . addcslashes($q, '%_\\') . '%'; $pre = addcslashes($q, '%_\\') . '%';
-  $rs = rows("SELECT u.*, (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0) n_ads
-              FROM users u WHERE u.role = 'user' AND u.blocked = 0 AND u.acc_status = 'ok' AND (u.name LIKE ? OR u.uname LIKE ?)
-              ORDER BY (u.acc_type = 'empresa') DESC, (u.name LIKE ?) DESC, n_ads DESC, u.name LIMIT 12", [$like, $like, $pre]);
+  $qLower = mb_strtolower($q);
+  $catKeys = [];
+  if (defined('BIZ_CATEGORIES')) {
+    foreach (BIZ_CATEGORIES as $ck => $cv) {
+      if (str_contains(mb_strtolower($cv), $qLower) || str_contains($ck, $qLower)) $catKeys[] = $ck;
+    }
+  }
+  $wantBil = (bool)preg_match('/factur|recaud|mensualidad|cuota|plan/iu', $qLower);
+  $wantQuo = (bool)preg_match('/cotiz|cita|agend|servici/iu', $qLower);
+  $bpConds = ['bp.razon LIKE ?']; $bpArgs = [$like];
+  if ($catKeys) { $bpConds[] = 'bp.category IN (' . in_list($catKeys) . ')'; $bpArgs = array_merge($bpArgs, $catKeys); }
+  if ($wantBil) $bpConds[] = 'bp.has_billing = 1';
+  if ($wantQuo) $bpConds[] = 'bp.has_quotes = 1';
+  $bpSql = ' OR EXISTS (SELECT 1 FROM business_profiles bp WHERE bp.user_id = u.id AND (' . implode(' OR ', $bpConds) . '))';
+
+  $runSearch = fn(bool $withBp) => rows(
+    "SELECT u.id, u.name, u.uname, u.avatar, u.acc_type, COALESCE(NULLIF(d.municipio, ''), NULLIF(u.mun, ''), d.nom_mpio) mun, u.vf,
+     (SELECT COUNT(*) FROM listings l WHERE l.user_id = u.id AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0) n_ads
+     FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code
+     WHERE u.role = 'user' AND u.blocked = 0 AND u.acc_status = 'ok'
+       AND (
+         u.name LIKE ? OR u.uname LIKE ?
+         OR (u.acc_type = 'empresa' AND u.vf = 'ok' AND (
+           EXISTS (
+             SELECT 1 FROM catalog_items ci
+             WHERE ci.biz_id = u.id AND ci.available = 1
+               AND (ci.name LIKE ? OR ci.section LIKE ? OR ci.description LIKE ?)
+           )" . ($withBp ? $bpSql : '') . "
+         ))
+       )
+     ORDER BY (u.acc_type = 'empresa') DESC, (u.name LIKE ?) DESC, n_ads DESC, u.name LIMIT 12",
+    array_merge([$like, $like, $like, $like, $like], $withBp ? $bpArgs : [], [$pre])
+  );
+  try {
+    $rs = $runSearch(true);
+  } catch (Throwable) {
+    $rs = $runSearch(false);
+  }
   $mid = $me ? (int)$me['id'] : 0; $out = [];
   foreach ($rs as $r) {
     $id = (int)$r['id'];
@@ -110,8 +125,6 @@ function near_fanout(array $r): void {
     $sid = (int)$r['user_id']; $dep = substr((string)($r['mun_code'] ?? ''), 0, 2);
     $s = row('SELECT name, acc_type FROM users WHERE id = ?', [$sid]);
     if (strlen($dep) < 2 || !$s || (!$evt && $s['acc_type'] !== 'empresa')) return;
-    ensure_follow_schema();
-    db()->exec('CREATE TABLE IF NOT EXISTS near_sent (k VARCHAR(60) NOT NULL PRIMARY KEY)');
     if (q('INSERT IGNORE INTO near_sent (k) VALUES (?)', [$evt ? 'e' . $r['id'] : 'o' . $sid . '-' . date('Ymd')])->rowCount() === 0) return;
     $title = $evt ? 'Evento cerca de ti' : $s['name'] . ' tiene descuentos';
     $body = $r['title'] . ($r['mun'] ? ' · ' . $r['mun'] : '');

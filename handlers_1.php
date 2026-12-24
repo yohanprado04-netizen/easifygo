@@ -51,7 +51,10 @@ function h_auth_signUp(array $in) {
   $id = (int)db()->lastInsertId();
   if ($biz) biz_apply($id, $biz);
   db()->commit();
-  if ($tipo === 'empresa' && !empty($in['sinRep'])) { ensure_fase1_schema(); q('REPLACE INTO dl_modes VALUES (?,0)', [$id]); }
+  if ($tipo === 'empresa') {
+    $dm = (string)($biz['delivery_mode'] ?? (!empty($in['sinRep']) ? 'own' : 'courier'));
+    q('REPLACE INTO dl_modes VALUES (?,?)', [$id, $dm === 'courier' ? 1 : 0]);
+  }
   notify_admins('Nueva cuenta por revisar', $name . ' se registró como ' . ($biz ? $biz['kind'] : acc_label($tipo)), ['tab' => 'admin']);
   login_as($id);
   return m_user(row('SELECT * FROM users WHERE id = ?', [$id]), true);
@@ -269,7 +272,26 @@ function h_auth_googleUnlink(array $in) {
 
 function find_account(string $q): ?array {
   $q = trim($q); if ($q === '') return null;
-  return str_contains($q, '@') ? row('SELECT * FROM users WHERE email = ?', [norm_email($q)]) : row('SELECT * FROM users WHERE uname = ?', [$q]);
+  if ($q[0] !== '@' && str_contains($q, '@')) return row('SELECT * FROM users WHERE email = ?', [norm_email($q)]);
+  $u = row('SELECT * FROM users WHERE uname = ?', [mb_strtolower(ltrim($q, '@'))]);
+  if ($u) return $u;
+  // E1: ingreso o recuperación empresarial con NIT (con o sin puntos/guion de verificación, ej. 900123456-8 o 900123456)
+  $clean = preg_replace('/[\s.]/', '', $q) ?? '';
+  if (preg_match('/^(\d{6,10})(?:-(\d))?$/', $clean, $m)) {
+    $cand = [$clean, $m[1]];
+    if (function_exists('nit_dv')) {
+      $expected = $m[1] . '-' . nit_dv($m[1]);
+      // Si escribió el guion con un dígito de verificación errado, no dejamos pasar un DV inválido
+      if (isset($m[2]) && $m[2] !== '' && $clean !== $expected) return null;
+      $cand[] = $expected;
+    }
+    $cand = array_values(array_unique($cand));
+    $inN = in_list($cand);
+    $ms = rows("SELECT DISTINCT u.* FROM users u LEFT JOIN business_profiles bp ON bp.user_id = u.id
+                WHERE u.acc_type = 'empresa' AND (u.nit IN ($inN) OR bp.nit IN ($inN)) LIMIT 2", array_merge($cand, $cand));
+    if (count($ms) === 1) return $ms[0];   // solo si identifica de forma única a una empresa
+  }
+  return null;
 }
 /** Envía un código de 6 dígitos al correo. Siempre responde igual (no revela si la cuenta existe). */
 function h_auth_sendRecoveryCode(array $in) {
@@ -484,9 +506,8 @@ function h_auth_exportData(array $in) {
   $cids = array_map(fn($c) => (int)$c['id'], $convsRaw);
   $msgsByConv = [];
   if ($cids) {
-    $hasAdvChat = (bool)val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME = 'deleted_at'");
-    $mCols = $hasAdvChat ? 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at, m.deleted_at, m.edited_at, m.forwarded, IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) AS del_me' : 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at';
-    $mParams = $hasAdvChat ? array_merge([$uid], $cids) : $cids;
+    $mCols = 'm.id, m.conversation_id, m.sender_id, m.body, m.image, m.created_at, m.deleted_at, m.edited_at, m.forwarded, IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) AS del_me';
+    $mParams = array_merge([$uid], $cids);
     foreach (rows("SELECT $mCols FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.conversation_id IN (" . in_list($cids) . ') ORDER BY m.id', $mParams) as $m) {
       if (!empty($m['del_me'])) continue;
       $mDel = !empty($m['deleted_at']);
@@ -567,9 +588,8 @@ function h_auth_exportData(array $in) {
 
 /* =============================================================== CATÁLOGOS */
 function h_catalog_categories(array $in) {
-  if (!val('SELECT 1 FROM categories WHERE id = ?', ['otros'])) q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('otros','Otros','tag',1,1,9999)");   // «Otros» siempre existe
   $u = me(); $all = !empty($in['all']) && $u && $u['role'] === 'admin';
-  $rs = rows('SELECT * FROM categories' . ($all ? '' : ' WHERE active = 1') . ' ORDER BY sort, created_at');
+  $rs = rows('SELECT id, name, icon, active, is_base FROM categories' . ($all ? '' : ' WHERE active = 1') . ' ORDER BY sort, created_at');
   return array_map(fn($c) => [$c['id'], $c['name'], $c['icon'], ['active' => (bool)$c['active'], 'base' => (bool)$c['is_base']]], $rs);
 }
 function h_catalog_addCategory(array $in) {
@@ -591,15 +611,7 @@ function h_catalog_removeCategory(array $in) {
  * «Otros» es una categoría base fija: quien no encuentra la suya publica ahí y escribe qué vende. Esa sugerencia le llega al
  * administrador, que puede crear la categoría y los anuncios se mueven solos. Las tablas se crean solas la primera vez
  * (también existe migrations/011_categoria_otros_sugerencias.sql para quien use la consola). */
-function cat_ensure(): void {
-  static $done = false; if ($done) return; $done = true;
-  if (!val('SELECT 1 FROM categories WHERE id = ?', ['otros'])) q("INSERT IGNORE INTO categories (id, name, icon, is_base, active, sort) VALUES ('otros','Otros','tag',1,1,9999)");
-  q('CREATE TABLE IF NOT EXISTS category_suggestions (
-    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, user_id INT UNSIGNED NOT NULL, listing_id INT UNSIGNED NULL,
-    name VARCHAR(22) NOT NULL, status ENUM(\'pend\',\'ok\',\'rej\') NOT NULL DEFAULT \'pend\', created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    KEY cs_name_idx (name, status), KEY cs_listing_idx (listing_id)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
-}
+function cat_ensure(): void {}
 /** Guarda la sugerencia de un anuncio publicado en «Otros» (una sola pendiente por anuncio) y avisa a los administradores si el nombre es nuevo. */
 function sug_add(int $uid, int $listingId, string $name): void {
   $name = mb_substr(trim(preg_replace('/\s+/u', ' ', $name) ?? ''), 0, 22);
@@ -656,7 +668,7 @@ function h_catalog_departments(array $in) {
 function h_catalog_barrios(array $in) { return array_column(rows('SELECT name FROM barrios ORDER BY name'), 'name'); }
 
 /* =============================================================== PERFILES */
-function h_profiles_get(array $in) { $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['id'] ?? 0)]); return $u ? m_user($u) : null; }
+function h_profiles_get(array $in) { $u = row('SELECT ' . USER_PUBLIC_COLS . ' FROM users WHERE id = ?', [(int)($in['id'] ?? 0)]); return $u ? m_user($u) : null; }
 function h_profiles_me(array $in) { $u = me(); return $u ? m_user($u, true) : null; }
 function h_profiles_update(array $in) {
   $u = need_user(); $id = (int)$u['id']; $set = []; $p = [];
@@ -679,11 +691,8 @@ function h_profiles_setAvatar(array $in) {
   q('UPDATE users SET avatar = ? WHERE id = ?', [$path, $u['id']]); rm_file('avatar', $u['avatar']);
   return img_url('avatar', $path);
 }
-/** Columna users.cover (portada del perfil): si aún no se aplicó la migración 022, se crea sola la primera vez. */
-function ensure_cover_col(): void {
-  static $done = false; if ($done) return; $done = true;
-  try { if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'cover'")) db()->exec('ALTER TABLE users ADD COLUMN cover VARCHAR(255) NULL AFTER avatar'); } catch (Throwable) {}
-}
+/** Columna users.cover aplicada en migrations/025_columnas_negocio_pago.sql. */
+function ensure_cover_col(): void {}
 function h_profiles_setCover(array $in) {
   $u = need_user(); ensure_cover_col();
   $path = save_image((string)($in['file'] ?? ''), 'cover', (string)$u['id']);
@@ -774,23 +783,23 @@ function h_profiles_block(array $in) {
 function h_profiles_unblock(array $in) { q('DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?', [need_user()['id'], (int)($in['id'] ?? 0)]); return true; }
 
 /* =============================================================== ANUNCIOS */
-/** Garantiza que listings.pub_sec exista aunque la migración 021 aún no se haya ejecutado por consola. */
-function ensure_listing_sec_schema(): void {
-  static $done = false;
-  if ($done) return;
-  $done = true;
-  try {
-    if (!val("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'pub_sec'")) {
-      db()->exec("ALTER TABLE listings ADD COLUMN pub_sec ENUM('prod','srv','emp','evt') NOT NULL DEFAULT 'prod' AFTER category_id, ADD KEY l_sec_idx (pub_sec, status, paused, sold, created_at)");
-      db()->exec("UPDATE listings SET pub_sec = 'evt' WHERE category_id = 'evt'");
-      db()->exec("UPDATE listings SET pub_sec = 'srv' WHERE category_id IN ('srv', 'emp')");
-    }
-  } catch (Throwable $e) {
-    error_log('[easifygo] ensure_listing_sec_schema: ' . $e->getMessage());
-  }
+/** Columna listings.pub_sec aplicada en migrations/021_anuncios_seccion_publicacion.sql. */
+function ensure_listing_sec_schema(): void {}
+
+/** Raíz ligera en español para búsquedas: conecta singular/plural y oficios/servicios (ej. cargadores->cargador, plomero/plomeria->plomer)
+ *  para encontrar menciones tanto en el título como dentro de la descripción o en ítems de Variedad. */
+function es_search_stem(string $w): string {
+  $n = strtr($w, ['á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
+  $len = mb_strlen($n);
+  if ($len >= 7 && preg_match('/^(.*er)(?:ia|io|os|as|o|a)$/u', $n, $m) && mb_strlen($m[1]) >= 6) return $m[1];
+  if ($len >= 9 && preg_match('/^(.*)(?:ista|istas|idad|idades)$/u', $n, $m) && mb_strlen($m[1]) >= 6) return $m[1];
+  if ($len >= 5 && str_ends_with($n, 'ces')) return mb_substr($n, 0, -3);
+  if ($len >= 5 && preg_match('/^(.*[rlndj])es$/u', $n, $m) && mb_strlen($m[1]) >= 3) return $m[1];
+  if ($len >= 4 && str_ends_with($n, 's') && !str_ends_with($n, 'ss')) return mb_substr($n, 0, -1);
+  return $w;
 }
 
-/** Búsqueda de anuncios activos. $max = tope por página (100 desde la API pública; boot usa más). */
+/** Búsqueda de anuncios activos (Productos, Servicios, Empresas, Eventos y Ofertas), incluyendo menciones en descripción e ítems de Variedad. */
 function search_listings(array $in, int $max = 100, bool $count = false): array {
   ensure_listing_sec_schema();
   $u = me(); $uid = $u ? (int)$u['id'] : 0;
@@ -855,17 +864,118 @@ function search_listings(array $in, int $max = 100, bool $count = false): array 
   if ($uid) { $w[] = 'NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = ? AND b.blocked_id = l.user_id) OR (b.blocker_id = l.user_id AND b.blocked_id = ?))'; array_push($p, $uid, $uid); }
   $stop = ['de', 'el', 'la', 'los', 'las', 'en', 'un', 'una', 'con', 'para', 'por', 'del', 'al', 'que', 'se', 'mi', 'busco', 'quiero', 'necesito'];
   $words = array_slice(array_values(array_filter(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower(s($in, 'q', 100))) ?: [], fn($x) => mb_strlen($x) > 1 && !in_array($x, $stop, true))), 0, 6);
-  foreach ($words as $wd) {      // la colación utf8mb4_unicode_ci ignora tildes y mayúsculas: "malecon" encuentra "malecón"
-    $w[] = '(l.title LIKE ? OR l.description LIKE ? OR l.barrio LIKE ? OR l.mun LIKE ? OR d.departamento LIKE ? OR c.name LIKE ?)';
-    $like = '%' . addcslashes($wd, '%_\\') . '%'; array_push($p, $like, $like, $like, $like, $like, $like);
+  $stems = array_map('es_search_stem', $words);
+  /* R5 + búsqueda profunda en descripciones:
+   *  - Con FULLTEXT activo busca +raíz* en title, description, barrio y mun, más coincidencias en descripciones por foto de Variedad (l.items), categoría y departamento.
+   *  - Si FULLTEXT devuelve 0 resultados (p. ej. subcadenas a mitad de palabra, números/códigos o stopwords de InnoDB mencionadas en la descripción),
+   *    reintenta automáticamente con LIKE sobre title, description, items, barrio, mun, vendedor, categoría y departamento. */
+  static $ftMode = null;
+  if ($stems && $ftMode === null) {
+    $drv = '';
+    try { $drv = (string)db()->getAttribute(PDO::ATTR_DRIVER_NAME); } catch (Throwable) {}
+    if ($drv === 'mysql') {
+      try {
+        $ftMode = val("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND INDEX_TYPE = 'FULLTEXT' LIMIT 1") ? 'mysql' : 'like';
+      } catch (Throwable) { $ftMode = 'like'; }
+    } elseif ($drv === 'sqlite') {
+      try {
+        $ftMode = val("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'listings_fts' LIMIT 1") ? 'sqlite' : 'like';
+      } catch (Throwable) { $ftMode = 'like'; }
+    } else {
+      $ftMode = 'like';
+    }
   }
   $ord = match (s($in, 'ord', 10)) { 'menor' => "CASE WHEN l.price = 0 THEN 9223372036854775807 ELSE $eff END ASC, l.id DESC", 'mayor' => "$eff DESC, l.id DESC",
     'desc' => "CASE WHEN $pon THEN $pct / l.price ELSE 0 END DESC, l.id DESC", 'fin' => "CASE WHEN $pon THEN l.promo_until ELSE '9999-12-31' END ASC, l.id DESC",
     'prox' => "CASE WHEN l.event_at IS NULL THEN '9999-12-31' ELSE l.event_at END ASC, l.id DESC", default => 'l.created_at DESC, l.id DESC' };
   $lim = max(1, min($max, (int)($in['limit'] ?? 24))); $off = max(0, (int)($in['offset'] ?? 0));
-  $from = "FROM listings l JOIN users u ON u.id = l.user_id JOIN categories c ON c.id = l.category_id JOIN divipola d ON d.cod_mpio = l.mun_code WHERE " . implode(' AND ', $w);
-  $items = m_listings(rows("SELECT l.* $from ORDER BY $ord LIMIT $lim OFFSET $off", $p));
-  return $count ? ['items' => $items, 'total' => (int)val("SELECT COUNT(*) $from", $p)] : $items;
+
+  $baseW = $w;
+  $baseP = $p;
+  $ftTerms = []; $shortWords = [];
+  foreach ($stems as $wd) {
+    if (mb_strlen($wd) >= 3) $ftTerms[] = $wd;
+    else $shortWords[] = $wd;
+  }
+
+  $usedFt = false;
+  $needJoins = false;
+  if ($ftTerms && ($ftMode === 'mysql' || $ftMode === 'sqlite')) {
+    $usedFt = true;
+    static $catDict = null, $depDict = null;
+    if ($catDict === null) {
+      $catDict = rows('SELECT id, name FROM categories WHERE active = 1');
+      $depDict = rows('SELECT DISTINCT cod_dpto, departamento FROM divipola');
+    }
+    $catMatches = []; $depMatches = [];
+    foreach ($ftTerms as $wd) {
+      foreach ($catDict as $cr) if (mb_stripos((string)$cr['name'], $wd) !== false) $catMatches[$cr['id']] = true;
+      foreach ($depDict as $dr) if (mb_stripos((string)$dr['departamento'], $wd) !== false) $depMatches[$dr['cod_dpto']] = true;
+    }
+    $alt = []; $altP = [];
+    if ($catMatches) {
+      $cids = array_keys($catMatches);
+      $alt[] = 'l.category_id IN (' . in_list($cids) . ')';
+      array_push($altP, ...$cids);
+    }
+    foreach (array_keys($depMatches) as $dc) {
+      $alt[] = 'l.mun_code LIKE ?';
+      $altP[] = $dc . '%';
+    }
+    // Menciones en las descripciones individuales de productos de Variedad (l.items)
+    $varConds = []; $varP = [];
+    foreach ($ftTerms as $wd) {
+      $varConds[] = 'l.items LIKE ?';
+      $varP[] = '%' . addcslashes($wd, '%_\\') . '%';
+    }
+    $alt[] = '(l.items IS NOT NULL AND ' . implode(' AND ', $varConds) . ')';
+    array_push($altP, ...$varP);
+
+    if ($ftMode === 'mysql') {
+      $boolQ = implode(' ', array_map(fn($t) => '+' . $t . '*', $ftTerms));
+      $ftSql = 'MATCH(l.title, l.description, l.barrio, l.mun) AGAINST (? IN BOOLEAN MODE)';
+      $w[] = "($ftSql OR " . implode(' OR ', $alt) . ')';
+      array_push($p, $boolQ, ...$altP);
+    } else {
+      $ftsQ = implode(' AND ', array_map(fn($t) => '"' . str_replace('"', '', $t) . '"*', $ftTerms));
+      $ftSql = 'l.id IN (SELECT rowid FROM listings_fts WHERE listings_fts MATCH ?)';
+      $w[] = "($ftSql OR " . implode(' OR ', $alt) . ')';
+      array_push($p, $ftsQ, ...$altP);
+    }
+  } else {
+    $shortWords = $stems;
+  }
+
+  $addLikeWords = static function (array &$wList, array &$pList, array $terms): void {
+    foreach ($terms as $wd) {
+      $wList[] = '(l.title LIKE ? OR l.description LIKE ? OR (l.items IS NOT NULL AND l.items LIKE ?) OR l.barrio LIKE ? OR l.mun LIKE ? OR u.name LIKE ? OR d.departamento LIKE ? OR c.name LIKE ?)';
+      $like = '%' . addcslashes($wd, '%_\\') . '%';
+      array_push($pList, $like, $like, $like, $like, $like, $like, $like, $like);
+    }
+  };
+
+  if ($shortWords) {
+    $needJoins = true;
+    $addLikeWords($w, $p, $shortWords);
+  }
+
+  $joins = $needJoins ? ' JOIN categories c ON c.id = l.category_id JOIN divipola d ON d.cod_mpio = l.mun_code' : '';
+  $from = "FROM listings l JOIN users u ON u.id = l.user_id$joins WHERE " . implode(' AND ', $w);
+  $rawRows = rows('SELECT ' . LISTING_PUBLIC_COLS . " $from ORDER BY $ord LIMIT $lim OFFSET $off", $p);
+
+  // Respaldo LIKE si FULLTEXT no tokenizó una mención interna en la descripción (subcadena, código, stopword de motor, etc.)
+  if (!$rawRows && $usedFt && $off === 0) {
+    $wFb = $baseW; $pFb = $baseP;
+    $addLikeWords($wFb, $pFb, $stems);
+    $fromFb = 'FROM listings l JOIN users u ON u.id = l.user_id JOIN categories c ON c.id = l.category_id JOIN divipola d ON d.cod_mpio = l.mun_code WHERE ' . implode(' AND ', $wFb);
+    $rawRows = rows('SELECT ' . LISTING_PUBLIC_COLS . " $fromFb ORDER BY $ord LIMIT $lim OFFSET $off", $pFb);
+    if ($rawRows) { $from = $fromFb; $p = $pFb; }
+  }
+
+  $items = m_listings($rawRows);
+  if (!$count) return $items;
+  $total = ($off === 0 && !$rawRows) ? 0 : (int)val("SELECT COUNT(*) $from", $p);
+  return ['items' => $items, 'total' => $total];
 }
 function h_listings_search(array $in) { return search_listings($in, 100); }
 /** Búsqueda del inicio: { items, total } — total es cuántos anuncios cumplen los filtros en todo el país, no solo los de esta página. */
@@ -884,12 +994,12 @@ function listing_visible(array $r): bool {
     || (bool)val('SELECT 1 FROM conversations WHERE listing_id = ? AND (user_a = ? OR user_b = ?)', [$r['id'], $u['id'], $u['id']]);
 }
 function h_listings_get(array $in) {
-  $r = row('SELECT * FROM listings WHERE id = ?', [(int)($in['id'] ?? 0)]);
+  $r = row('SELECT ' . LISTING_DETAIL_COLS . ' FROM listings l WHERE l.id = ?', [(int)($in['id'] ?? 0)]);
   return ($r && listing_visible($r)) ? m_listings([$r])[0] : null;
 }
-function h_listings_mine(array $in) { return m_listings(rows('SELECT * FROM listings WHERE user_id = ? ORDER BY created_at DESC', [need_user()['id']])); }
+function h_listings_mine(array $in) { return m_listings(rows('SELECT ' . LISTING_DETAIL_COLS . ' FROM listings l WHERE l.user_id = ? ORDER BY l.created_at DESC', [need_user()['id']])); }
 function h_listings_bySeller(array $in) {
-  return m_listings(rows("SELECT l.* FROM listings l JOIN users u ON u.id = l.user_id WHERE l.user_id = ? AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND u.blocked = 0 ORDER BY l.created_at DESC", [(int)($in['id'] ?? 0)]));
+  return m_listings(rows('SELECT ' . LISTING_PUBLIC_COLS . " FROM listings l JOIN users u ON u.id = l.user_id WHERE l.user_id = ? AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND u.blocked = 0 ORDER BY l.created_at DESC", [(int)($in['id'] ?? 0)]));
 }
 function listing_fields(array $in, array $u): array {
   ensure_listing_sec_schema();
@@ -995,7 +1105,7 @@ function listing_docs_collect(array $in, string $cat, array $u, array $old): arr
     $ok = [];
     foreach ($list as $d) {
       $d = (string)$d;
-      if (str_starts_with($d, 'data:')) $ok[] = $d;
+      if (is_new_upload($d)) $ok[] = $d;
       else { $rel = doc_rel($d); if (in_array($rel, $old[$k] ?? [], true)) $ok[] = $rel; }   // solo se aceptan documentos que ya eran suyos
     }
     if ($req && !$ok) jerr('Falta subir ' . $nm . ' para enviar el anuncio a revisión');
@@ -1004,7 +1114,7 @@ function listing_docs_collect(array $in, string $cat, array $u, array $old): arr
   $docs = []; $fresh = [];
   try {
     foreach ($pick as $k => $l) foreach ($l as $d) {
-      if (str_starts_with($d, 'data:')) { $x = save_image($d, 'ldoc', (string)$u['id']); $fresh[] = $x; $docs[$k][] = $x; }
+      if (is_new_upload($d)) { $x = save_image($d, 'ldoc', (string)$u['id']); $fresh[] = $x; $docs[$k][] = $x; }
       else $docs[$k][] = $d;
     }
   } catch (Throwable $e) { rm_files('ldoc', $fresh); throw $e; }
@@ -1042,7 +1152,7 @@ function h_listings_update(array $in) {
   $itemsIn = listing_items_collect($in, $f['category_id']); $items = [];
   foreach (array_slice(array_values(is_array($in['ph'] ?? null) ? $in['ph'] : []), 0, listing_photo_max($f['category_id'])) as $i => $d) {
     $d = (string)$d; $n0 = count($new);
-    if (str_starts_with($d, 'data:')) { $x = save_image($d, 'listing', (string)$u['id']); $new[] = $x; $fresh[] = $x; }
+    if (is_new_upload($d)) { $x = save_image($d, 'listing', (string)$u['id']); $new[] = $x; $fresh[] = $x; }
     else { $rel = rel_of('listing', $d); if (in_array($rel, $old, true)) $new[] = $rel; }   // solo se aceptan fotos que ya eran suyas
     if ($itemsIn && count($new) > $n0 && isset($itemsIn[$i])) $items[] = $itemsIn[$i];       // el precio y la descripción viajan con su foto
   }
@@ -1090,7 +1200,7 @@ function h_listings_remove(array $in) {
   return true;
 }
 function h_listings_bumpView(array $in) { $u = me(); q("UPDATE listings SET view_count = view_count + 1 WHERE id = ? AND status = 'ok' AND user_id <> ?", [(int)($in['id'] ?? 0), $u ? $u['id'] : 0]); return true; }
-function h_listings_pending(array $in) { need_admin(); return m_listings(rows("SELECT * FROM listings WHERE status = 'pend' ORDER BY created_at")); }
+function h_listings_pending(array $in) { need_admin(); return m_listings(rows('SELECT ' . LISTING_DETAIL_COLS . " FROM listings l WHERE l.status = 'pend' ORDER BY l.created_at")); }
 function h_listings_counts(array $in) {
   need_admin(); $o = ['pend' => 0, 'ok' => 0, 'rej' => 0];
   foreach (rows('SELECT status, COUNT(*) n FROM listings GROUP BY status') as $x) $o[$x['status']] = (int)$x['n'];
@@ -1128,6 +1238,6 @@ function h_favorites_remove(array $in) {
   return true;
 }
 function h_favorites_list(array $in) {
-  return m_listings(rows("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id = l.id JOIN users u ON u.id = l.user_id
+  return m_listings(rows('SELECT ' . LISTING_PUBLIC_COLS . " FROM listings l JOIN favorites f ON f.listing_id = l.id JOIN users u ON u.id = l.user_id
                           WHERE f.user_id = ? AND l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND u.blocked = 0 ORDER BY f.created_at DESC", [need_user()['id']]));
 }

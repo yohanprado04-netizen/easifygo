@@ -888,6 +888,9 @@ label.pin{flex:1;min-width:0;display:flex;align-items:center;gap:4px;margin:0;bo
 .card .trust .st svg{margin:0;color:#f5a524}
 .card .trust .st small{color:var(--mut);font-weight:400}
 .sub{margin:0;color:var(--mut);font-size:13.5px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dsnip{font-size:12.5px;line-height:1.38;color:var(--mut);margin:1px 0 2px}
+.dsmark{background:var(--gt);color:var(--gd);font-weight:700;padding:0 3px;border-radius:4px}
+:root[data-theme="dark"] .dsmark{color:var(--gl)}
 .cbtn{display:block;margin-top:8px;text-align:center;border:1.5px solid var(--g);color:var(--ga);border-radius:8px;padding:8px;font-size:14px;font-weight:700;transition:background .15s,color .15s}
 .card.emp .cbtn{margin-top:auto}
 .card.emp .loc{margin-bottom:8px}
@@ -1054,9 +1057,9 @@ label.ord{display:flex;align-items:center;gap:6px;flex:none;margin:0;border:1px 
 .hbb:focus-visible,.hba:focus-visible,.hbd button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .hba{display:none}
 .hbd{position:absolute;z-index:2;right:10px;bottom:38px;display:flex;align-items:center}
-.hbd button{width:20px;height:24px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer;transition:width .25s}
+.hbd button{width:24px;height:24px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer;transition:width .25s}
 .hbd button:before{content:"";width:8px;height:8px;border-radius:99px;background:rgba(255,255,255,.55);transition:width .25s,background .25s}
-.hbd button.on{width:30px}
+.hbd button.on{width:34px}
 .hbd button.on:before{width:22px;background:#fff}
 
 .sbw{position:relative;z-index:2;margin-top:-30px}
@@ -1806,8 +1809,21 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .lbcap{position:absolute;left:0;right:0;bottom:0;z-index:2;pointer-events:none;padding:46px 18px calc(18px + env(safe-area-inset-bottom,0px));background:linear-gradient(to top,rgba(0,0,0,.78),rgba(0,0,0,0));color:#fff;display:flex;flex-direction:column;gap:3px;max-height:34%;overflow:hidden;transition:opacity .18s}
 .lbcap b{font-size:20px}
 .lbcap span{font-size:14px;line-height:1.4;opacity:.95;overflow-wrap:anywhere}
-/* ===== Fase 0: empresas, negocios y permisos de pago ===== */
+/* ===== Fase 0: empresas, negocios, módulos y permisos de pago ===== */
 .act.f0kind{margin-top:6px}
+.f0mods{display:flex;flex-direction:column;gap:8px;margin:12px 0 4px}
+.f0mods-lbl{display:block;margin:0 0 2px;font-weight:700;font-size:13.5px}
+label.f0mcard{display:flex;align-items:flex-start;gap:10px;margin:0;padding:10px 12px;border:1.5px solid var(--line2);border-radius:12px;background:var(--card);cursor:pointer;transition:border-color .15s,background-color .15s}
+label.f0mcard.on{border-color:var(--g);background:var(--gt)}
+.f0mcard input{margin-top:3px;width:18px;height:18px;accent-color:var(--g);flex:none}
+.f0mcard b{display:block;font-size:13.5px;line-height:1.25;color:var(--tx)}
+.f0mcard small{display:block;margin-top:2px;font-size:12px;line-height:1.35;color:var(--mut);font-weight:400}
+.f0dlw{margin:0 0 2px 12px;padding:8px 12px;border-left:3px solid var(--g);background:var(--soft);border-radius:0 10px 10px 0;display:flex;flex-direction:column;gap:6px}
+.f0dlw[hidden]{display:none!important}
+.f0dlw-t{font-size:12px;font-weight:700;color:var(--tx)}
+label.f0dlr{display:flex;align-items:center;gap:8px;margin:0;font-size:13px;font-weight:500;cursor:pointer}
+.f0dlr input{accent-color:var(--g)}
+.f0mine-mods{margin:12px 0 4px;padding-top:10px;border-top:1px solid var(--line)}
 .f0files{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .f0files a{display:flex;flex-direction:column;align-items:center;gap:4px;width:92px;text-align:center;color:var(--tx);text-decoration:none}
 .f0files img,.f0files .f0pdf{width:92px;height:92px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
@@ -1928,9 +1944,103 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .dlmodo{border:1px solid var(--line);border-radius:12px;margin:0 0 12px;padding:8px 12px}
 .dlmodo label{display:flex;align-items:center;gap:8px;min-height:40px;margin:0}
 
-/* ---- BUSCADOR DE CATÁLOGOS ---- */
-.dlbusca{display:block;width:100%;margin:0 0 12px;font-size:16px;min-height:46px}
+/* ---- BUSCADOR DE CATÁLOGOS, BAJO PEDIDO Y CIUDAD DEL NEGOCIO ---- */
+.dlbwrap{margin:0 0 12px}
+.dlbusca-box{display:flex;align-items:center;gap:8px;margin:0;padding:0 12px;min-height:46px;border:1px solid var(--line2);border-radius:12px;background:var(--card);color:var(--mut);transition:border-color .15s,box-shadow .15s}
+.dlbusca-box:focus-within{border-color:var(--g);box-shadow:0 0 0 3px rgba(13,133,64,.16)}
+.dlbusca{flex:1;min-width:0;border:0;background:none;color:var(--tx);font:inherit;font-size:15.5px;padding:10px 0;outline:0}
+.dlbcnt{flex:none;font-size:12.5px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums;background:var(--soft);padding:2px 8px;border-radius:99px}
+.dlsecs{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.dlsecs::-webkit-scrollbar{display:none}
+.dlsecs button{flex:none;border:1px solid var(--line2);background:var(--card);color:var(--tx);border-radius:99px;padding:6px 12px;font:600 13px/1.2 inherit;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.dlsecs button.on{background:var(--g);border-color:var(--g);color:#fff}
+.dlnada{margin:8px 0 12px;padding:16px;text-align:center;color:var(--mut);background:var(--soft);border-radius:12px;font-size:14px}
 .dlbox [hidden],[data-catp] [hidden]{display:none!important}
+
+/* Etiquetas de inventario: Bajo pedido / Cantidad disponible / Agotado */
+.dltag{display:inline-block;align-self:flex-start;padding:2px 8px;border-radius:99px;font-size:11.5px;font-weight:700;line-height:1.4}
+.dltag.bajo{background:var(--gt);color:var(--gd)}
+:root[data-theme="dark"] .dltag.bajo{color:var(--gl)}
+.dltag.agot{background:#fdecea;color:#b42318}
+:root[data-theme="dark"] .dltag.agot{background:#2b1512;color:#ff9d92}
+.dlstk{display:block;color:var(--mut);font-size:12.5px;font-weight:500}
+.dlinbag{display:block;color:var(--ga);font-weight:700}
+.dlsec-lbl{display:block;color:var(--mut);font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.02em}
+.dltap>.dltag,.dltap>.dlstk,.dltap>.dlinbag,.dltap>.dlsec-lbl{margin:0 10px}
+.dlrow{display:flex;gap:12px;align-items:flex-start}
+
+/* Tarjeta de negocio con ciudad donde fue creado en la esquina superior derecha e insignias de módulos */
+.dlshop{position:relative;overflow:hidden;cursor:pointer}
+.dlshop-media{position:relative;width:100%;aspect-ratio:4/3;background:var(--gt);overflow:hidden}
+.dlshop-media img{width:100%;height:100%;object-fit:cover;display:block}
+.dlshop-ini{width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:60px;font-weight:800;color:var(--g)}
+.dlshop-body{padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.dlshop-body small{color:var(--mut);font-size:13px}
+.dlshop-mods,.dlmod-pills{display:flex;flex-wrap:wrap;gap:5px}
+.dlmpill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;line-height:1.35;background:var(--soft);color:var(--tx);border:1px solid var(--line)}
+.dlmpill.cat{background:var(--gt);color:var(--gd);border-color:transparent}
+.dlmpill.bil{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}
+.dlmpill.quo{background:#fef3c7;color:#92400e;border-color:#fde68a}
+:root[data-theme="dark"] .dlmpill.cat{color:var(--gl)}
+:root[data-theme="dark"] .dlmpill.bil{background:#172554;color:#93c5fd;border-color:#1e3a8a}
+:root[data-theme="dark"] .dlmpill.quo{background:#3b2506;color:#fcd34d;border-color:#78350f}
+.dlmod-box{margin:0 0 12px}
+.dlpv-mods{margin:0 0 14px}
+.dlpv-btns{display:flex;flex-wrap:wrap;gap:8px}
+.dlpv-btns .btn{flex:1 1 200px;margin:0}
+.dlshop-pay{width:100%;min-height:38px;margin:6px 0 0;padding:6px 10px;font-size:12.5px}
+/* Fase C: Pagar factura / plan, recibo único y bandeja de recaudos */
+.dlbill-inst{white-space:pre-wrap;font-size:13.5px;line-height:1.45;color:var(--tx)}
+.dlbill-plans{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:6px}
+.dlbplan{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:10px 12px;border:1.5px solid var(--line2);border-radius:12px;background:var(--card);color:var(--tx);font:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
+.dlbplan b{font-size:13.5px;line-height:1.25}
+.dlbplan strong{font-size:15px;color:var(--ga)}
+.dlbplan small{font-size:12px;color:var(--mut);font-weight:400}
+.dlbplan.on{border-color:var(--g);background:var(--gt)}
+.dlst.ok{background:var(--gt);color:var(--gd)}
+.dlst.pend{background:#fef3c7;color:#92400e}
+.dlst.rej{background:#fdecea;color:#b42318}
+:root[data-theme="dark"] .dlst.ok{color:var(--gl)}
+:root[data-theme="dark"] .dlst.pend{background:#3b2506;color:#fcd34d}
+:root[data-theme="dark"] .dlst.rej{background:#2b1512;color:#ff9d92}
+.dlbill-row.pend{border-left-color:#d97706}
+.dlbill-row.rej{border-left-color:#c62828}
+.dlrcpt{border:1.5px solid var(--line2);border-radius:16px;padding:16px}
+.dlrcpt.ok{border-color:var(--g)}
+.dlrcpt-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dlrcpt-st{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.dlrcpt-st.ok{background:var(--gt);color:var(--gd)}
+.dlrcpt-st.pend{background:#fef3c7;color:#92400e}
+.dlrcpt-st.rej{background:#fdecea;color:#b42318}
+:root[data-theme="dark"] .dlrcpt-st.ok{color:var(--gl)}
+:root[data-theme="dark"] .dlrcpt-st.pend{background:#3b2506;color:#fcd34d}
+:root[data-theme="dark"] .dlrcpt-st.rej{background:#2b1512;color:#ff9d92}
+.dlrcpt-code{font-size:13.5px;font-weight:700;padding:3px 8px;border-radius:8px;background:var(--soft)}
+.dlrcpt-amt{font-size:28px;font-weight:800;margin:10px 0 12px;color:var(--tx)}
+.dlrcpt-dl{display:grid;grid-template-columns:1fr;gap:6px;margin:0}
+.dlrcpt-dl>div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed var(--line);font-size:13.5px}
+.dlrcpt-dl dt{color:var(--mut);font-weight:500}
+.dlrcpt-dl dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+/* Guía rápida en Publicar según módulos empresariales */
+.pguide{margin:10px 0 14px;padding:12px 14px;border:1.5px solid var(--line2)}
+.pguide-hd{display:flex;align-items:center;gap:7px;color:var(--ga);font-size:14px}
+.pguide-chips{display:flex;flex-wrap:wrap;gap:7px}
+.pgbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:6px 12px;border-radius:99px;border:1px solid var(--line2);background:var(--card);color:var(--tx);font:600 12.5px/1.2 inherit;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.pgbtn:hover{border-color:var(--g)}
+.pgbtn.on{background:var(--gt);border-color:var(--g);color:var(--gd)}
+:root[data-theme="dark"] .pgbtn.on{color:var(--gl)}
+.pgbtn.cat{background:var(--g);border-color:var(--g);color:#fff}
+.dlopen{color:var(--ga);font-weight:700}
+.dltown{position:absolute;top:8px;right:8px;z-index:1;display:inline-flex;align-items:center;gap:4px;max-width:calc(100% - 16px);padding:4px 9px;border-radius:99px;background:rgba(16,24,20,.76);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);color:#fff;font-size:12px;font-weight:700;line-height:1.2;pointer-events:none}
+.dltown span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dltown svg{flex:none}
+.dltown.inline{position:static;background:var(--gt);color:var(--gd);backdrop-filter:none;-webkit-backdrop-filter:none}
+:root[data-theme="dark"] .dltown.inline{color:var(--gl)}
+.dlfcard{position:relative}
+.dlcat-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 10px}
+.dlsubhead{display:flex;justify-content:flex-end;margin:-4px 0 10px}
+.prow .prow-town{top:8px;right:10px;background:var(--gt);color:var(--gd);backdrop-filter:none;-webkit-backdrop-filter:none;font-size:11.5px;padding:3px 8px}
+:root[data-theme="dark"] .prow .prow-town{color:var(--gl)}
 
 /* ---- CONTADOR EN COMPUTADOR Y REGISTRO DE REPARTIDOR ---- */
 .nlk .dlbdg{left:auto;right:-9px;top:-9px}
@@ -1938,5 +2048,7 @@ mark.sm.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 
 /* ---- PEDIDO EN DOS PASOS ---- */
 .dlbox[data-paso="elegir"] .dlentrega,.dlbox[data-paso="elegir"] .dlfin{display:none}
-.dlbox[data-paso="pedido"] .dlver,.dlbox[data-paso="pedido"] .dlbusca,.dlbox[data-paso="pedido"] h3[data-sec],.dlbox[data-paso="pedido"] .dlprod:not(.on){display:none}
+.dlbox[data-paso="pedido"] .dlver,.dlbox[data-paso="pedido"] .dlbwrap,.dlbox[data-paso="pedido"] .dlnada,.dlbox[data-paso="pedido"] h3[data-sec],.dlbox[data-paso="pedido"] .dlprod:not(.on){display:none}
 .dlver .btn{margin:0;min-height:50px}
+/* Con el zoom habilitado, iOS acerca la pantalla al tocar un campo con letra menor de 16px: se evita así. */
+@media (pointer:coarse){input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px!important}}

@@ -17,26 +17,29 @@ defined('CM_API') or exit;
 const BIZ_CATEGORIES = [
   'rapidas' => 'Comidas rápidas', 'restaurante' => 'Restaurante', 'bebidas' => 'Bebidas y granizados',
   'panaderia' => 'Panadería y galletas', 'mercado' => 'Tienda y mercado', 'ropa' => 'Ropa y accesorios',
-  'belleza' => 'Belleza y cuidado', 'tecnologia' => 'Tecnología', 'servicios' => 'Servicios', 'otro' => 'Otro',
+  'belleza' => 'Belleza y cuidado', 'tecnologia' => 'Tecnología', 'hogar' => 'Ferretería, muebles y hogar',
+  'telecom' => 'Internet, TV y telecomunicaciones', 'educacion' => 'Colegio, academia o cursos',
+  'salud' => 'Salud, bienestar o gimnasio', 'finanzas' => 'Cooperativa, créditos o seguros',
+  'turismo' => 'Hotel, turismo o transporte', 'servicios' => 'Servicios profesionales y técnicos', 'otro' => 'Otro',
 ];
+const BIZ_DELIVERY_MODES = ['courier', 'own', 'pickup'];
 const BIZ_PDF_MAX = 5 * 1024 * 1024;
 
-/* ------------------------------------------------------------ esquema (igual que migrations/022 a 025) */
-/** Si aún no se aplicaron las migraciones, crea lo que falte (mismo criterio que ensure_cover_col). */
-function ensure_fase0_schema(): void {
-  static $done = false; if ($done) return; $done = true;
-  try {
-    if ((int)val("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('business_profiles','business_files','payment_grants')") === 3
-        && (int)val("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND ((TABLE_NAME = 'users' AND COLUMN_NAME IN ('biz_kind','pay_on')) OR (TABLE_NAME = 'listings' AND COLUMN_NAME = 'pay_on'))") === 3) return;
-    foreach (['022_negocios_datos', '023_negocios_archivos', '024_permisos_pago', '025_columnas_negocio_pago'] as $m) {
-      $sql = (string)file_get_contents(ROOT . "/migrations/$m.sql");
-      $sql = preg_replace('/^\s*--.*$/m', '', $sql);
-      foreach (array_filter(array_map('trim', explode(';', (string)$sql))) as $st) {
-        try { db()->exec($st); }
-        catch (PDOException $e) { if (!in_array((int)($e->errorInfo[1] ?? 0), [1050, 1060, 1061], true)) throw $e; }   // ya existía
-      }
-    }
-  } catch (Throwable $e) { error_log('[easifygo] ensure_fase0_schema: ' . $e->getMessage()); }
+/* ------------------------------------------------------------ esquema (aplicado con php bin/migrar.php: 022 a 037) */
+function ensure_fase0_schema(): void {}
+/** Respaldo único si aún no se ejecutó migrations/037_empresas_modulos.sql en un entorno local. */
+function ensure_biz_modules_cols(): void {
+  static $done = false;
+  if ($done) return;
+  $done = true;
+  foreach ([
+    "ALTER TABLE business_profiles ADD COLUMN has_catalog TINYINT(1) NOT NULL DEFAULT 1 AFTER link",
+    "ALTER TABLE business_profiles ADD COLUMN has_billing TINYINT(1) NOT NULL DEFAULT 0 AFTER has_catalog",
+    "ALTER TABLE business_profiles ADD COLUMN has_quotes TINYINT(1) NOT NULL DEFAULT 0 AFTER has_billing",
+    "ALTER TABLE business_profiles ADD COLUMN delivery_mode ENUM('courier','own','pickup') NOT NULL DEFAULT 'courier' AFTER has_quotes",
+  ] as $sql) {
+    try { q($sql); } catch (Throwable) {}
+  }
 }
 
 /* ------------------------------------------------------------ validación */
@@ -66,19 +69,32 @@ function biz_input(array $in, int $uid = 0): array {
     if (!preg_match('/^(\d{6,10})-(\d)$/', $nit, $m)) jerr('NIT no válido. Escríbelo con el dígito de verificación: 900123456-8');
     if (nit_dv($m[1]) !== (int)$m[2]) jerr('El dígito de verificación no corresponde a ese NIT. Revísalo.');
   }
+  // E2: módulos elegidos por la empresa (si viene de un cliente anterior sin flags, por defecto activa catálogo)
+  $sentMods = array_key_exists('hasCatalog', $b) || array_key_exists('hasBilling', $b) || array_key_exists('hasQuotes', $b);
+  $hasCatalog = $sentMods ? (empty($b['hasCatalog']) ? 0 : 1) : 1;
+  $hasBilling = !empty($b['hasBilling']) ? 1 : 0;
+  $hasQuotes  = !empty($b['hasQuotes']) ? 1 : 0;
+  if (!$hasCatalog && !$hasBilling && !$hasQuotes) jerr('Elige al menos una opción de lo que ofrece tu empresa (catálogo, pago de facturas o servicios)');
+  $dMode = s($b, 'deliveryMode', 10);
+  if (!in_array($dMode, BIZ_DELIVERY_MODES, true)) $dMode = 'courier';
+
   $d = [
-    'kind'       => $kind,
-    'razon'      => s($b, 'razon', 120),
-    'nit'        => $nit ?: null,
-    'rep_name'   => $emp ? s($b, 'repName', 60) : '',
-    'rep_doc'    => $emp ? (preg_replace('/[\s.]/', '', s($b, 'repDoc', 20)) ?? '') : '',
-    'owner_name' => $emp ? '' : s($b, 'ownerName', 60),
-    'category'   => s($b, 'category', 20),
-    'barrio'     => s($b, 'barrio', 80),
-    'address'    => s($b, 'address', 160),
+    'kind'          => $kind,
+    'razon'         => s($b, 'razon', 120),
+    'nit'           => $nit ?: null,
+    'rep_name'      => $emp ? s($b, 'repName', 60) : '',
+    'rep_doc'       => $emp ? (preg_replace('/[\s.]/', '', s($b, 'repDoc', 20)) ?? '') : '',
+    'owner_name'    => $emp ? '' : s($b, 'ownerName', 60),
+    'category'      => s($b, 'category', 20),
+    'barrio'        => s($b, 'barrio', 80),
+    'address'       => s($b, 'address', 160),
     'delivery_only' => empty($b['deliveryOnly']) ? 0 : 1,
-    'whatsapp'   => s($b, 'whatsapp', 30),
-    'link'       => s($b, 'link', 200),
+    'whatsapp'      => s($b, 'whatsapp', 30),
+    'link'          => s($b, 'link', 200),
+    'has_catalog'   => $hasCatalog,
+    'has_billing'   => $hasBilling,
+    'has_quotes'    => $hasQuotes,
+    'delivery_mode' => $dMode,
   ];
   if ($emp) {
     if (mb_strlen($d['razon']) < 3) jerr('Escribe la razón social');
@@ -87,7 +103,7 @@ function biz_input(array $in, int $uid = 0): array {
   } elseif (mb_strlen($d['owner_name']) < 3) jerr('Escribe el nombre del dueño, como sale en la cédula');
   if (!isset(BIZ_CATEGORIES[$d['category']])) jerr('Elige la categoría del negocio');
   if (mb_strlen($d['barrio']) < 2) jerr('Escribe el barrio');
-  if (!$d['delivery_only'] && mb_strlen($d['address']) < 4) jerr('Escribe la dirección o una referencia del local, o marca «Solo domicilios»');
+  if (!$d['delivery_only'] && mb_strlen($d['address']) < 4) jerr('Escribe la dirección o una referencia del local, o marca «Sin atención al público en local»');
   if (strlen(digits($d['whatsapp'])) < 7) jerr('Escribe el WhatsApp o teléfono de contacto');
   if ($d['link'] !== '') {
     if (!preg_match('#^https?://#i', $d['link'])) $d['link'] = 'https://' . $d['link'];
@@ -97,20 +113,27 @@ function biz_input(array $in, int $uid = 0): array {
 
   $photos = array_values(array_filter(is_array($b['photos'] ?? null) ? $b['photos'] : [], 'is_string'));
   if (count($photos) > 3) jerr('Máximo 3 fotos del negocio');
-  $old = $uid ? biz_files_of($uid) : [];
-  if (!$photos && empty($old['foto'])) jerr('Sube de 1 a 3 fotos del local, puesto o productos');
-  $d['files'] = ['foto' => $photos];
+  // E3: en el registro inicial ($uid === 0) las fotos del local son opcionales para no frenar la creación de la cuenta; se pueden subir luego en Mi perfil.
+  $d['files'] = $photos ? ['foto' => $photos] : [];
   if (is_string($b['sheet'] ?? null) && $b['sheet'] !== '') $d['files']['hoja'] = [$b['sheet']];
   if (!$emp && is_string($b['reg'] ?? null) && $b['reg'] !== '') $d['files']['registro'] = [$b['reg']];   // matrícula mercantil o RUT, si la tiene
   return $d;
 }
 
 /* ------------------------------------------------------------ guardar */
-/** Guarda un documento privado: imagen (se re-codifica) o PDF. */
+/** Guarda un documento privado: imagen (se re-codifica) o PDF (por multipart/form-data '@up:fN' o dataURL). */
 function biz_store(string $dataUrl, int $uid, bool $pdfOk): string {
-  if (!str_starts_with($dataUrl, 'data:application/pdf;base64,')) return save_image($dataUrl, 'vf', (string)$uid);
+  $bin = null;
+  if (str_starts_with($dataUrl, '@up:')) {
+    $peek = read_multipart_bytes($dataUrl, max((int)MAX_IMAGE_BYTES, BIZ_PDF_MAX), 'El archivo es muy pesado (máx. 5 MB)');
+    if (!str_starts_with($peek, '%PDF-')) return save_image($dataUrl, 'vf', (string)$uid);
+    $bin = $peek;
+  } elseif (!str_starts_with($dataUrl, 'data:application/pdf;base64,')) {
+    return save_image($dataUrl, 'vf', (string)$uid);
+  } else {
+    $bin = base64_decode(substr($dataUrl, 28), true);
+  }
   if (!$pdfOk) jerr('Aquí solo se admiten fotos');
-  $bin = base64_decode(substr($dataUrl, 28), true);
   if ($bin === false || !str_starts_with($bin, '%PDF-')) jerr('El PDF está dañado o no es un PDF');
   if (strlen($bin) > BIZ_PDF_MAX) jerr('El PDF es muy pesado (máx. 5 MB)');
   ensure_dirs();
@@ -141,12 +164,12 @@ function biz_add_files(int $uid, string $kind, array $list): array {
   foreach ($list as $data) q('INSERT INTO business_files (user_id, kind, path) VALUES (?,?,?)', [$uid, $kind, biz_store($data, $uid, $kind === 'registro' || $kind === 'certificado')]);
   return $old;
 }
-/** ¿Lo que llega es distinto a lo guardado? (un cambio devuelve la cuenta a revisión) */
+/** ¿Lo que llega en identidad/ubicación es distinto a lo guardado? (cambiar solo los módulos no devuelve la cuenta a revisión) */
 function biz_changed(int $uid, array $d): bool {
   $r = row('SELECT * FROM business_profiles WHERE user_id = ?', [$uid]);
   if (!$r || array_filter($d['files'])) return true;
   foreach (['kind', 'razon', 'nit', 'rep_name', 'rep_doc', 'owner_name', 'category', 'barrio', 'address', 'delivery_only', 'whatsapp', 'link'] as $k)
-    if ((string)$r[$k] !== (string)$d[$k]) return true;
+    if ((string)($r[$k] ?? '') !== (string)$d[$k]) return true;
   return false;
 }
 /** Guarda (o borra, si $d es null) los datos del negocio. Devuelve las rutas que ya se pueden borrar del disco. */
@@ -160,11 +183,26 @@ function biz_apply(int $uid, ?array $d): array {
     q("UPDATE users SET biz_kind = NULL, vf = IF(? = 'ok', 'none', vf) WHERE id = ?", [(string)$cur['v2'], $uid]);
     return $old;
   }
-  $cols = ['kind', 'razon', 'nit', 'rep_name', 'rep_doc', 'owner_name', 'category', 'barrio', 'address', 'delivery_only', 'whatsapp', 'link'];
+  $cols = ['kind', 'razon', 'nit', 'rep_name', 'rep_doc', 'owner_name', 'category', 'barrio', 'address', 'delivery_only', 'whatsapp', 'link', 'has_catalog', 'has_billing', 'has_quotes', 'delivery_mode'];
   $vals = array_map(fn($k) => $d[$k], $cols);
-  q('INSERT INTO business_profiles (user_id, ' . implode(', ', $cols) . ', consent_at) VALUES (?,' . implode(',', array_fill(0, count($cols), '?')) . ',?)
-     ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(fn($c) => "$c = VALUES($c)", $cols)) . ', consent_at = VALUES(consent_at)',
-    array_merge([$uid], $vals, [now()]));
+  $upsert = function () use ($cols, $uid, $vals): void {
+    q('INSERT INTO business_profiles (user_id, ' . implode(', ', $cols) . ', consent_at) VALUES (?,' . implode(',', array_fill(0, count($cols), '?')) . ',?)
+       ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(fn($c) => "$c = VALUES($c)", $cols)) . ', consent_at = VALUES(consent_at)',
+      array_merge([$uid], $vals, [now()]));
+  };
+  try {
+    $upsert();
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42S22' || str_contains($e->getMessage(), 'has_catalog')) {
+      ensure_biz_modules_cols();
+      $upsert();
+    } else {
+      throw $e;
+    }
+  }
+  if (!empty($d['has_catalog'])) {
+    try { q('REPLACE INTO dl_modes VALUES (?,?)', [$uid, $d['delivery_mode'] === 'courier' ? 1 : 0]); } catch (Throwable) {}
+  }
   $old = [];
   foreach ($d['files'] as $kind => $list) if ($list) $old = array_merge($old, biz_add_files($uid, $kind, $list));
   if ($d['kind'] !== 'negocio') $old = array_merge($old, biz_drop_files($uid, ['registro']));
@@ -200,6 +238,15 @@ function pay_history(string $type, int $id): array {
 }
 
 /* ------------------------------------------------------------ lectura */
+function biz_modules_of(?array $r): array {
+  if (!$r) return ['hasCatalog' => true, 'hasBilling' => false, 'hasQuotes' => false, 'deliveryMode' => 'courier'];
+  return [
+    'hasCatalog'   => array_key_exists('has_catalog', $r) ? (bool)$r['has_catalog'] : true,
+    'hasBilling'   => !empty($r['has_billing']),
+    'hasQuotes'    => !empty($r['has_quotes']),
+    'deliveryMode' => in_array((string)($r['delivery_mode'] ?? ''), BIZ_DELIVERY_MODES, true) ? (string)$r['delivery_mode'] : 'courier',
+  ];
+}
 function biz_view(array $r, array $files): array {
   $fs = [];
   foreach ($files as $kind => $list) foreach ($list as $p) $fs[] = ['kind' => $kind, 'url' => img_url('vf', $p), 'pdf' => str_ends_with($p, '.pdf')];
@@ -208,13 +255,18 @@ function biz_view(array $r, array $files): array {
     'ownerName' => $r['owner_name'], 'category' => $r['category'], 'categoryName' => BIZ_CATEGORIES[$r['category']] ?? $r['category'],
     'barrio' => $r['barrio'], 'address' => $r['address'], 'deliveryOnly' => (bool)$r['delivery_only'], 'whatsapp' => $r['whatsapp'],
     'link' => $r['link'], 'v2' => $r['v2'], 'v2Why' => $r['v2_why'] ?? '', 'files' => $fs,
-  ];
+  ] + biz_modules_of($r);
 }
-/** Lo que la pantalla necesita saber al cargar: mi tipo de negocio y permiso, y qué eventos tienen el pago habilitado. */
+/** Lo que la pantalla necesita saber al cargar: mi tipo de negocio, mis módulos activos, permiso de pago y eventos con pago habilitado. */
 function h_biz_flags(array $in) {
   $u = me();
+  $meFlags = null;
+  if ($u) {
+    $bp = ($u['acc_type'] ?? '') === 'empresa' ? row('SELECT * FROM business_profiles WHERE user_id = ?', [$u['id']]) : null;
+    $meFlags = ['kind' => (string)($u['biz_kind'] ?? ($bp['kind'] ?? '')), 'pay' => !empty($u['pay_on']) && acc_ok($u)] + biz_modules_of($bp);
+  }
   return [
-    'me'     => $u ? ['kind' => (string)($u['biz_kind'] ?? ''), 'pay' => !empty($u['pay_on']) && acc_ok($u)] : null,
+    'me'     => $meFlags,
     'events' => array_map('intval', array_column(rows("SELECT id FROM listings WHERE pay_on = 1 AND status = 'ok' ORDER BY id DESC LIMIT 500"), 'id')),
   ];
 }
@@ -222,6 +274,44 @@ function h_biz_mine(array $in) {
   $u = need_user(); $id = (int)$u['id'];
   $r = row('SELECT * FROM business_profiles WHERE user_id = ?', [$id]);
   return ['profile' => $r ? biz_view($r, biz_files_of($id)) : null, 'pay' => !empty($u['pay_on']) && acc_ok($u)];
+}
+/** E3: actualiza en vivo los módulos activos de la empresa (catálogo, pago de facturas, servicios, modo de entrega)
+ *  y opcionalmente sube fotos del local desde Mi perfil sin devolver la cuenta aprobada a estado pendiente. */
+function h_biz_saveModules(array $in) {
+  $u = need_user(); $id = (int)$u['id'];
+  if (($u['acc_type'] ?? '') !== 'empresa') jerr('Solo disponible para cuentas de empresa o negocio', 403);
+  $r = row('SELECT * FROM business_profiles WHERE user_id = ?', [$id]);
+  if (!$r) jerr('Primero completa los datos básicos de tu empresa o negocio');
+  rate_limit('bizm|' . $id, 20, 60);
+  $cat = !empty($in['hasCatalog']) ? 1 : 0;
+  $bil = !empty($in['hasBilling']) ? 1 : 0;
+  $quo = !empty($in['hasQuotes']) ? 1 : 0;
+  if (!$cat && !$bil && !$quo) jerr('Activa al menos una opción (catálogo, pago de facturas o servicios)');
+  $dm = s($in, 'deliveryMode', 10);
+  if (!in_array($dm, BIZ_DELIVERY_MODES, true)) $dm = (string)($r['delivery_mode'] ?? 'courier');
+  if (!in_array($dm, BIZ_DELIVERY_MODES, true)) $dm = 'courier';
+
+  $upd = fn() => q('UPDATE business_profiles SET has_catalog = ?, has_billing = ?, has_quotes = ?, delivery_mode = ? WHERE user_id = ?', [$cat, $bil, $quo, $dm, $id]);
+  try {
+    $upd();
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42S22' || str_contains($e->getMessage(), 'has_catalog')) {
+      ensure_biz_modules_cols();
+      $upd();
+    } else {
+      throw $e;
+    }
+  }
+  if ($cat) {
+    try { q('REPLACE INTO dl_modes VALUES (?,?)', [$id, $dm === 'courier' ? 1 : 0]); } catch (Throwable) {}
+  }
+  $photos = array_values(array_filter(is_array($in['photos'] ?? null) ? $in['photos'] : [], 'is_string'));
+  if ($photos) {
+    if (count($photos) > 3) jerr('Máximo 3 fotos del negocio');
+    $old = biz_add_files($id, 'foto', $photos);
+    biz_rm($old);
+  }
+  return h_biz_mine([]);
 }
 /** Nivel 2: empresa envía su certificado de Cámara de Comercio o RUT; negocio, cédula (frente) y selfie. */
 function h_biz_requestVerify(array $in) {

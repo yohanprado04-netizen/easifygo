@@ -9,6 +9,12 @@
 (function (global) {
   'use strict';
 
+  if (typeof document !== 'undefined' && document.body && document.body.dataset) {
+    const ds = document.body.dataset;
+    if (ds.base !== undefined && global.CM_BASE === undefined) global.CM_BASE = ds.base;
+    if (ds.ver !== undefined && global.APP_VER === undefined) global.APP_VER = ds.ver;
+    if (ds.route && global.__SEO_ROUTE === undefined) { try { global.__SEO_ROUTE = JSON.parse(ds.route); } catch (e) { /* */ } }
+  }
   const API = (global.CM_BASE || '') + 'api.php';
   const DB = { enabled: false, api: API };
   global.DB = DB;
@@ -16,13 +22,52 @@
   /* ------------------------------------------------------------------ red */
   function fail(msg, status, code) { const e = new Error(msg || 'Error de conexión'); e.status = status; e.code = code; return e; }
 
+  /** Convierte un dataURL base64 ("data:image/...;base64,..." o PDF) en Blob binario para enviarlo por multipart/form-data. */
+  function dataUrlToBlob(s) {
+    const m = /^data:([^;,]+);base64,(.+)$/s.exec(s);
+    if (!m) return null;
+    try {
+      const bin = atob(m[2]), len = bin.length, u8 = new Uint8Array(len);
+      for (let i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
+      const ext = m[1] === 'application/pdf' ? 'pdf' : (m[1].split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+      return { blob: new Blob([u8], { type: m[1] }), name: 'upload.' + ext };
+    } catch (e) { return null; }
+  }
+  /** Extrae recursivamente File/Blob o dataURLs de fotos/PDFs a un FormData (multipart/form-data), dejando '@up:fN' en el JSON. */
+  function packPayload(input) {
+    const files = [];
+    const addFile = (blob, name) => { const k = 'f' + files.length; files.push([k, blob, name]); return '@up:' + k; };
+    const walk = v => {
+      if (v == null) return v;
+      if (typeof Blob !== 'undefined' && v instanceof Blob) return addFile(v, v.name || 'upload.bin');
+      if (typeof v === 'string' && /^data:(?:image\/(?:jpeg|png|webp)|application\/pdf);base64,/i.test(v)) {
+        const b = dataUrlToBlob(v);
+        return b ? addFile(b.blob, b.name) : v;
+      }
+      if (Array.isArray(v)) return v.map(walk);
+      if (typeof v === 'object') {
+        const o = {};
+        for (const k of Object.keys(v)) o[k] = walk(v[k]);
+        return o;
+      }
+      return v;
+    };
+    const clean = walk(input || {});
+    if (!files.length) return { headers: { 'Content-Type': 'application/json', 'X-CM': '1' }, body: JSON.stringify(clean) };
+    const fd = new FormData();
+    fd.append('__json', JSON.stringify(clean));
+    files.forEach(([k, blob, name]) => fd.append(k, blob, name));
+    return { headers: { 'X-CM': '1' }, body: fd };
+  }
+
   async function call(action, data) {
     let res;
+    const req = packPayload(data);
     try {
       res = await fetch(API + '?a=' + encodeURIComponent(action), {
         method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-CM': '1' },
-        body: JSON.stringify(data || {})
+        headers: req.headers,
+        body: req.body
       });
     } catch (e) { throw fail('Sin conexión. Revisa tu internet e inténtalo de nuevo.', 0, 'network'); }
     let j = null;
@@ -172,17 +217,36 @@
     list: () => call('favorites.list')
   };
 
-  /* ------------------------------------------------------------------ chat */
-  const POLL_MS = 4000;
-  /** Consulta periódica que se pausa con la pestaña oculta. Devuelve una función para cancelar. */
-  function poller(fn, ms) {
-    let stop = false, busy = false;
-    const tick = async () => { if (stop || busy || document.hidden) return; busy = true; try { await fn(); } catch (e) { /* reintenta en el próximo ciclo */ } busy = false; };
-    const t = setInterval(tick, ms || POLL_MS);
+  /* ------------------------------------------------------------------ chat y latido (R1 + R4) */
+  const POLL_ACTIVE_MS = 4000;   // 4 s con un chat abierto
+  const POLL_IDLE_MS   = 12000;  // 12 s en el resto de pantallas (rango 10–15 s)
+  let _chatPoke = null;
+
+  /** Consulta periódica adaptativa que se pausa con la pestaña oculta. msOrFn puede ser número o función () => ms. */
+  function poller(fn, msOrFn) {
+    let stop = false, busy = false, timer = 0;
+    const delay = () => typeof msOrFn === 'function' ? msOrFn() : (msOrFn || POLL_ACTIVE_MS);
+    const schedule = d => { clearTimeout(timer); if (!stop) timer = setTimeout(tick, d !== undefined ? d : delay()); };
+    const tick = async () => {
+      clearTimeout(timer);
+      if (stop) return;
+      if (busy || document.hidden) { schedule(); return; }
+      busy = true;
+      try { await fn(); } catch (e) { /* reintenta en el próximo ciclo */ }
+      busy = false;
+      schedule();
+    };
+    schedule();
     const vis = () => { if (!document.hidden) tick(); };
     document.addEventListener('visibilitychange', vis);
-    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+    return {
+      cancel: () => { stop = true; clearTimeout(timer); _chatPoke = null; document.removeEventListener('visibilitychange', vis); },
+      poke: () => { if (!stop && !document.hidden) schedule(busy ? 300 : 0); }
+    };
   }
+
+  /** Latido único (R4): notificaciones, reseñas, pedidos y versión en 1 petición. */
+  DB.pulse = o => call('app.pulse', o || {});
 
   DB.chat = {
     /** Abre (o crea) el hilo con otra persona, opcionalmente sobre un anuncio. Devuelve el id del hilo. */
@@ -202,17 +266,84 @@
     markRead: id => call('chat.markRead', { id }),
     setPref: (id, pref, value) => call('chat.setPref', { id, pref, value: !!value }),   // pin | archive | mute
     hide: id => call('chat.hide', { id }),                                              // eliminar la conversación solo para mí
-    /** cb(mensaje) por cada mensaje nuevo, cbReads(reads), cbUpdates(updates). Devuelve cancelar(). */
-    subscribe(cb, cbReads, cbUpdates) {
-      let last = null, ulast = null;
-      return poller(async () => {
-        const r = await call('chat.poll', last === null ? {} : { since: last, usince: ulast || 0 });
-        last = r.last;
+    /** Fuerza una consulta inmediata al abrir una conversación y reajusta el canal SSE / intervalo de sondeo. */
+    poke: () => { if (_chatPoke) _chatPoke(); },
+    /** cb(mensaje) por cada mensaje nuevo, cbReads(reads), cbUpdates(updates), isOpen() -> true si el chat está abierto.
+     *  Fase C: con el chat abierto y pestaña visible usa SSE (EventSource sobre api.php?a=chat.stream) para entrega instantánea
+     *  y 0 consultas SQL ociosas; fuera del chat usa sondeo ligero de 12 s (sin retener workers PHP), y cae automáticamente
+     *  a sondeo de 4 s si el navegador o el proxy no admiten SSE. Devuelve cancelar(). */
+    subscribe(cb, cbReads, cbUpdates, isOpen) {
+      let last = null, ulast = null, es = null, sseFail = 0, stopped = false;
+      const chatActive = () => typeof isOpen === 'function' && !!isOpen();
+      const canSse = () => typeof EventSource === 'function' && DB.chat.sse !== false && sseFail < 3;
+
+      const apply = r => {
+        if (!r || typeof r !== 'object') return;
+        if (r.last !== undefined && r.last !== null) last = r.last;
         if (r.ulast) ulast = r.ulast;
         (r.items || []).forEach(cb);
         if (cbUpdates && r.updates && r.updates.length) cbUpdates(r.updates);
         if (cbReads && r.reads) cbReads(r.reads);   // cuándo abrió cada chat la otra persona ("visto") y fijados
-      });
+      };
+
+      const closeSse = () => {
+        if (es) { try { es.close(); } catch (_) {} es = null; }
+      };
+
+      const syncMode = () => {
+        if (stopped || document.hidden || !chatActive() || !canSse()) {
+          closeSse();
+          return false;
+        }
+        if (es) return true;
+        const qs = last === null ? '' : ('&since=' + encodeURIComponent(last) + '&usince=' + encodeURIComponent(ulast || 0));
+        try {
+          es = new EventSource(API + '?a=chat.stream' + qs, { withCredentials: true });
+        } catch (_) {
+          sseFail = 3;
+          es = null;
+          return false;
+        }
+        let gotEvent = false;
+        es.addEventListener('chat', ev => {
+          gotEvent = true;
+          sseFail = 0;
+          try { apply(JSON.parse(ev.data)); } catch (_) {}
+        });
+        es.onerror = () => {
+          closeSse();
+          if (!gotEvent) sseFail++;
+          if (!stopped && !document.hidden) {
+            if (chatActive() && canSse()) setTimeout(syncMode, 1500);
+            else p.poke();
+          }
+        };
+        return true;
+      };
+
+      const p = poller(async () => {
+        if (syncMode()) return;   // con SSE activo el servidor empuja los cambios sin hacer chat.poll cada 4 s
+        const r = await call('chat.poll', last === null ? {} : { since: last, usince: ulast || 0 });
+        apply(r);
+      }, () => chatActive() ? POLL_ACTIVE_MS : POLL_IDLE_MS);
+
+      const onVis = () => {
+        if (document.hidden) closeSse();
+        else syncMode();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      syncMode();
+
+      _chatPoke = () => {
+        if (stopped || document.hidden) return;
+        if (!syncMode()) p.poke();
+      };
+      return () => {
+        stopped = true;
+        closeSse();
+        document.removeEventListener('visibilitychange', onVis);
+        p.cancel();
+      };
     }
   };
 
@@ -280,7 +411,7 @@
         const fresh = list.filter(n => !seen.has(n.id));
         fresh.forEach(n => seen.add(n.id));
         fresh.forEach(cb);
-      }, 6000);
+      }, 6000).cancel;
     },
     /** Guarda la suscripción push del navegador (PushSubscription.toJSON()). */
     savePush: sub => call('notifications.savePush', { sub }),

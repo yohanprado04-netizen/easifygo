@@ -8,12 +8,32 @@ Hay tres, cada uno con **su propio `config.php`** (nunca se sube al repositorio;
 |---|---|---|---|
 | `APP_ENV` | `'development'` | `'staging'` | `'production'` |
 | Base de datos | local | propia, copia de producción sin datos reales | propia |
-| Usuario de MySQL | uno propio, no `root` | uno propio | uno propio, contraseña fuerte |
-| `DEBUG_RETURN_CODE` | puede ser `true` | `false` | **`false`** (si es `true` la app no arranca) |
-| `ALLOW_TEST_PAGE` | `false` | `false` | `false` |
+| Usuario de MySQL | propio o local | **uno propio** (`root` bloqueado) | **uno propio, contraseña fuerte** (`root` o clave vacía bloquean el arranque) |
+| `DEBUG_RETURN_CODE` | puede ser `true` | **`false`** (si es `true` la app no arranca) | **`false`** (si es `true` la app no arranca) |
+| `ALLOW_TEST_PAGE` | `false` | **`false`** (si es `true` la app no arranca) | **`false`** (si es `true` la app no arranca) |
 | Datos de prueba (`bin/semilla.php`) | sí | sí | **nunca** (el script se niega) |
 
 Si `APP_ENV` no está en `config.php`, se asume `production` (lo más seguro).
+
+### Usuario de MySQL con permisos mínimos (S5)
+
+En lugar de `ALL PRIVILEGES` o `root`, crea un usuario exclusivo para la base de Easify Go:
+
+```sql
+CREATE USER 'easifygo_app'@'localhost' IDENTIFIED BY 'UNA_CONTRASENA_LARGA_Y_UNICA';
+-- En operación diaria solo necesita leer y escribir filas (ni DROP, ni GRANT, ni FILE):
+GRANT SELECT, INSERT, UPDATE, DELETE ON easifygo_prod.* TO 'easifygo_app'@'localhost';
+-- Si vas a ejecutar migraciones (php bin/migrar.php) con ese mismo usuario, añade solo DDL:
+GRANT CREATE, ALTER, INDEX, REFERENCES ON easifygo_prod.* TO 'easifygo_app'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+En cPanel › *Bases de datos MySQL*, al asociar el usuario a la base marca únicamente **SELECT, INSERT, UPDATE, DELETE** (y **CREATE, ALTER, INDEX, REFERENCES** cuando apliques migraciones; nunca `DROP`, `ROUTINE`, `EVENT` ni `TRIGGER`).
+
+### Cloudflare y límites de frecuencia (S2 y S3)
+
+- `client_ip()` lee `CF-Connecting-IP` **únicamente** si `REMOTE_ADDR` pertenece a los rangos oficiales de Cloudflare (`TRUST_CLOUDFLARE = true` por defecto). Si un atacante envía `CF-Connecting-IP` directo al servidor de origen, se ignora.
+- Los límites de seguridad sobre cuentas (`login_attempts`: contraseña, 2FA, verificación de correo) se guardan en MySQL; el resto de límites (mensajes, búsquedas, publicaciones, ráfagas por IP) usan **Redis** (si defines `REDIS_HOST`), **APCu** en memoria o archivos ligeros en `storage/rate/`, sin golpear MySQL.
 
 ## 2. Registro de errores
 

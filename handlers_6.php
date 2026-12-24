@@ -1,11 +1,8 @@
 <?php
 declare(strict_types=1);
 defined('CM_API') or exit;
-/* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo. */
-function ensure_fase1_schema(): void {
-  foreach (['026_pedidos', '027_repartidores', '028_codigos', '029_rendiciones', '030_catalogo', '031_catalogo_fotos', '032_cotizaciones', '033_sin_repartidor'] as $m) foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . "/migrations/$m.sql")))) as $st) db()->exec($st);
-  db()->exec('CREATE TABLE IF NOT EXISTS order_var (order_id INT NOT NULL, idx INT NOT NULL, listing_id INT NOT NULL, photo VARCHAR(255) NOT NULL, qty INT NOT NULL, PRIMARY KEY (order_id, idx))');
-}
+/* Easify Go · Fase 1: pedidos a domicilio con pago en efectivo (esquema en migrations/026 a 033). */
+function ensure_fase1_schema(): void {}
 function dl_biz_ok(array $u): bool { return $u['acc_type'] === 'empresa' && acc_ok($u) && !$u['blocked'] && $u['vf'] === 'ok'; }
 function dl_courier_on(int $id): bool { $r = row('SELECT courier FROM dl_modes WHERE user_id = ?', [$id]); return !$r || (bool)$r['courier']; }
 function dl_cfg(int $id): array {
@@ -18,16 +15,46 @@ function dl_open(array $c): bool {
   $n = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('H:i');
   return $c['openNow'] && ($c['from'] <= $c['to'] ? $n >= $c['from'] && $n < $c['to'] : $n >= $c['from'] || $n < $c['to']);
 }
+/** Municipio legible donde fue creado el negocio (ej. «Medellín», «Quibdó»). */
+function dl_town_of(array $u): string {
+  $t = trim((string)($u['town'] ?? ''));
+  if ($t !== '') return $t;
+  if (!empty($u['mun_code'])) {
+    $m = val('SELECT COALESCE(NULLIF(municipio, \'\'), nom_mpio) FROM divipola WHERE cod_mpio = ?', [$u['mun_code']]);
+    if (is_string($m) && trim($m) !== '') return trim($m);
+  }
+  return trim((string)($u['mun'] ?? ''));
+}
 /** Archivos de un producto: la portada primero y luego las demás fotos. */
 function dl_files(int $item, ?string $cover): array {
   return array_merge($cover ? [$cover] : [], array_column(rows('SELECT file FROM catalog_photos WHERE item_id = ? ORDER BY id', [$item]), 'file'));
 }
 function dl_urls(int $item, ?string $cover): array { return array_map(fn($f) => img_url('listing', $f), dl_files($item, $cover)); }
 function dl_products(int $id): array {
-  return array_map(fn($p) => ['id'=>(int)$p['id'], 'title'=>$p['name'], 'desc'=>$p['description'], 'section'=>$p['section'], 'price'=>(int)$p['price'],
-      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo']), 'available'=>(bool)$p['available'],
-      'stock'=>($k = row('SELECT stock FROM catalog_stock WHERE item_id = ?', [$p['id']])) ? (int)$k['stock'] : null],
-    rows('SELECT * FROM catalog_items WHERE biz_id = ? ORDER BY section, name', [$id]));
+  $rs = rows('SELECT i.*, k.stock FROM catalog_items i LEFT JOIN catalog_stock k ON k.item_id = i.id WHERE i.biz_id = ? ORDER BY i.section, i.name', [$id]);
+  if (!$rs) return [];
+  $ids = array_map(fn($p) => (int)$p['id'], $rs);
+  $phMap = [];
+  foreach (rows('SELECT item_id, file FROM catalog_photos WHERE item_id IN (' . in_list($ids) . ') ORDER BY id', $ids) as $ph) {
+    $phMap[(int)$ph['item_id']][] = $ph['file'];
+  }
+  return array_map(function ($p) use ($phMap) {
+    $iid = (int)$p['id'];
+    $files = array_merge($p['photo'] ? [$p['photo']] : [], $phMap[$iid] ?? []);
+    $bajo = !empty($p['on_demand']);
+    return [
+      'id' => $iid,
+      'title' => $p['name'],
+      'desc' => $p['description'],
+      'section' => $p['section'],
+      'price' => (int)$p['price'],
+      'photo' => $p['photo'] ? img_url('listing', $p['photo']) : '',
+      'photos' => array_map(fn($f) => img_url('listing', $f), $files),
+      'available' => (bool)$p['available'],
+      'bajo' => $bajo,
+      'stock' => ($bajo || $p['stock'] === null) ? null : (int)$p['stock'],
+    ];
+  }, $rs);
 }
 /* ---------- Variedad en Productos: pedir directo desde el anuncio (solo negocios sin repartidor). ---------- */
 function dl_var_biz(?array $u): bool {
@@ -83,40 +110,130 @@ function dl_var_stock(int $order, int $signo): bool {
 }
 function h_dl_menu(array $in) {
   if (!empty($in['listing'])) return dl_var_menu((int)$in['listing']);
-  $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['biz'] ?? 0)]);
+  $u = row('SELECT u.*, COALESCE(NULLIF(d.municipio, \'\'), NULLIF(u.mun, \'\'), d.nom_mpio) town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id = ?', [(int)($in['biz'] ?? 0)]);
   if (!$u || !dl_biz_ok($u)) return null;
   $c = dl_cfg((int)$u['id']);
   if (!$c['active']) return null;
-  return ['direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
+  return ['direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'town'=>dl_town_of($u), 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
     'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
 }
 /** Inicio: últimos productos disponibles de los negocios que reciben pedidos. */
 function h_dl_feed(array $in) {
   $out = []; $ok = [];
-  foreach (rows('SELECT i.* FROM catalog_items i JOIN delivery_settings s ON s.user_id = i.biz_id WHERE s.active = 1 AND i.available = 1 ORDER BY i.id DESC LIMIT 60') as $p) {
+  foreach (rows('SELECT i.*, k.stock FROM catalog_items i JOIN delivery_settings s ON s.user_id = i.biz_id LEFT JOIN catalog_stock k ON k.item_id = i.id WHERE s.active = 1 AND i.available = 1 ORDER BY i.id DESC LIMIT 60') as $p) {
     $id = (int)$p['biz_id'];
-    if (!array_key_exists($id, $ok)) { $b = row('SELECT * FROM users WHERE id = ?', [$id]); $ok[$id] = $b && dl_biz_ok($b) ? $b['name'] : null; }
+    if (!array_key_exists($id, $ok)) {
+      $b = row('SELECT u.*, COALESCE(NULLIF(d.municipio, \'\'), NULLIF(u.mun, \'\'), d.nom_mpio) town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id = ?', [$id]);
+      $ok[$id] = $b && dl_biz_ok($b) ? ['name' => $b['name'], 'town' => dl_town_of($b)] : null;
+    }
     if ($ok[$id] === null) continue;
-    $out[] = ['biz'=>$id, 'shop'=>$ok[$id], 'title'=>$p['name'], 'price'=>(int)$p['price'], 'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo'])];
+    $bajo = !empty($p['on_demand']);
+    if (!$bajo && $p['stock'] !== null && (int)$p['stock'] <= 0) continue;
+    $out[] = ['biz'=>$id, 'shop'=>$ok[$id]['name'], 'town'=>$ok[$id]['town'], 'title'=>$p['name'], 'price'=>(int)$p['price'], 'bajo'=>$bajo,
+      'photo'=>$p['photo'] ? img_url('listing', $p['photo']) : '', 'photos'=>dl_urls((int)$p['id'], $p['photo'])];
     if (count($out) >= 12) break;
   }
   return $out;
 }
-/** Sección «Negocios»: los que hacen domicilios, primero los de mi municipio. */
+/** Sección «Negocios»: empresas y negocios verificados (con catálogo, pago de facturas o servicios), primero los de mi municipio,
+ *  con palabras clave ocultas de su catálogo y giro (kw), módulos activos y su ciudad de origen (town). */
 function h_dl_shops(array $in) {
   $u = me(); $out = [];
-  foreach (rows("SELECT u.*, d.nom_mpio town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id IN (SELECT biz_id FROM catalog_items) ORDER BY (u.mun_code = ?) DESC, u.name", [$u['mun_code'] ?? '']) as $b) {
-    if (!dl_biz_ok($b)) continue;
-    $items = dl_products((int)$b['id']); $c = dl_cfg((int)$b['id']);
-    $out[] = ['id'=>(int)$b['id'], 'name'=>$b['name'], 'town'=>$b['town'], 'open'=>$c['active'] && dl_open($c), 'photo'=>$b['avatar'] ? img_url('avatar', $b['avatar']) : ''];
+  $fetch = fn(bool $withMods) => rows(
+    "SELECT u.*, COALESCE(NULLIF(d.municipio, ''), NULLIF(u.mun, ''), d.nom_mpio) town, COALESCE(d.departamento, '') dep"
+    . ($withMods
+        ? ", bp.kind bp_kind, bp.category bp_cat, bp.barrio bp_barrio, bp.has_catalog, bp.has_billing, bp.has_quotes, bp.delivery_mode"
+        : ", NULL bp_kind, NULL bp_cat, NULL bp_barrio, 1 has_catalog, 0 has_billing, 0 has_quotes, 'courier' delivery_mode")
+    . " FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code"
+    . ($withMods ? " LEFT JOIN business_profiles bp ON bp.user_id = u.id" : "")
+    . " WHERE u.acc_type = 'empresa' AND ("
+    . ($withMods ? "COALESCE(bp.has_billing, 0) = 1 OR COALESCE(bp.has_quotes, 0) = 1 OR " : "")
+    . "u.id IN (SELECT biz_id FROM catalog_items))
+        ORDER BY (u.mun_code = ?) DESC, u.name",
+    [$u['mun_code'] ?? '']
+  );
+  try {
+    $bs = $fetch(true);
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42S22' && function_exists('ensure_biz_modules_cols')) {
+      ensure_biz_modules_cols();
+      try { $bs = $fetch(true); } catch (Throwable) { $bs = $fetch(false); }
+    } else {
+      $bs = $fetch(false);
+    }
+  }
+  if (!$bs) return [];
+  $valid = [];
+  foreach ($bs as $b) if (dl_biz_ok($b)) $valid[(int)$b['id']] = $b;
+  if (!$valid) return [];
+
+  $bids = array_keys($valid);
+  $kwMap = []; $cntMap = [];
+  foreach (rows('SELECT biz_id, name, section, description FROM catalog_items WHERE biz_id IN (' . in_list($bids) . ') AND available = 1', $bids) as $ci) {
+    $bid = (int)$ci['biz_id'];
+    $cntMap[$bid] = ($cntMap[$bid] ?? 0) + 1;
+    $kwMap[$bid][] = trim($ci['name'] . ' ' . $ci['section'] . ' ' . $ci['description']);
+  }
+  $cats = defined('BIZ_CATEGORIES') ? BIZ_CATEGORIES : [];
+  foreach ($valid as $bid => $b) {
+    $cnt = $cntMap[$bid] ?? 0;
+    $hasCat = array_key_exists('has_catalog', $b) && $b['has_catalog'] !== null ? ((bool)$b['has_catalog'] || $cnt > 0) : ($cnt > 0);
+    $hasBil = !empty($b['has_billing']);
+    $hasQuo = !empty($b['has_quotes']);
+    if (!$hasCat && !$hasBil && !$hasQuo) continue;
+    $catCode = (string)($b['bp_cat'] ?? '');
+    $catName = $catCode !== '' ? ($cats[$catCode] ?? $catCode) : '';
+    $c = $hasCat ? dl_cfg($bid) : ['active' => false];
+    $mc = (string)($b['mun_code'] ?? '');
+    $extraKw = array_filter([
+      $catName,
+      (string)($b['bp_barrio'] ?? ''),
+      $hasBil ? 'facturas planes cuotas recaudo pagar mensualidad' : '',
+      $hasQuo ? 'servicios citas cotizaciones agendar' : '',
+    ]);
+    $allKw = trim(implode(' ', array_merge($kwMap[$bid] ?? [], $extraKw)));
+    $out[] = [
+      'id' => $bid,
+      'name' => $b['name'],
+      'uname' => (string)($b['uname'] ?? ''),
+      'kind' => (string)($b['biz_kind'] ?? ($b['bp_kind'] ?? 'empresa')),
+      'category' => $catCode,
+      'categoryName' => $catName,
+      'town' => dl_town_of($b),
+      'dep' => (string)($b['dep'] ?? ''),
+      'mc' => $mc,
+      'dc' => substr($mc, 0, 2),
+      'open' => $hasCat ? ($c['active'] && dl_open($c)) : true,
+      'hasCatalog' => $hasCat,
+      'hasBilling' => $hasBil,
+      'hasQuotes' => $hasQuo,
+      'photo' => $b['avatar'] ? img_url('avatar', $b['avatar']) : '',
+      'count' => $cnt,
+      'kw' => $allKw,
+    ];
   }
   return $out;
 }
-/** Catálogo que se muestra en el perfil del negocio. */
+/** Catálogo y módulos activos que se muestran en el perfil público de la empresa o negocio. */
 function h_dl_profile(array $in) {
-  $u = row('SELECT * FROM users WHERE id = ?', [(int)($in['biz'] ?? 0)]);
+  $bid = (int)($in['biz'] ?? 0);
+  $u = row('SELECT u.*, COALESCE(NULLIF(d.municipio, \'\'), NULLIF(u.mun, \'\'), d.nom_mpio) town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id = ?', [$bid]);
   if (!$u || !dl_biz_ok($u)) return null;
-  return ['direct'=>!dl_courier_on((int)$u['id']), 'orders'=>dl_cfg((int)$u['id'])['active'], 'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
+  $bp = null;
+  try { $bp = row('SELECT * FROM business_profiles WHERE user_id = ?', [$bid]); } catch (Throwable) {}
+  $mods = function_exists('biz_modules_of') ? biz_modules_of($bp) : ['hasCatalog' => true, 'hasBilling' => false, 'hasQuotes' => false, 'deliveryMode' => 'courier'];
+  $cats = defined('BIZ_CATEGORIES') ? BIZ_CATEGORIES : [];
+  $catCode = (string)($bp['category'] ?? '');
+  $items = $mods['hasCatalog'] ? array_values(array_filter(dl_products($bid), fn($p) => $p['available'])) : [];
+  return [
+    'kind' => (string)($u['biz_kind'] ?? ($bp['kind'] ?? 'empresa')),
+    'category' => $catCode,
+    'categoryName' => $catCode !== '' ? ($cats[$catCode] ?? $catCode) : '',
+    'direct' => !dl_courier_on($bid),
+    'orders' => $mods['hasCatalog'] ? dl_cfg($bid)['active'] : false,
+    'town' => dl_town_of($u),
+    'items' => $items,
+  ] + $mods;
 }
 function h_dl_role(array $in) {
   $u = need_user(); $c = dl_courier((int)$u['id']);
@@ -142,13 +259,32 @@ function h_dl_itemSave(array $in) {
     foreach ($list as $x) {
       $x = (string)$x;
       if (isset($known[$x])) $files[] = $known[$x];
-      elseif (str_starts_with($x, 'data:')) $files[] = save_image($x, 'listing', (string)$me);
+      elseif (is_new_upload($x)) $files[] = save_image($x, 'listing', (string)$me);
     }
   }
-  $v = [$name, s($in, 'desc', 200), s($in, 'section', 40), $price, $files[0] ?? null, (int)!empty($in['available'])];
-  if ($old) q('UPDATE catalog_items SET name=?, description=?, section=?, price=?, photo=?, available=? WHERE id=?', [...$v, $id]);
-  else { q('INSERT INTO catalog_items (name,description,section,price,photo,available,biz_id) VALUES (?,?,?,?,?,?,?)', [...$v, $me]); $id = (int)db()->lastInsertId(); }
-  if (isset($in['stock'])) {
+  $bajo = !empty($in['bajo']) ? 1 : 0;
+  $v = [$name, s($in, 'desc', 200), s($in, 'section', 40), $price, $files[0] ?? null, (int)!empty($in['available']), $bajo];
+  $writeItem = function () use ($old, $v, $id, $me): int {
+    if ($old) {
+      q('UPDATE catalog_items SET name=?, description=?, section=?, price=?, photo=?, available=?, on_demand=? WHERE id=?', [...$v, $id]);
+      return $id;
+    }
+    q('INSERT INTO catalog_items (name,description,section,price,photo,available,on_demand,biz_id) VALUES (?,?,?,?,?,?,?,?)', [...$v, $me]);
+    return (int)db()->lastInsertId();
+  };
+  try {
+    $id = $writeItem();
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42S22' || str_contains($e->getMessage(), 'on_demand')) {
+      q('ALTER TABLE catalog_items ADD COLUMN on_demand TINYINT(1) NOT NULL DEFAULT 0 AFTER available');
+      $id = $writeItem();
+    } else {
+      throw $e;
+    }
+  }
+  if ($bajo) {
+    q('DELETE FROM catalog_stock WHERE item_id = ?', [$id]);
+  } elseif (isset($in['stock'])) {
     if ((string)$in['stock'] === '') q('DELETE FROM catalog_stock WHERE item_id = ?', [$id]);
     else q('REPLACE INTO catalog_stock VALUES (?,?)', [$id, max(0, min(100000, (int)$in['stock']))]);
   }
@@ -225,9 +361,13 @@ function h_dl_order(array $in) {
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'creado', $u['id'], now()]);
   if ($direct) {
     q('INSERT INTO order_direct VALUES (?)', [$id]);
+    if (!empty($m['listing'])) {
+      foreach ($sel as [$p, $n]) q('INSERT INTO order_var VALUES (?,?,?,?,?)', [$id, $p['id'], $m['listing'], $p['file'], $n]);
+    }
+  }
+  if (empty($m['listing'])) {
     foreach ($sel as [$p, $n]) {
-      if (!empty($m['listing'])) q('INSERT INTO order_var VALUES (?,?,?,?,?)', [$id, $p['id'], $m['listing'], $p['file'], $n]);
-      else q('INSERT INTO order_stock VALUES (?,?,?)', [$id, $p['id'], $n]);
+      if (empty($p['bajo']) && $p['stock'] !== null) q('INSERT INTO order_stock VALUES (?,?,?)', [$id, $p['id'], $n]);
     }
   }
   if ($otro) q('INSERT INTO order_quotes VALUES (?,?)', [$id, 'pendiente']);
@@ -238,15 +378,28 @@ function h_dl_order(array $in) {
 }
 function h_dl_list(array $in) {
   $u = need_user(); $me = (int)$u['id'];
+  $os = rows('SELECT o.*, b.name bname, c.name cname, (od.order_id IS NOT NULL) is_direct, oq.state quote_state
+              FROM orders o
+              JOIN users b ON b.id = o.biz_id
+              JOIN users c ON c.id = o.buyer_id
+              LEFT JOIN order_direct od ON od.order_id = o.id
+              LEFT JOIN order_quotes oq ON oq.order_id = o.id
+              WHERE o.buyer_id = ? OR o.biz_id = ? ORDER BY o.id DESC LIMIT 40', [$me, $me]);
+  if (!$os) return [];
+  $oids = array_map(fn($o) => (int)$o['id'], $os);
+  $inO = in_list($oids);
+  $itemsByOrder = [];
+  foreach (rows("SELECT order_id, title, qty FROM order_items WHERE order_id IN ($inO)", $oids) as $it) {
+    $itemsByOrder[(int)$it['order_id']][] = ['title' => $it['title'], 'qty' => $it['qty']];
+  }
   return array_map(fn($o) => ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
-      'direct'=>(bool)val('SELECT 1 FROM order_direct WHERE order_id = ?', [$o['id']]),
-      'quote'=>$o['status'] === 'creado' ? (string)val('SELECT state FROM order_quotes WHERE order_id = ?', [$o['id']]) : '',
+      'direct'=>(bool)$o['is_direct'],
+      'quote'=>$o['status'] === 'creado' ? (string)($o['quote_state'] ?? '') : '',
       'code'=>(int)$o['buyer_id'] === $me   // el cliente ve el de entrega; el negocio el de recogida desde que confirma
         ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
         : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes((int)$o['id'])['pickup'] : ''),
-      'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])],
-    rows('SELECT o.*, b.name bname, c.name cname FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id WHERE o.buyer_id = ? OR o.biz_id = ? ORDER BY o.id DESC LIMIT 40', [$me, $me]));
+      'items'=>$itemsByOrder[(int)$o['id']] ?? []], $os);
 }
 /** Historial del negocio: pedidos confirmados, repartidor y total ganado (solo entregados, sin domicilio). */
 function h_dl_history(array $in) {
@@ -270,7 +423,7 @@ function h_dl_status(array $in) {
   $pocos = [];
   db()->beginTransaction();
   if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) { db()->rollBack(); jerr('El pedido ya cambió', 409); }
-  foreach ($direct ? rows('SELECT s.item_id, s.qty, i.name, k.stock FROM order_stock s JOIN catalog_items i ON i.id = s.item_id JOIN catalog_stock k ON k.item_id = s.item_id WHERE s.order_id = ?', [$id]) : [] as $x) {
+  foreach (rows('SELECT s.item_id, s.qty, i.name, k.stock FROM order_stock s JOIN catalog_items i ON i.id = s.item_id JOIN catalog_stock k ON k.item_id = s.item_id WHERE s.order_id = ?', [$id]) as $x) {
     if ($to === 'aceptado') {
       if (!q('UPDATE catalog_stock SET stock = stock - ? WHERE item_id = ? AND stock >= ?', [$x['qty'], $x['item_id'], $x['qty']])->rowCount()) { db()->rollBack(); jerr('No hay suficientes unidades de ' . $x['name'], 409); }
       $queda = (int)$x['stock'] - (int)$x['qty'];
@@ -359,9 +512,7 @@ function h_dl_active(array $in) {
   q("UPDATE couriers SET active = ? WHERE user_id = ? AND status = 'ok'", [(int)!empty($in['on']), $u['id']]);
   return true;
 }
-function dl_holds_table(): void {
-  q('CREATE TABLE IF NOT EXISTS order_holds (order_id INT PRIMARY KEY, courier_id INT NOT NULL, until_ts INT NOT NULL)');
-}
+function dl_holds_table(): void {}
 function h_dl_hold(array $in) {
   $u = need_active(); dl_ready_courier($u); $me = (int)$u['id']; $id = (int)($in['id'] ?? 0); $t = time();
   $o = row('SELECT o.status, o.buyer_id, o.biz_id, b.mun_code mun FROM orders o JOIN users b ON b.id = o.biz_id WHERE o.id = ?', [$id]);
@@ -388,6 +539,7 @@ function dl_chat(int $from, int $to, string $text): void {
     q('INSERT INTO messages (conversation_id, sender_id, body) VALUES (?,?,?)', [$c['id'], $from, $text]);
     q('UPDATE conversations SET last_message_at = CURRENT_TIMESTAMP(3) WHERE id = ?', [$c['id']]);
     try { q('UPDATE conversation_prefs SET hidden = 0 WHERE conversation_id = ?', [$c['id']]); } catch (Throwable) {}
+    if (function_exists('chat_bump')) chat_bump($from, $to);
   } catch (Throwable $x) { error_log('dl_chat: ' . $x->getMessage()); }
 }
 function h_dl_claim(array $in) {
@@ -501,4 +653,331 @@ function h_dl_settle(array $in) {
   db()->commit();
   notify($courier, 'Rendición confirmada', $u['name'] . ' recibió $' . number_format($sum, 0, ',', '.'), ['tab'=>'profile', 'dl'=>1]);
   return true;
+}
+
+/* =====================================================================
+ * Plan de Empresas · Fase C (E6 & E7): Módulo «Pagar factura / plan / cuota»
+ *   bill.publicConfig { biz }               configuración pública para que un cliente pague una factura/plan
+ *   bill.myConfig     {}                    configuración actual de mi empresa
+ *   bill.saveConfig   { active, refLabel, refHint, allowCustom, plans[], instructions }
+ *   bill.pay          { biz, refCode, payerName, concept, amount, method, note, proof }
+ *   bill.list         {}                    facturas recibidas por mi empresa y facturas pagadas por mí
+ *   bill.decide       { id, ok, reason }    confirmar o rechazar un pago reportado
+ * ===================================================================== */
+const BILL_AMOUNT_MAX = 50_000_000;
+const BILL_PDF_MAX = 5 * 1024 * 1024;
+
+function ensure_billing_tables(): void {
+  static $done = false;
+  if ($done) return;
+  $done = true;
+  foreach ([
+    "CREATE TABLE IF NOT EXISTS billing_settings (
+      user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+      active TINYINT(1) NOT NULL DEFAULT 1,
+      ref_label VARCHAR(80) NOT NULL DEFAULT 'Cédula, contrato o referencia de pago',
+      ref_hint VARCHAR(140) NOT NULL DEFAULT '',
+      allow_custom TINYINT(1) NOT NULL DEFAULT 1,
+      plans_json TEXT NULL,
+      instructions TEXT NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+    "CREATE TABLE IF NOT EXISTS bill_payments (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      biz_id BIGINT UNSIGNED NOT NULL,
+      payer_id BIGINT UNSIGNED NOT NULL,
+      ref_code VARCHAR(80) NOT NULL,
+      payer_name VARCHAR(80) NOT NULL,
+      concept VARCHAR(120) NOT NULL,
+      amount INT UNSIGNED NOT NULL,
+      method ENUM('transferencia','efectivo','online') NOT NULL DEFAULT 'transferencia',
+      note VARCHAR(200) NULL,
+      proof_file VARCHAR(255) NULL,
+      status ENUM('pendiente','confirmado','rechazado') NOT NULL DEFAULT 'pendiente',
+      reason VARCHAR(200) NULL,
+      receipt_code VARCHAR(32) NOT NULL UNIQUE,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      resolved_at DATETIME NULL,
+      KEY bp_biz_st_idx (biz_id, status, id),
+      KEY bp_payer_idx (payer_id, id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+  ] as $sql) {
+    try { q($sql); } catch (Throwable) {}
+  }
+}
+
+function bill_try(callable $fn) {
+  try {
+    return $fn();
+  } catch (PDOException $e) {
+    if ($e->getCode() === '42S02' || str_contains($e->getMessage(), 'bill')) {
+      ensure_billing_tables();
+      return $fn();
+    }
+    throw $e;
+  }
+}
+
+function bill_biz_allowed(array $u): bool {
+  if (!dl_biz_ok($u)) return false;
+  try {
+    $bp = row('SELECT has_billing FROM business_profiles WHERE user_id = ?', [$u['id']]);
+    return !empty($bp['has_billing']);
+  } catch (Throwable) {
+    return false;
+  }
+}
+
+function bill_clean_plans($raw): array {
+  $out = [];
+  foreach (array_slice((array)$raw, 0, 40) as $p) {
+    if (!is_array($p)) continue;
+    $name = s($p, 'name', 80);
+    $amt = (int)($p['amount'] ?? 0);
+    if (mb_strlen($name) >= 2 && $amt >= 100 && $amt <= BILL_AMOUNT_MAX) {
+      $out[] = ['name' => $name, 'amount' => $amt];
+    }
+  }
+  return $out;
+}
+
+function bill_cfg_of(int $bizId): array {
+  $r = bill_try(fn() => row('SELECT * FROM billing_settings WHERE user_id = ?', [$bizId]));
+  if (!$r) {
+    return [
+      'active'       => true,
+      'refLabel'     => 'Cédula, contrato o referencia de pago',
+      'refHint'      => 'Ej.: CC 1077... o Contrato #1234',
+      'allowCustom'  => true,
+      'plans'        => [],
+      'instructions' => '',
+    ];
+  }
+  $plans = json_decode((string)($r['plans_json'] ?? '[]'), true);
+  return [
+    'active'       => !empty($r['active']),
+    'refLabel'     => (string)($r['ref_label'] ?: 'Cédula, contrato o referencia de pago'),
+    'refHint'      => (string)($r['ref_hint'] ?? ''),
+    'allowCustom'  => !empty($r['allow_custom']),
+    'plans'        => is_array($plans) ? bill_clean_plans($plans) : [],
+    'instructions' => (string)($r['instructions'] ?? ''),
+  ];
+}
+
+/** Guarda comprobante privado de pago (imagen re-codificada o PDF <= 5 MB) en storage/bill/<paymentId>/. */
+function bill_store_proof(string $dataUrl, int $billId): string {
+  $bin = null;
+  if (str_starts_with($dataUrl, '@up:')) {
+    $peek = read_multipart_bytes($dataUrl, max((int)MAX_IMAGE_BYTES, BILL_PDF_MAX), 'El comprobante es muy pesado (máx. 5 MB)');
+    if (!str_starts_with($peek, '%PDF-')) return save_image($dataUrl, 'bill', (string)$billId);
+    $bin = $peek;
+  } elseif (!str_starts_with($dataUrl, 'data:application/pdf;base64,')) {
+    return save_image($dataUrl, 'bill', (string)$billId);
+  } else {
+    $bin = base64_decode(substr($dataUrl, 28), true);
+  }
+  if ($bin === false || !str_starts_with($bin, '%PDF-')) jerr('El PDF del comprobante está dañado o no es un PDF');
+  if (strlen($bin) > BILL_PDF_MAX) jerr('El PDF del comprobante es muy pesado (máx. 5 MB)');
+  ensure_dirs();
+  [$base] = bucket('bill');
+  $dir = $base . '/' . $billId;
+  if (!is_dir($dir) && !@mkdir($dir, 0755, true)) jerr('No se pudo guardar el comprobante', 500);
+  $rel = $billId . '/' . bin2hex(random_bytes(10)) . '.pdf';
+  if (file_put_contents($base . '/' . $rel, $bin) === false) jerr('No se pudo guardar el comprobante', 500);
+  $GLOBALS['CM_NEW'][] = ['bill', $rel];
+  return $rel;
+}
+
+function bill_receipt_code(): string {
+  for ($i = 0; $i < 8; $i++) {
+    $code = 'EG-' . gmdate('ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 6));
+    if (!bill_try(fn() => val('SELECT 1 FROM bill_payments WHERE receipt_code = ?', [$code]))) return $code;
+  }
+  return 'EG-' . gmdate('ymd') . '-' . strtoupper(bin2hex(random_bytes(4)));
+}
+
+function bill_view(array $r, int $meId): array {
+  $proof = (string)($r['proof_file'] ?? '');
+  return [
+    'id'          => (int)$r['id'],
+    'bizId'       => (int)$r['biz_id'],
+    'bizName'     => (string)($r['biz_name'] ?? ''),
+    'payerId'     => (int)$r['payer_id'],
+    'payerAcc'    => (string)($r['payer_acc'] ?? ''),
+    'mine'        => (int)$r['payer_id'] === $meId,
+    'refCode'     => (string)$r['ref_code'],
+    'payerName'   => (string)$r['payer_name'],
+    'concept'     => (string)$r['concept'],
+    'amount'      => (int)$r['amount'],
+    'method'      => (string)$r['method'],
+    'note'        => (string)($r['note'] ?? ''),
+    'proofUrl'    => $proof !== '' ? img_url('bill', $proof) : '',
+    'proofPdf'    => str_ends_with($proof, '.pdf'),
+    'status'      => (string)$r['status'],
+    'reason'      => (string)($r['reason'] ?? ''),
+    'receiptCode' => (string)$r['receipt_code'],
+    'createdAt'   => (string)$r['created_at'],
+    'createdTs'   => ms((string)$r['created_at']),
+    'resolvedAt'  => (string)($r['resolved_at'] ?? ''),
+    'resolvedTs'  => !empty($r['resolved_at']) ? ms((string)$r['resolved_at']) : 0,
+  ];
+}
+
+function h_bill_publicConfig(array $in) {
+  $bid = (int)($in['biz'] ?? 0);
+  $u = row('SELECT u.*, COALESCE(NULLIF(d.municipio, \'\'), NULLIF(u.mun, \'\'), d.nom_mpio) town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id = ?', [$bid]);
+  if (!$u || !bill_biz_allowed($u)) jerr('Esta empresa no tiene activo el pago de facturas', 404);
+  $cfg = bill_cfg_of($bid);
+  return [
+    'biz'    => $bid,
+    'name'   => (string)$u['name'],
+    'town'   => dl_town_of($u),
+    'payOn'  => !empty($u['pay_on']),
+    'cfg'    => $cfg,
+  ];
+}
+
+function h_bill_myConfig(array $in) {
+  $u = need_user();
+  return [
+    'allowed' => bill_biz_allowed($u),
+    'verified'=> dl_biz_ok($u),
+    'payOn'   => !empty($u['pay_on']) && acc_ok($u),
+    'cfg'     => bill_cfg_of((int)$u['id']),
+  ];
+}
+
+function h_bill_saveConfig(array $in) {
+  $u = need_active();
+  if (($u['acc_type'] ?? '') !== 'empresa') jerr('Solo disponible para empresas y negocios', 403);
+  if (!dl_biz_ok($u)) jerr('Primero verifica tu empresa o negocio para recibir pagos de facturas', 403);
+  $id = (int)$u['id'];
+  rate_limit('billcfg|' . $id, 20, 60);
+  // Si guarda la configuración de recaudo, garantizamos que has_billing esté activo
+  try { q('UPDATE business_profiles SET has_billing = 1 WHERE user_id = ?', [$id]); } catch (Throwable) {}
+
+  $active = !empty($in['active']) ? 1 : 0;
+  $refLabel = s($in, 'refLabel', 80) ?: 'Cédula, contrato o referencia de pago';
+  $refHint = s($in, 'refHint', 140);
+  $plans = bill_clean_plans($in['plans'] ?? []);
+  $allowCustom = !empty($in['allowCustom']) || !$plans ? 1 : 0;
+  $instructions = mb_substr(trim((string)($in['instructions'] ?? '')), 0, 1200);
+
+  bill_try(fn() => q(
+    'REPLACE INTO billing_settings (user_id, active, ref_label, ref_hint, allow_custom, plans_json, instructions, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    [$id, $active, $refLabel, $refHint, $allowCustom, json_encode($plans, JSON_UNESCAPED_UNICODE), $instructions, now()]
+  ));
+  return h_bill_myConfig([]);
+}
+
+function h_bill_pay(array $in) {
+  $u = need_active();
+  if (!empty($u['blocked'])) jerr('Tu cuenta está bloqueada', 403);
+  $meId = (int)$u['id'];
+  $bid = (int)($in['biz'] ?? 0);
+  if ($bid === $meId) jerr('No puedes reportarte un pago a ti mismo');
+  $biz = row('SELECT * FROM users WHERE id = ?', [$bid]);
+  if (!$biz || !bill_biz_allowed($biz)) jerr('Esta empresa no recibe pagos de facturas en este momento', 404);
+  if (function_exists('blocked_pair') && blocked_pair($meId, $bid)) jerr('No puedes enviar pagos a esta empresa', 403);
+
+  $cfg = bill_cfg_of($bid);
+  if (!$cfg['active']) jerr('Esta empresa pausó temporalmente la recepción de facturas');
+
+  $refCode = s($in, 'refCode', 80);
+  if (mb_strlen($refCode) < 3) jerr('Escribe tu ' . mb_strtolower($cfg['refLabel']));
+  $payerName = s($in, 'payerName', 80) ?: (string)($u['name'] ?? '');
+  if (mb_strlen($payerName) < 2) jerr('Escribe el nombre del titular de la factura o plan');
+  $concept = s($in, 'concept', 120);
+  if (mb_strlen($concept) < 2) jerr('Elige el plan o escribe el concepto de pago');
+  $amount = (int)($in['amount'] ?? 0);
+  if ($amount < 100 || $amount > BILL_AMOUNT_MAX) jerr('Escribe un valor válido entre $100 y $50.000.000');
+  if (!$cfg['allowCustom'] && $cfg['plans']) {
+    $matched = false;
+    foreach ($cfg['plans'] as $pl) {
+      if ($pl['name'] === $concept && (int)$pl['amount'] === $amount) { $matched = true; break; }
+    }
+    if (!$matched) jerr('Elige uno de los planes habilitados por la empresa');
+  }
+
+  $method = s($in, 'method', 15) ?: 'transferencia';
+  if (!in_array($method, ['transferencia', 'efectivo', 'online'], true)) $method = 'transferencia';
+  if ($method === 'online' && empty($biz['pay_on'])) jerr('El cobro automático con pasarela aún no está habilitado para esta empresa');
+  $note = s($in, 'note', 200);
+  $proofRaw = is_string($in['proof'] ?? null) ? trim($in['proof']) : '';
+  if ($method === 'transferencia' && $proofRaw === '') jerr('Adjunta la foto o PDF del comprobante de pago');
+  if ($proofRaw !== '' && !is_new_upload($proofRaw)) jerr('Adjunta un comprobante válido');
+
+  rate_limit('billpay|' . $meId, 10, 60);
+  ensure_billing_tables();
+  $receipt = bill_receipt_code();
+
+  db()->beginTransaction();
+  try {
+    q('INSERT INTO bill_payments (biz_id, payer_id, ref_code, payer_name, concept, amount, method, note, status, receipt_code, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      [$bid, $meId, $refCode, $payerName, $concept, $amount, $method, $note ?: null, 'pendiente', $receipt, now()]);
+    $payId = (int)db()->lastInsertId();
+    if ($proofRaw !== '') {
+      $rel = bill_store_proof($proofRaw, $payId);
+      q('UPDATE bill_payments SET proof_file = ? WHERE id = ?', [$rel, $payId]);
+    }
+    db()->commit();
+  } catch (Throwable $e) {
+    if (db()->inTransaction()) db()->rollBack();
+    throw $e;
+  }
+
+  $fmtAmt = '$' . number_format($amount, 0, ',', '.');
+  $mLabel = ['transferencia' => 'Transferencia / Nequi', 'efectivo' => 'Efectivo / Punto físico', 'online' => 'Pago en línea'][$method] ?? $method;
+  dl_chat($meId, $bid, "Factura / plan reportado ($receipt): $concept por $fmtAmt · Ref.: $refCode · Titular: $payerName · Medio: $mLabel.");
+  notify($bid, 'Nuevo pago de factura reportado', "$payerName · $concept ($fmtAmt) · Ref. $refCode", ['tab' => 'profile', 'bill' => $payId]);
+
+  $saved = row('SELECT bp.*, b.name biz_name, p.name payer_acc FROM bill_payments bp JOIN users b ON b.id = bp.biz_id JOIN users p ON p.id = bp.payer_id WHERE bp.id = ?', [$payId]);
+  return bill_view($saved, $meId);
+}
+
+function h_bill_list(array $in) {
+  $u = need_user();
+  $meId = (int)$u['id'];
+  $rows = bill_try(fn() => rows(
+    'SELECT bp.*, b.name biz_name, p.name payer_acc
+     FROM bill_payments bp
+     JOIN users b ON b.id = bp.biz_id
+     JOIN users p ON p.id = bp.payer_id
+     WHERE bp.biz_id = ? OR bp.payer_id = ?
+     ORDER BY (bp.status = \'pendiente\') DESC, bp.id DESC LIMIT 120',
+    [$meId, $meId]
+  ));
+  return array_map(fn($r) => bill_view($r, $meId), $rows);
+}
+
+function h_bill_decide(array $in) {
+  $u = need_active();
+  $meId = (int)$u['id'];
+  $id = (int)($in['id'] ?? 0);
+  $ok = !empty($in['ok']);
+  $why = s($in, 'reason', 200);
+  if (!$ok && mb_strlen($why) < 3) jerr('Escribe el motivo por el cual rechazas este pago');
+
+  $r = bill_try(fn() => row('SELECT * FROM bill_payments WHERE id = ? AND biz_id = ?', [$id, $meId]));
+  if (!$r) jerr('Pago de factura no encontrado', 404);
+  if ($r['status'] !== 'pendiente') jerr('Este pago ya fue procesado (' . $r['status'] . ')', 409);
+
+  $newSt = $ok ? 'confirmado' : 'rechazado';
+  q('UPDATE bill_payments SET status = ?, reason = ?, resolved_at = ? WHERE id = ? AND status = \'pendiente\'',
+    [$newSt, $ok ? null : $why, now(), $id]);
+
+  $fmtAmt = '$' . number_format((int)$r['amount'], 0, ',', '.');
+  $code = (string)$r['receipt_code'];
+  $payerId = (int)$r['payer_id'];
+  if ($ok) {
+    dl_chat($meId, $payerId, "✅ Pago confirmado · Recibo $code · {$r['concept']} por $fmtAmt (Ref.: {$r['ref_code']}). ¡Gracias por tu pago!");
+    notify($payerId, '¡Pago de factura confirmado!', "{$u['name']} confirmó tu pago de $fmtAmt · Recibo $code", ['tab' => 'profile', 'bill' => $id]);
+  } else {
+    dl_chat($meId, $payerId, "❌ Pago no confirmado ($code · {$r['concept']} por $fmtAmt): $why");
+    notify($payerId, 'Pago de factura rechazado', "{$u['name']}: $why", ['tab' => 'profile', 'bill' => $id]);
+  }
+
+  $saved = row('SELECT bp.*, b.name biz_name, p.name payer_acc FROM bill_payments bp JOIN users b ON b.id = bp.biz_id JOIN users p ON p.id = bp.payer_id WHERE bp.id = ?', [$id]);
+  return bill_view($saved, $meId);
 }

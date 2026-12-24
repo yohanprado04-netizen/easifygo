@@ -222,5 +222,8 @@
     return true;
   };
 
+  if (typeof document !== 'undefined' && document.body && document.body.dataset && document.body.dataset.auto === '1') {
+    Store.start();
+  }
   if (typeof module !== 'undefined' && module.exports) module.exports = Store;   // pruebas en Node
 })(typeof window !== 'undefined' ? window : globalThis);

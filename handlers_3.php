@@ -14,7 +14,7 @@ function h_profiles_many(array $in) {
   $ids = array_values(array_unique(array_filter(array_map('intval', is_array($in['ids'] ?? null) ? $in['ids'] : []), fn($i) => $i > 0)));
   $ids = array_slice($ids, 0, MANY_MAX);
   if (!$ids) return [];
-  return array_map(fn($u) => m_user($u), rows('SELECT * FROM users WHERE id IN (' . in_list($ids) . ')', $ids));
+  return array_map(fn($u) => m_user($u), rows('SELECT ' . USER_PUBLIC_COLS . ' FROM users WHERE id IN (' . in_list($ids) . ')', $ids));
 }
 
 /* ------------------------------------------------------------ administradores */
@@ -45,10 +45,10 @@ function h_admin_resetMetrics(array $in) {
 /** Últimos mensajes de cada conversación, agrupados por id de conversación (respeta eliminados para mí e incluye el mensaje fijado). */
 function boot_messages(array $convIds, int $me, array $pinIds = []): array {
   if (!$convIds) return [];
-  ensure_chat_schema();
   $inC = in_list($convIds);
   $rs = rows("SELECT x.* FROM (
-      SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.conversation_id ORDER BY m.id DESC) rn
+      SELECT m.id, m.conversation_id, m.sender_id, m.body, m.image, m.reply_to_id, m.forwarded, m.edited_at, m.deleted_at, m.created_at,
+             ROW_NUMBER() OVER (PARTITION BY m.conversation_id ORDER BY m.id DESC) rn
       FROM messages m JOIN conversations c ON c.id = m.conversation_id
       WHERE m.conversation_id IN ($inC) AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0
     ) x WHERE x.rn <= " . BOOT_MSGS_EACH . " ORDER BY x.id", array_merge($convIds, [$me]));
@@ -56,7 +56,8 @@ function boot_messages(array $convIds, int $me, array $pinIds = []): array {
   foreach ($rs as $m) $have[(int)$m['id']] = true;
   $missingPins = array_values(array_unique(array_filter($pinIds, fn($pid) => $pid > 0 && empty($have[$pid]))));
   if ($missingPins) {
-    $prs = rows('SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+    $prs = rows('SELECT m.id, m.conversation_id, m.sender_id, m.body, m.image, m.reply_to_id, m.forwarded, m.edited_at, m.deleted_at, m.created_at
+                 FROM messages m JOIN conversations c ON c.id = m.conversation_id
                  WHERE m.id IN (' . in_list($missingPins) . ') AND IF(c.user_a = ?, m.deleted_for_a, m.deleted_for_b) = 0',
                  array_merge($missingPins, [$me]));
     if ($prs) {
@@ -110,7 +111,7 @@ function h_app_boot(array $in) {
     foreach ($chats as $c) $ids[] = (int)$c['other']['id'];
     foreach ($blocks['iBlocked'] as $i) $ids[] = (int)$i;
     $ids = array_values(array_unique(array_filter($ids)));
-    $users = $ids ? array_map(fn($x) => m_user($x), rows('SELECT * FROM users WHERE id IN (' . in_list($ids) . ')', $ids)) : [];
+    $users = $ids ? array_map(fn($x) => m_user($x), rows('SELECT ' . USER_PUBLIC_COLS . ' FROM users WHERE id IN (' . in_list($ids) . ')', $ids)) : [];
     if ($u) $users[] = m_user($u, true);
   }
 
@@ -146,7 +147,7 @@ function h_app_boot(array $in) {
 
   if ($u && !$admin) {   // reseñas de la app que aún no he visto
     $out['reviews'] = array_map(fn($c) => ['id' => (int)$c['id'], 't' => $c['question'], 'sec' => (int)$c['seconds'], 'dts' => ms($c['created_at'])],
-      rows('SELECT c.* FROM review_campaigns c WHERE c.active = 1 AND NOT EXISTS (SELECT 1 FROM review_responses r WHERE r.campaign_id = c.id AND r.user_id = ?) ORDER BY c.created_at DESC', [$uid]));
+      rows('SELECT c.id, c.question, c.seconds, c.created_at FROM review_campaigns c WHERE c.active = 1 AND NOT EXISTS (SELECT 1 FROM review_responses r WHERE r.campaign_id = c.id AND r.user_id = ?) ORDER BY c.created_at DESC', [$uid]));
   }
   if ($admin) {
     $out['admin'] = [
@@ -158,6 +159,49 @@ function h_app_boot(array $in) {
       'reviews'  => h_reviews_results([]),
       'counts'   => h_listings_counts([]),
     ];
+  }
+  return $out;
+}
+
+/** Latido único (R4): reúne en 1 sola llamada versión publicada, notificaciones pendientes (con entrega opcional en el mismo viaje),
+ *  reseña pendiente y pedidos/repartidor, reemplazando los sondeos separados nfFlush, rqSync, verCheck y refrescar. */
+function h_app_pulse(array $in) {
+  require_once __DIR__ . '/version.php';
+  $ver = function_exists('apcu_enabled') && apcu_enabled() ? apcu_fetch('eg_ver_pulse', $hit) : ($GLOBALS['EG_VER_CACHE'] ?? false);
+  if (!$ver) {
+    $ver = eg_version();
+    $GLOBALS['EG_VER_CACHE'] = $ver;
+    if (function_exists('apcu_enabled') && apcu_enabled()) apcu_store('eg_ver_pulse', $ver, 15);
+  }
+  $u = me();
+  if (!$u) return ['auth' => false, 'ver' => $ver];
+
+  $nfs = h_notifications_pending([]);
+  if ($nfs && !empty($in['ack'])) {
+    $nids = array_map(fn($n) => (int)$n['id'], $nfs);
+    q('UPDATE notifications SET delivered = 1 WHERE user_id = ? AND id IN (' . in_list($nids) . ')', array_merge([$u['id']], $nids));
+  }
+
+  $out = [
+    'auth'          => true,
+    'ver'           => $ver,
+    'notifications' => $nfs,
+    'review'        => null,
+    'orders'        => null,
+    'bills'         => null,
+    'courier'       => null,
+  ];
+  if (!empty($in['wantReview']) && $u['role'] !== 'admin' && empty($u['blocked']) && empty($u['onboarding'])) {
+    $out['review'] = h_reviews_nextPending([]);
+  }
+  $dlMode = (string)($in['dlMode'] ?? '');
+  if ($dlMode === 'orders') {
+    $out['orders'] = h_dl_list([]);
+    if (function_exists('h_bill_list')) {
+      try { $out['bills'] = h_bill_list([]); } catch (Throwable) { $out['bills'] = []; }
+    }
+  } elseif ($dlMode === 'courier') {
+    $out['courier'] = h_dl_courier([]);
   }
   return $out;
 }

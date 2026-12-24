@@ -19,6 +19,8 @@ $pdo = null;
 try {
   $pdo = new PDO('mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
   $add('Conexión a la base de datos "' . DB_NAME . '"', true);
+  $isRoot = strtolower((string)DB_USER) === 'root' || (string)DB_PASS === '';
+  $add('Usuario de MySQL propio (sin root ni clave vacía)', !$isRoot, $isRoot ? 'No uses root ni contraseña vacía fuera de tu PC: crea un usuario con permisos mínimos sobre esta base.' : '', true);
 } catch (Throwable $e) {
   $add('Conexión a la base de datos', false, 'Revisa DB_HOST, DB_NAME, DB_USER y DB_PASS en config.php. (' . preg_replace('/\s+/', ' ', substr($e->getMessage(), 0, 120)) . ')');
 }

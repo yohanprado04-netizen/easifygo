@@ -95,7 +95,8 @@ if ($lid > 0) {
   if ($pdo) {
     try {
       $st = $pdo->prepare(
-        "SELECT l.*, u.name AS seller_name, u.vf AS seller_vf, "
+        "SELECT l.id, l.user_id, l.category_id, l.title, l.price, l.promo_price, l.promo_until, l.event_at, l.barrio, l.mun, l.mun_code, l.description, l.photos, l.sold, l.created_at, l.updated_at, "
+        . "u.name AS seller_name, u.vf AS seller_vf, "
         . "(SELECT COUNT(*) FROM ratings r WHERE r.to_user = l.user_id) AS rating_cnt, "
         . "(SELECT AVG(r.stars) FROM ratings r WHERE r.to_user = l.user_id) AS rating_avg "
         . "FROM listings l JOIN users u ON u.id = l.user_id "
@@ -427,7 +428,7 @@ $jsonLd = json_encode(['@context' => 'https://schema.org', '@graph' => $jsonGrap
 <link rel="icon" type="image/png" sizes="64x64" href="<?= $e($base) ?>favicon.png?v=3">
 <link rel="stylesheet" href="<?= $e($base) ?>style.css?v=<?= $e($appVer) ?>">
 </head>
-<body>
+<body data-base="<?= $e($base) ?>" data-ver="<?= $e((string)$appVer) ?>" data-route="<?= $e((string)json_encode($route, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) ?>" data-auto="1">
 <div id="app">
   <main id="m">
     <!-- Contenido semántico inicial (SSR) indexable por Google y buscadores; hidratado al instante por app.js -->
@@ -499,9 +500,7 @@ $jsonLd = json_encode(['@context' => 'https://schema.org', '@graph' => $jsonGrap
   <div id="ov"></div>
 </div>
 <noscript><div style="padding:16px 20px;background:#fff3cd;color:#1f2937;text-align:center;font-family:sans-serif">Activa JavaScript en tu navegador para publicar anuncios, chatear con vendedores y filtrar en tiempo real en Easify Go.</div></noscript>
-<script>window.CM_BASE=<?= json_encode($base, JSON_UNESCAPED_SLASHES) ?>;window.APP_VER=<?= json_encode($appVer) ?>;window.__SEO_ROUTE=<?= json_encode($route, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;</script>
 <script src="<?= $e($base) ?>db.js?v=<?= $e($appVer) ?>"></script>
 <script src="<?= $e($base) ?>store.js?v=<?= $e($appVer) ?>"></script>
-<script>Store.start();</script>
 </body>
 </html>

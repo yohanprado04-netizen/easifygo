@@ -19,7 +19,7 @@ Funciona en **Hostinger**, **cPanel** o cualquier hosting con Apache / LiteSpeed
 
 ## Pasos
 
-1. **Base de datos** (cPanel › *Bases de datos MySQL*): crea una base y un usuario, y asígnale todos los privilegios.
+1. **Base de datos** (cPanel › *Bases de datos MySQL*): crea una base y un usuario propio con contraseña fuerte, y asígnale **permisos mínimos**: `SELECT, INSERT, UPDATE, DELETE` (más `CREATE, ALTER, INDEX, REFERENCES` al correr migraciones; no marques `DROP` ni uses `root`).
 2. **Importar**: cPanel › *phpMyAdmin* › elige tu base › pestaña **Importar** › sube `database.sql`.
    Después aplica las migraciones (traen la tabla `divipola` con los 1122 municipios del país y los códigos de municipio): por *Terminal* o SSH, `php bin/migrar.php`. Sin terminal, importa en phpMyAdmin los archivos de `migrations/` uno por uno, en orden numérico.
 3. **Configurar**: edita `config.php` con el nombre de la base, usuario y clave (y `MAIL_FROM` con un correo de tu dominio).

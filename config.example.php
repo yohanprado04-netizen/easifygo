@@ -8,11 +8,21 @@
 // Si falta, se asume 'production' (lo más seguro).
 const APP_ENV = 'production';
 
-// --- Base de datos: un usuario propio con permisos solo sobre esta base (no uses root) ---
+// --- Base de datos: un usuario propio con permisos mínimos solo sobre esta base (NUNCA root ni clave vacía) ---
+// En staging/production la app bloquea el arranque si DB_USER es 'root' o si DB_PASS está vacía.
+// Permisos recomendados en uso normal: SELECT, INSERT, UPDATE, DELETE (y CREATE, ALTER, INDEX, REFERENCES al correr php bin/migrar.php).
 const DB_HOST = 'localhost';
 const DB_NAME = 'TU_BASE_DE_DATOS';
 const DB_USER = 'TU_USUARIO';
 const DB_PASS = 'TU_CONTRASENA_FUERTE';
+
+// --- Proxy / Cloudflare y caché de límites (opcional) ---
+// TRUST_CLOUDFLARE = true lee CF-Connecting-IP SOLO cuando la conexión viene de los rangos oficiales de Cloudflare.
+const TRUST_CLOUDFLARE = true;
+// const TRUSTED_PROXIES = [];          // IPs o CIDRs adicionales si tienes tu propio proxy inverso delante
+// const REDIS_HOST      = '127.0.0.1'; // opcional: si activas Redis, los límites de frecuencia usan Redis en vez de APCu/disco
+// const REDIS_PORT      = 6379;
+// const REDIS_PASS      = '';
 
 // --- General ---
 const APP_NAME      = 'Easify Go';

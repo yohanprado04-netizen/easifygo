@@ -100,18 +100,16 @@ p{margin:0;font-size:16.5px;line-height:1.5;color:#3d4742;max-width:42ch}
     <p><?= $e($text) ?></p>
     <div class="acts">
 <?php if ($retry): ?>
-      <button class="btn b1" type="button" onclick="location.reload()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Reintentar</button>
+      <button class="btn b1" type="button" id="rl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Reintentar</button>
       <a class="btn b2" href="<?= $e($base) ?>">Ir al inicio</a>
 <?php else: ?>
       <a class="btn b1" href="<?= $e($base) ?>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>Ir al inicio</a>
-      <button class="btn b2" type="button" id="bk" hidden onclick="history.back()">Volver atrás</button>
+      <button class="btn b2" type="button" id="bk" hidden>Volver atrás</button>
 <?php endif; ?>
     </div>
     <div class="foot">Código <?= $code ?> · Easify Go, clasificados para toda Colombia.</div>
   </main>
 </div>
-<script>
-(function(){var b=document.getElementById('bk');if(b&&history.length>1&&document.referrer&&document.referrer.indexOf(location.origin)===0)b.hidden=false})();
-</script>
+<script src="<?= $e($base) ?>error.js?v=1"></script>
 </body>
 </html>

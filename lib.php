@@ -26,10 +26,20 @@ if (is_dir(LOG_DIR) && is_writable(LOG_DIR)) ini_set('error_log', LOG_DIR . '/ph
 if (PHP_SAPI !== 'cli') header_remove('X-Powered-By');   // no anunciar la versión de PHP
 // Con esto en true cualquiera podría leer el código de recuperación de otra cuenta: solo se admite en desarrollo
 // (ni en pruebas ni en producción); en cualquier otro entorno el sitio no arranca.
-if (APP_ENV !== 'development' && defined('DEBUG_RETURN_CODE') && DEBUG_RETURN_CODE) {
-  error_log('[easifygo] CONFIGURACIÓN INSEGURA: DEBUG_RETURN_CODE=true fuera de desarrollo. Cámbialo a false en config.php.');
-  http_response_code(500); header('Content-Type: application/json; charset=utf-8');
-  exit(json_encode(['ok' => false, 'error' => 'Configuración del servidor incompleta'], JSON_UNESCAPED_UNICODE));
+if (APP_ENV !== 'development') {
+  $unsafe = [];
+  if (defined('DEBUG_RETURN_CODE') && DEBUG_RETURN_CODE) $unsafe[] = 'DEBUG_RETURN_CODE=true';
+  if (defined('ALLOW_TEST_PAGE') && ALLOW_TEST_PAGE) $unsafe[] = 'ALLOW_TEST_PAGE=true';
+  if (strtolower((string)DB_USER) === 'root') $unsafe[] = 'DB_USER=root';
+  if ((string)DB_PASS === '' || DB_PASS === 'TU_CONTRASENA_FUERTE') $unsafe[] = 'DB_PASS vacía o de ejemplo';
+  if ($unsafe) {
+    error_log('[easifygo] CONFIGURACIÓN INSEGURA en ' . APP_ENV . ': ' . implode(', ', $unsafe) . '. Revisa config.php.');
+    if (defined('CM_API')) {
+      http_response_code(500); header('Content-Type: application/json; charset=utf-8');
+      exit(json_encode(['ok' => false, 'error' => 'Configuración del servidor incompleta'], JSON_UNESCAPED_UNICODE));
+    }
+    http_response_code(500); exit('Configuración del servidor incompleta.');
+  }
 }
 
 const ROOT = __DIR__;
@@ -99,7 +109,10 @@ const SESSION_IDLE = 60 * 60 * 24 * 30;   // usuarios: se cierra tras 30 días s
 const ADMIN_IDLE   = 60 * 60 * 24 * 3;    // administradores: se cierra tras 3 días sin usar el panel
 
 function is_https(): bool {
-  return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+  if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') return true;
+  $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+  return (is_trusted_proxy($ra) || in_array($ra, ['127.0.0.1', '::1'], true))
+    && strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
 }
 /** Carpeta de la app dentro del dominio, con / al final ("/" en la raíz, "/easifygo/" en una subcarpeta). */
 function app_base(): string {
@@ -193,34 +206,38 @@ function sess_revoke_others(int $uid): int {
     : q('DELETE FROM user_sessions WHERE user_id = ?', [$uid])->rowCount());
 }
 
-/** Usuario de la sesión (fila completa) o null. La sesión se cierra si bloquearon la cuenta, si cambió la contraseña, si fue revocada o si venció. */
+/** Usuario de la sesión (fila completa) o null. La sesión se cierra si bloquearon la cuenta, si cambió la contraseña, si fue revocada o si venció.
+ *  R4: valida usuario + sesión activa en 1 sola consulta con LEFT JOIN a user_sessions. */
 function me(): ?array {
   static $cache = false;
   if ($cache !== false) return $cache;
   start_session();
   $u = null;
   if (!empty($_SESSION['uid'])) {
-    $u = row('SELECT * FROM users WHERE id = ?', [$_SESSION['uid']]);
+    $h = sess_token_hash();
+    if ($h !== '') {
+      $u = sess_db_try(fn() => row('SELECT u.*, s.id AS _sess_alive FROM users u LEFT JOIN user_sessions s ON s.user_id = u.id AND s.token_hash = ? WHERE u.id = ?', [$h, $_SESSION['uid']]));
+      $alive = !empty($u['_sess_alive']);
+      if ($u) unset($u['_sess_alive']);
+    } else {
+      $u = row('SELECT * FROM users WHERE id = ?', [$_SESSION['uid']]);
+      $alive = true;
+    }
     $now = time();
     $dead = !$u
+      || !$alive
       || ($u['blocked'] && $u['role'] !== 'admin')
       || !hash_equals(sess_pk($u), (string)($_SESSION['pk'] ?? ''))
       || $now - (int)($_SESSION['t0'] ?? 0) > SESSION_MAX
       || $now - (int)($_SESSION['ts'] ?? 0) > ($u['role'] === 'admin' ? ADMIN_IDLE : SESSION_IDLE);
-    if (!$dead) {
+    if (!$dead && $h === '') {
+      // Sesión iniciada antes de existir el registro de dispositivos: se registra al vuelo sin desconectar a la persona
+      $_SESSION['st'] = sess_register((int)$u['id']);
       $h = sess_token_hash();
-      if ($h === '') {
-        // Sesión iniciada antes de existir el registro de dispositivos: se registra al vuelo sin desconectar a la persona
-        $_SESSION['st'] = sess_register((int)$u['id']);
-      } else {
-        $alive = (bool)sess_db_try(fn() => val('SELECT 1 FROM user_sessions WHERE user_id = ? AND token_hash = ?', [$u['id'], $h]));
-        if (!$alive) $dead = true;
-      }
     }
     if ($dead) { session_drop(); $u = null; }
     elseif ($now - (int)$_SESSION['ts'] > 300) {
       $_SESSION['ts'] = $now;   // última actividad (se anota cada 5 minutos, no en cada petición)
-      $h = sess_token_hash();
       if ($h !== '') sess_db_try(fn() => q('UPDATE user_sessions SET last_seen_at = ?, ip = ?, device = ? WHERE token_hash = ?', [now(), client_ip(), device_label(), $h]));
     }
   }
@@ -262,18 +279,201 @@ function session_rebind(int $id, bool $dropOthers = false): void {
   }
 }
 
-function client_ip(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0'), 0, 45); }
+/* Rangos oficiales de Cloudflare (https://www.cloudflare.com/ips/): solo si REMOTE_ADDR cae aquí se confía en CF-Connecting-IP. */
+const CF_CIDRS = [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+  '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+  '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+  '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32',
+  '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+];
+function ip_in_cidr(string $ip, string $cidr): bool {
+  $ipBin = @inet_pton($ip);
+  if ($ipBin === false) return false;
+  if (!str_contains($cidr, '/')) { $n = @inet_pton($cidr); return $n !== false && $ipBin === $n; }
+  [$net, $bits] = explode('/', $cidr, 2);
+  $netBin = @inet_pton($net);
+  $b = (int)$bits; $max = strlen($ipBin) * 8;
+  if ($netBin === false || strlen($netBin) !== strlen($ipBin) || $b < 0 || $b > $max) return false;
+  $full = intdiv($b, 8); $rem = $b % 8;
+  if ($full > 0 && substr($ipBin, 0, $full) !== substr($netBin, 0, $full)) return false;
+  if ($rem === 0) return true;
+  $mask = (0xFF << (8 - $rem)) & 0xFF;
+  return ((ord($ipBin[$full]) & $mask) === (ord($netBin[$full]) & $mask));
+}
+function is_cloudflare_ip(string $ip): bool {
+  foreach (CF_CIDRS as $c) if (ip_in_cidr($ip, $c)) return true;
+  return false;
+}
+function is_trusted_proxy(string $ip): bool {
+  if ($ip === '') return false;
+  if ((!defined('TRUST_CLOUDFLARE') || TRUST_CLOUDFLARE) && is_cloudflare_ip($ip)) return true;
+  $extra = defined('TRUSTED_PROXIES') && is_array(TRUSTED_PROXIES) ? TRUSTED_PROXIES : [];
+  foreach ($extra as $c) if (ip_in_cidr($ip, (string)$c)) return true;
+  return false;
+}
+/** IP real del visitante: solo lee CF-Connecting-IP si la conexión TCP viene realmente de Cloudflare (evita falsificar cabeceras). */
+function client_ip(): string {
+  $ra = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+  if ($ra !== '' && (!defined('TRUST_CLOUDFLARE') || TRUST_CLOUDFLARE) && is_cloudflare_ip($ra)) {
+    $cf = trim((string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+    if (filter_var($cf, FILTER_VALIDATE_IP)) return substr($cf, 0, 45);
+  }
+  $extra = defined('TRUSTED_PROXIES') && is_array(TRUSTED_PROXIES) ? TRUSTED_PROXIES : [];
+  if ($ra !== '' && $extra) {
+    foreach ($extra as $c) if (ip_in_cidr($ra, (string)$c)) {
+      $xff = trim(explode(',', (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))[0] ?? '');
+      if (filter_var($xff, FILTER_VALIDATE_IP)) return substr($xff, 0, 45);
+      break;
+    }
+  }
+  return filter_var($ra, FILTER_VALIDATE_IP) ? substr($ra, 0, 45) : '0.0.0.0';
+}
 
-/** Limita intentos (por ejemplo, inicios de sesión). Lanza 429 si se pasa. */
+/* ------------------------------------------------------------ límites de frecuencia (S3)
+ * - Seguridad de cuentas (prefijos in|, pw|, tf|, tfe|, tfb|, tfmail|, emc|, emcv|, rst|, acc|): persiste en MySQL (login_attempts) para sobrevivir reinicios.
+ * - Resto de acciones y ráfagas por IP (msg|, pub|, usrch|, catalog|, inip|, reg|, rec|, emcip|, order|, follow|…):
+ *   usa Redis (si REDIS_HOST está definido) -> APCu en RAM -> archivos ligeros en storage/rate (cero INSERT/COUNT en MySQL). */
+function rate_is_account_key(string $key): bool {
+  $p = explode('|', $key, 2)[0];
+  return in_array($p, ['in', 'pw', 'tf', 'tfe', 'tfb', 'tfmail', 'emc', 'emcv', 'rst', 'acc'], true);
+}
+function rate_redis(): ?object {
+  static $r = false;
+  if ($r !== false) return $r;
+  if (!defined('REDIS_HOST') || REDIS_HOST === '' || !class_exists('Redis')) return $r = null;
+  try {
+    $c = new Redis();
+    $port = defined('REDIS_PORT') ? (int)REDIS_PORT : 6379;
+    if (!$c->connect((string)REDIS_HOST, $port, 0.5)) return $r = null;
+    if (defined('REDIS_PASS') && REDIS_PASS !== '') $c->auth((string)REDIS_PASS);
+    return $r = $c;
+  } catch (Throwable) { return $r = null; }
+}
+function rate_apcu_ok(): bool {
+  return function_exists('apcu_enabled') && apcu_enabled();
+}
+function rate_fast_list(string $key, int $windowSec, ?int $addTs = null, bool $clear = false): int {
+  $h = hash('sha256', $key);
+  $now = time(); $cut = $now - $windowSec;
+  if ($rd = rate_redis()) {
+    $rk = 'eg:rl:' . $h;
+    try {
+      if ($clear) { $rd->del($rk); return 0; }
+      $rd->zRemRangeByScore($rk, '-inf', (string)$cut);
+      if ($addTs !== null) {
+        $rd->zAdd($rk, $addTs, $addTs . ':' . bin2hex(random_bytes(3)));
+        $rd->expire($rk, max(60, $windowSec + 10));
+      }
+      return (int)$rd->zCard($rk);
+    } catch (Throwable) { /* cae a APCu o archivo */ }
+  }
+  if (rate_apcu_ok()) {
+    $ak = 'eg_rl_' . $h;
+    if ($clear) { apcu_delete($ak); return 0; }
+    $arr = apcu_fetch($ak, $ok);
+    $list = ($ok && is_array($arr)) ? array_values(array_filter($arr, fn($t) => (int)$t > $cut)) : [];
+    if ($addTs !== null) $list[] = $addTs;
+    apcu_store($ak, $list, max(60, $windowSec + 10));
+    return count($list);
+  }
+  $dir = STORAGE . '/rate';
+  if (!is_dir($dir)) @mkdir($dir, 0750, true);
+  $f = $dir . '/' . substr($h, 0, 32) . '.rl';
+  if ($clear) { if (is_file($f)) @unlink($f); return 0; }
+  $fp = @fopen($f, 'c+');
+  if (!$fp) return 0;
+  $cnt = 0;
+  if (flock($fp, LOCK_EX)) {
+    $raw = stream_get_contents($fp);
+    $list = [];
+    if ($raw !== false && $raw !== '') {
+      foreach (explode("\n", trim($raw)) as $ln) {
+        $t = (int)$ln;
+        if ($t > $cut) $list[] = $t;
+      }
+    }
+    if ($addTs !== null) $list[] = $addTs;
+    $cnt = count($list);
+    if ($addTs !== null || ($raw !== false && $raw !== '' && $cnt !== substr_count(trim($raw), "\n") + 1)) {
+      ftruncate($fp, 0); rewind($fp);
+      if ($list) fwrite($fp, implode("\n", $list));
+    }
+    flock($fp, LOCK_UN);
+  }
+  fclose($fp);
+  if ($cnt === 0 && $addTs === null && is_file($f)) @unlink($f);
+  return $cnt;
+}
+
+/* ------------------------------------------------------------ señal ligera de eventos de chat para SSE (Fase C)
+ * Permite que el stream SSE (chat.stream) despierte al instante cuando llegan mensajes, reacciones o lecturas,
+ * haciendo CERO consultas SQL mientras la conversación está en silencio. Usa Redis -> APCu -> archivo en storage/sse. */
+function chat_bump(int ...$uids): void {
+  $stamp = sprintf('%.6f', microtime(true));
+  $rd = rate_redis();
+  $apcu = rate_apcu_ok();
+  $dir = STORAGE . '/sse';
+  foreach (array_unique($uids) as $uid) {
+    if ($uid <= 0) continue;
+    if ($rd) {
+      try { $rd->setEx('eg:cs:' . $uid, 3600, $stamp); continue; } catch (Throwable) {}
+    }
+    if ($apcu) {
+      apcu_store('eg_cs_' . $uid, $stamp, 3600);
+      continue;
+    }
+    if (!is_dir($dir)) @mkdir($dir, 0750, true);
+    @file_put_contents($dir . '/u' . $uid . '.sig', $stamp, LOCK_EX);
+  }
+}
+function chat_sig(int $uid): string {
+  if ($uid <= 0) return '0';
+  if ($rd = rate_redis()) {
+    try { $v = $rd->get('eg:cs:' . $uid); if (is_string($v) && $v !== '') return $v; } catch (Throwable) {}
+  }
+  if (rate_apcu_ok()) {
+    $v = apcu_fetch('eg_cs_' . $uid, $ok);
+    if ($ok && is_string($v) && $v !== '') return $v;
+  }
+  $f = STORAGE . '/sse/u' . $uid . '.sig';
+  return is_file($f) ? ((string)@file_get_contents($f) ?: '0') : '0';
+}
+
+/** Limita intentos. Usa MySQL solo para cuentas; el resto va en Redis/APCu/disco rápido. Lanza 429 si se pasa. */
 function rate_check(string $key, int $max, int $minutes): void {
-  if (random_int(1, 40) === 1) q('DELETE FROM login_attempts WHERE created_at < ?', [gmdate('Y-m-d H:i:s', time() - 86400)]);   // limpieza ocasional
+  $GLOBALS['CM_RL_WIN'][$key] = max(60, $minutes * 60);
+  if (!rate_is_account_key($key)) {
+    $n = rate_fast_list($key, $minutes * 60);
+    if ($n >= $max) jerr('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.', 429);
+    return;
+  }
+  if (random_int(1, 60) === 1) q('DELETE FROM login_attempts WHERE created_at < ?', [gmdate('Y-m-d H:i:s', time() - 86400)]);
   $n = (int)val('SELECT COUNT(*) FROM login_attempts WHERE k = ? AND created_at > ?', [$key, gmdate('Y-m-d H:i:s', time() - $minutes * 60)]);
   if ($n >= $max) jerr('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.', 429);
 }
-function rate_hit(string $key): void { q('INSERT INTO login_attempts (k) VALUES (?)', [$key]); }
-function rate_clear(string $key): void { q('DELETE FROM login_attempts WHERE k = ?', [$key]); }
+function rate_hit(string $key): void {
+  if (!rate_is_account_key($key)) {
+    rate_fast_list($key, (int)($GLOBALS['CM_RL_WIN'][$key] ?? 3600), time());
+    return;
+  }
+  q('INSERT INTO login_attempts (k) VALUES (?)', [$key]);
+}
+function rate_clear(string $key): void {
+  if (!rate_is_account_key($key)) { rate_fast_list($key, 60, null, true); return; }
+  q('DELETE FROM login_attempts WHERE k = ?', [$key]);
+}
 /** Cuenta una acción y la frena si se repite demasiado (mensajes, reportes, publicaciones: evita el abuso automatizado). */
-function rate_limit(string $key, int $max, int $minutes): void { rate_check($key, $max, $minutes); rate_hit($key); }
+function rate_limit(string $key, int $max, int $minutes): void {
+  if (!rate_is_account_key($key)) {
+    $win = $minutes * 60;
+    if (rate_fast_list($key, $win) >= $max) jerr('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.', 429);
+    rate_fast_list($key, $win, time());
+    return;
+  }
+  rate_check($key, $max, $minutes); rate_hit($key);
+}
 /** Antes de una acción delicada (cambiar correo, borrar la cuenta, crear administradores, 2FA) se confirma la contraseña de quien tiene la sesión. */
 function pass_confirm(array $u, string $pass): void {
   $key = 'pw|' . $u['id'];
@@ -536,16 +736,43 @@ function bucket(string $b): array {
     'chat'    => [STORAGE . '/chat',    false],
     'vf'      => [STORAGE . '/vf',      false],
     'ldoc'    => [STORAGE . '/ldoc',    false],   // documentos de revisión de anuncios (privados)
+    'bill'    => [STORAGE . '/bill',    false],   // comprobantes privados de pago de facturas (solo pagador, empresa y admin)
     default   => jerr('Bucket inválido', 500),
   };
 }
-/** Guarda una imagen (dataURL base64). Valida que SEA una imagen, la reduce y la re-codifica (elimina cualquier carga oculta). Devuelve la ruta relativa. */
+/** ¿El valor entrante es una foto o archivo recién subido (multipart '@up:f0' o dataURL base64)? */
+function is_new_upload(string $v): bool {
+  return str_starts_with($v, '@up:') || str_starts_with($v, 'data:');
+}
+/** Lee los bytes crudos de un archivo subido por multipart/form-data ('@up:f0'). */
+function read_multipart_bytes(string $token, int $maxBytes, string $tooBigMsg): string {
+  $k = substr($token, 4);
+  if (!preg_match('/^f\d{1,3}$/', $k) || empty($_FILES[$k]) || !is_array($_FILES[$k])) jerr('Falta un archivo adjunto en la solicitud');
+  $up = $_FILES[$k];
+  $err = (int)($up['error'] ?? UPLOAD_ERR_NO_FILE);
+  if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) jerr($tooBigMsg, 413);
+  if ($err !== UPLOAD_ERR_OK) jerr('No se pudo recibir el archivo subido');
+  $tmp = (string)($up['tmp_name'] ?? '');
+  if ($tmp === '' || (!is_uploaded_file($tmp) && !(PHP_SAPI === 'cli' && is_file($tmp)))) jerr('Archivo subido inválido');
+  $sz = @filesize($tmp);
+  if ($sz === false || $sz < 1) jerr('El archivo subido está vacío');
+  if ($sz > $maxBytes) jerr($tooBigMsg, 413);
+  $bin = @file_get_contents($tmp);
+  if ($bin === false || $bin === '') jerr('No se pudo leer el archivo subido');
+  return $bin;
+}
+/** Guarda una imagen (subida por multipart/form-data '@up:fN' o dataURL base64). Valida que SEA una imagen, la reduce y la re-codifica (elimina cualquier carga oculta). Devuelve la ruta relativa. */
 function save_image(string $dataUrl, string $bucket, string $folder = ''): string {
   ensure_dirs();
-  if (!preg_match('#^data:image/(jpeg|png|webp);base64,(.+)$#s', $dataUrl, $m)) jerr('La imagen no es válida (usa JPG, PNG o WEBP)');
-  $bin = base64_decode($m[2], true);
-  if ($bin === false || $bin === '') jerr('La imagen está dañada');
-  if (strlen($bin) > MAX_IMAGE_BYTES) jerr('La imagen es muy pesada (máx. ' . (int)(MAX_IMAGE_BYTES / 1048576) . ' MB)');
+  $maxMsg = 'La imagen es muy pesada (máx. ' . (int)(MAX_IMAGE_BYTES / 1048576) . ' MB)';
+  if (str_starts_with($dataUrl, '@up:')) {
+    $bin = read_multipart_bytes($dataUrl, (int)MAX_IMAGE_BYTES, $maxMsg);
+  } else {
+    if (!preg_match('#^data:image/(jpeg|png|webp);base64,(.+)$#s', $dataUrl, $m)) jerr('La imagen no es válida (usa JPG, PNG o WEBP)');
+    $bin = base64_decode($m[2], true);
+    if ($bin === false || $bin === '') jerr('La imagen está dañada');
+    if (strlen($bin) > MAX_IMAGE_BYTES) jerr($maxMsg);
+  }
   $info = @getimagesizefromstring($bin);
   if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) jerr('El archivo no es una imagen');
   [$w, $h] = $info;
@@ -576,7 +803,7 @@ function save_image(string $dataUrl, string $bucket, string $folder = ''): strin
     imageinterlace($bg, true);                                      // JPEG progresivo: carga "de borroso a nítido" en conexiones lentas
     // El navegador ya comprimió la foto una vez; aquí solo se re-codifica (para quitar cargas ocultas), así que va con calidad alta
     // para no comprimir dos veces con pérdida. Documentos y perfil, aún más.
-    $q = match ($bucket) { 'avatar', 'vf', 'ldoc' => 94, default => 92 };
+    $q = match ($bucket) { 'avatar', 'vf', 'ldoc', 'bill' => 94, default => 92 };
     ob_start(); imagejpeg($bg, null, $q); $out = (string)ob_get_clean();
     imagedestroy($im); imagedestroy($bg); $ext = 'jpg';
     if ($out === '') jerr('No se pudo procesar la imagen', 500);
@@ -597,6 +824,13 @@ function rm_file(string $bucket, ?string $rel): void {
   [$base] = bucket($bucket);
   $f = $base . '/' . $rel;
   if (is_file($f)) @unlink($f);
+  if ($bucket === 'listing') {   // R6: borra también su miniatura en uploads/mini y en el legado storage/mini
+    $mSub = preg_replace('/\.(?:jpe?g|png|webp)$/i', '.jpg', $rel) ?? ($rel . '.jpg');
+    $mf = UPLOADS . '/mini/' . $mSub;
+    if (is_file($mf)) @unlink($mf);
+    $lf = STORAGE . '/mini/' . sha1($rel) . '.jpg';
+    if (is_file($lf)) @unlink($lf);
+  }
 }
 function rm_files(string $bucket, array $rels): void { foreach ($rels as $r) rm_file($bucket, is_string($r) ? $r : null); }
 function img_url(string $bucket, ?string $rel): string {
@@ -618,12 +852,8 @@ const LISTING_DOCS = [
   'sol' => ['ct' => [3, true, 'el certificado de tradición y libertad']],
 ];
 function listing_docs_cfg(string $cat): array { return LISTING_DOCS[$cat] ?? []; }
-/** ¿Ya se aplicó la migración 022 (columna listings.docs)? */
-function docs_col(): bool {
-  static $ok = null;
-  if ($ok === null) { try { $ok = (int)val("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'docs'") > 0; } catch (Throwable $e) { $ok = false; } }
-  return $ok;
-}
+/** Migración 025: listings.docs e items se aplican con php bin/migrar.php al desplegar (sin consultar information_schema en cada petición). */
+function docs_col(): bool { return true; }
 function docs_of(array $r): array {
   $a = json_decode((string)($r['docs'] ?? ''), true); $o = [];
   if (is_array($a)) foreach ($a as $k => $l) if (is_string($k) && is_array($l)) $o[$k] = array_values(array_filter($l, 'is_string'));
@@ -635,17 +865,7 @@ function doc_rel(string $v): string {
   return $v;
 }
 function docs_flat(array $d): array { return array_merge([], ...array_values($d)); }
-/** ¿Existe la columna listings.items (migración 023, categoría Variedad)? Si falta, se crea sola. */
-function items_col(): bool {
-  static $ok = null;
-  if ($ok === null) {
-    try {
-      $ok = (int)val("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'listings' AND COLUMN_NAME = 'items'") > 0;
-      if (!$ok) { db()->exec('ALTER TABLE listings ADD COLUMN items TEXT NULL AFTER photos'); $ok = true; }
-    } catch (Throwable $e) { error_log('[easifygo] items_col: ' . $e->getMessage()); $ok = false; }
-  }
-  return $ok;
-}
+function items_col(): bool { return true; }
 /** Variedad: lista [{p, d}] (precio y descripción de cada foto), en el mismo orden que las fotos. */
 function items_of(array $r): array {
   $a = json_decode((string)($r['items'] ?? ''), true); $o = [];
@@ -702,6 +922,12 @@ function divipola_find(string $v, string $dep = ''): ?array {
 }
 
 /* ------------------------------------------------------------ mapeo a la forma que usa app.js */
+/** Columnas públicas de users (R5): evita leer pass_hash, google_sub, totp_secret, totp_codes, email, nit ni contact al listar perfiles/vendedores. */
+const USER_PUBLIC_COLS = 'id, name, uname, bio, avatar, cover, mun, mun_code, barrio, role, blocked, acc_type, vf, show_tel, tel, created_at';
+/** Columnas necesarias para mapear anuncios (R5): excluye docs privados en listados públicos y columnas administrativas no usadas por tarjetas. */
+const LISTING_PUBLIC_COLS = 'l.id, l.user_id, l.category_id, l.pub_sec, l.title, l.price, l.promo_price, l.promo_until, l.event_at, l.event_type, l.barrio, l.mun, l.mun_code, l.description, l.photos, l.items, l.status, l.paused, l.sold, l.view_count, l.chat_count, l.fav_count, l.created_at';
+const LISTING_DETAIL_COLS = LISTING_PUBLIC_COLS . ', l.docs';
+
 function m_user(array $u, bool $private = false): array {
   return [
     'id' => (int)$u['id'], 'name' => $u['name'], 'uname' => $u['uname'] ?? '', 'bio' => $u['bio'] ?? '',
@@ -770,12 +996,12 @@ function m_listing(array $r, array $sellers = [], array $stats = []): array {
     'rating' => $st ? ['n' => (int)$st['n'], 'a' => (float)$st['a']] : ['n' => 0, 'a' => 0],
   ];
 }
-/** Agrega vendedor y promedio a una lista de anuncios con 2 consultas (no una por anuncio). */
+/** Agrega vendedor y promedio a una lista de anuncios con 2 consultas proyectando solo columnas públicas (R5). */
 function m_listings(array $rs): array {
   $ids = array_values(array_unique(array_map(fn($r) => (int)$r['user_id'], $rs)));
   if (!$ids) return [];
   $in = in_list($ids);
-  $sellers = []; foreach (rows("SELECT * FROM users WHERE id IN ($in)", $ids) as $u) $sellers[(int)$u['id']] = m_user($u);
+  $sellers = []; foreach (rows('SELECT ' . USER_PUBLIC_COLS . " FROM users WHERE id IN ($in)", $ids) as $u) $sellers[(int)$u['id']] = m_user($u);
   $stats = [];   foreach (rows("SELECT to_user, COUNT(*) n, AVG(stars) a FROM ratings WHERE to_user IN ($in) GROUP BY to_user", $ids) as $x) $stats[(int)$x['to_user']] = $x;
   return array_map(fn($r) => m_listing($r, $sellers, $stats), $rs);
 }

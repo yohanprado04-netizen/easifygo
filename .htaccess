@@ -6,7 +6,7 @@ ServerSignature Off
 # ---------------------------------------------------------------------------
 # Código interno, respaldos y archivos ocultos: nunca se abren desde el navegador
 # ---------------------------------------------------------------------------
-<FilesMatch "^(config|config\.example|lib|seo|handlers_1|handlers_2|handlers_3|handlers_4|handlers_5|push)\.php$">
+<FilesMatch "^(config|config\.example|lib|seo|handlers_[0-9]+|push)\.php$">
   Require all denied
 </FilesMatch>
 <FilesMatch "\.(sql|md|log|env|ini|bak|old|orig|swp|dist|lock|sh|py|yml|yaml|zip|tar|gz|tgz|rar|7z|pem|key)$">
@@ -31,9 +31,8 @@ ServerSignature Off
   Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), bluetooth=(), browsing-topics=()"
   Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
   # Política de contenido: la página solo carga programas, estilos, fuentes y conexiones de este mismo sitio
-  # (más el botón de Google, si se activa). Aunque alguien lograra colar código, no podría traer programas de fuera
-  # ni enviar datos a otro servidor. 'unsafe-inline' se mantiene porque la app usa manejadores en línea.
-  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+  # (más el botón de Google y Leaflet, si se activan). Sin 'unsafe-inline' ni 'unsafe-eval' en script-src: ningún script ni onclick inyectado puede ejecutarse.
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://accounts.google.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://accounts.google.com; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
   # Con HTTPS activo, el navegador recuerda durante un año que este sitio solo se abre cifrado
   Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
   Header always unset X-Powered-By
@@ -49,6 +48,8 @@ ServerSignature Off
   SetEnvIf Request_URI "^(.*/)[^/]*$" CM_BASE=$1
   SetEnvIf Request_URI "^(.*/)(?:storage|bin|migrations|uploads|docs|fonts|anuncio|categoria|colombia|promociones)(?:/|$)" CM_BASE=$1
   SetEnvIf Request_URI "^(.*/)\.[^/]*(?:/|$)" CM_BASE=$1
+  # El canal SSE (api.php?a=chat.stream) nunca se comprime en búfer para que los mensajes salgan al instante
+  SetEnvIf Query_String "(?:^|&)a=chat\.stream(?:&|$)" no-gzip=1
 </IfModule>
 # Errores que responde Apache sin pasar por PHP (acceso negado, servidor caído): página completa escrita aquí mismo,
 # para que se vea bien aunque PHP no esté funcionando. Cada línea es una página; no las partas.
@@ -80,13 +81,18 @@ ServerSignature Off
   # 3) Sitemap XML dinámico (incluye anuncios activos, imágenes, categorías y ciudades de Colombia)
   RewriteRule ^sitemap\.xml$ sitemap.php [L,QSA]
 
-  # 4) Rutas limpias SEO para anuncios, categorías, ciudades y promociones
+  # 4) Miniaturas estáticas (R6): si uploads/mini/<ruta>.jpg ya existe, Apache/CDN la sirve sin tocar PHP;
+  #    solo la primera vez que falta en disco la genera thumb.php y la deja guardada para siempre.
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^uploads/mini/((?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+\.(?:jpe?g|png|webp))$ thumb.php?f=$1 [L,QSA]
+
+  # 5) Rutas limpias SEO para anuncios, categorías, ciudades y promociones
   RewriteRule ^anuncio/([0-9]+)(?:-[A-Za-z0-9\-]+)?/?$ index.php?anuncio=$1 [L,QSA]
   RewriteRule ^categoria/([A-Za-z0-9_\-]+)/?$ index.php?cat=$1 [L,QSA]
   RewriteRule ^colombia/([0-9]{5})(?:-[A-Za-z0-9\-]+)?/?$ index.php?mun=$1 [L,QSA]
   RewriteRule ^promociones/?$ index.php?sec=promo [L,QSA]
 
-  # 5) Lo que no existe (ni archivo ni carpeta) muestra la página 404 propia, también si termina en .php
+  # 6) Lo que no existe (ni archivo ni carpeta) muestra la página 404 propia, también si termina en .php
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule ^ error.php [L,E=CM_ERR:404]
@@ -118,6 +124,13 @@ ServerSignature Off
   ExpiresByType text/javascript "access plus 1 year"
 </IfModule>
 
+# Programas, estilos y fuentes: un año (cada publicación cambia ?v=, así que nunca quedan viejos)
+<FilesMatch "\.(js|css|woff2)$">
+  <IfModule mod_headers.c>
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </IfModule>
+</FilesMatch>
+
 # El service worker y el manifiesto no deben quedarse viejos en caché
 <FilesMatch "^(sw\.js|manifest\.webmanifest)$">
   <IfModule mod_headers.c>
@@ -125,10 +138,10 @@ ServerSignature Off
   </IfModule>
 </FilesMatch>
 
-# Subida de fotos: 4 fotos en base64 pesan más de 8 MB (valores por defecto de PHP)
+# Subida de fotos: tope de petición de 10 MB validado en api.php (se deja 12M de margen en PHP para devolver JSON 413 limpio)
 <IfModule mod_php.c>
-  php_value post_max_size 48M
-  php_value upload_max_filesize 48M
-  php_value memory_limit 256M
+  php_value post_max_size 12M
+  php_value upload_max_filesize 12M
+  php_value memory_limit 128M
   php_flag expose_php off
 </IfModule>

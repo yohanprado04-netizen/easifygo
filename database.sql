@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS listings (
   KEY l_user_idx (user_id, created_at),
   KEY l_cat_idx (category_id),
   KEY l_mun_idx (mun),
+  FULLTEXT KEY l_ft_search_idx (title, description, barrio, mun),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (category_id) REFERENCES categories(id) ON UPDATE CASCADE,
   FOREIGN KEY (mun) REFERENCES municipalities(name) ON UPDATE CASCADE,

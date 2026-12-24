@@ -45,12 +45,9 @@
     CUR = JSON.parse(b.dataset.ph); lb(0);
   }, true);
 
-  const emp0 = window.actEmp, val0 = window.actVal;
-  window.actEmp = function (p) {
-    const h = emp0.apply(this, arguments);
-    return p !== 'a' ? h : h.replace(/(<div id="a_emp"[^>]*>)/, '$1<fieldset class="dlmodo"><legend>¿Cómo entregas tus pedidos?</legend><label><input type="radio" name="a_rep" value="1" checked> Necesito repartidor</label><label><input type="radio" name="a_rep" value="0"> Sin repartidor</label></fieldset>');
-  };
-  window.actVal = function (p) { const r = val0.apply(this, arguments); if (r && p === 'a') r.sinRep = !!document.querySelector('[name="a_rep"][value="0"]:checked'); return r; };
+  // E3: la pregunta de catálogo y repartidor/entrega vive ahora en fase0.js solo si la empresa activa «Catálogo de productos».
+  const val0 = window.actVal;
+  window.actVal = function (p) { const r = val0.apply(this, arguments); if (r && p === 'a' && r.biz) r.sinRep = r.biz.deliveryMode !== 'courier'; return r; };
 
   // Registro: «Empresa o negocio» y «Repartidor» con sus datos.
   ACT.empresa[0] = 'Empresa o negocio';
@@ -60,7 +57,7 @@
     const h = pick0.apply(this, arguments);
     if (p !== 'a') return h;
     const on = S.rt === 'repartidor', base = on ? h.replace(/data-v="\w+"/, 'data-v="repartidor"').replace(/aria-checked="true" class="on"/, 'aria-checked="false" class=""') : h;
-    return base.replace(/<\/div>$/, `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-k="repartidor" onclick="actSet('a','repartidor')">${ic('case', 20)}<span><b>Repartidor</b><small>Lleva pedidos de los negocios y gana por cada domicilio.</small></span></button></div>`);
+    return base.replace(/<\/div>$/, `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-k="repartidor" data-onclick="actSet('a','repartidor')">${ic('case', 20)}<span><b>Repartidor</b><small>Lleva pedidos de los negocios y gana por cada domicilio.</small></span></button></div>`);
   };
   window.actSet = function (p, k) { set0.apply(this, arguments); const r = p === 'a' && document.querySelector('#a_repdatos'); if (r) r.hidden = k !== 'repartidor'; };
   window.actEmp = function (p) {
@@ -98,14 +95,22 @@
     return r;
   };
 
+  // Etiqueta de ciudad de origen del negocio (esquina superior derecha) y estado de inventario del producto.
+  const townBadge = (t, cls = '') => t ? `<span class="dltown${cls ? ' ' + cls : ''}" title="Negocio creado en ${e(t)}">${ic('pin', 12)}<span>${e(t)}</span></span>` : '';
+  const stockInfo = p => p.available === false ? '<small class="dltag agot">No disponible</small>'
+    : p.bajo ? '<small class="dltag bajo">Bajo pedido</small>'
+    : p.stock === 0 ? '<small class="dltag agot">Agotado</small>'
+    : p.stock != null ? `<small class="dlstk">Disponibles: ${p.stock}</small>` : '';
+  const itemQ = p => e([p.title, p.desc, p.section, p.bajo ? 'bajo pedido' : ''].filter(Boolean).join(' '));
+
   // Negocio sin repartidor: productos de dos en dos, detalle al tocar, pedido en efectivo.
   function directo(m, elegido) {
     const clave = m.listing ? 'v' + m.listing : m.biz; const qty = carritos[clave] || (carritos[clave] = {}); let barrio = '', pedido = false;
-    const tope = p => Math.min(20, p.stock ?? 20);
+    const tope = p => p.bajo ? 20 : Math.min(20, p.stock ?? 20);
     const detalle = p => {
       let n = qty[p.id] || 1;
       const fotos = (p.photos || []).map(u => `<button type="button" class="dlph" data-ph="${e(JSON.stringify(p.photos))}" aria-label="Ver fotos"><img src="${e(u)}" alt=""></button>`).join('');
-      show(e(p.title), `<div class="dlfila">${fotos}</div>${p.before ? `<s>${$(p.before)}</s>` : ''}<h3 class="dlh">${$(p.price)}${p.off ? ` · -${p.off}%` : ''}</h3>${p.bajo ? '<p><b>Bajo pedido:</b> se prepara cuando lo pides.</p>' : ''}${p.desc ? `<p>${e(p.desc)}</p>` : ''}`
+      show(e(p.title), `<div class="dlfila">${fotos}</div>${p.before ? `<s>${$(p.before)}</s>` : ''}<h3 class="dlh">${$(p.price)}${p.off ? ` · -${p.off}%` : ''}</h3>${p.bajo ? '<p><span class="dltag bajo">Bajo pedido</span> Se prepara cuando lo pides.</p>' : p.stock != null && p.stock > 0 ? `<p class="dlstk">Disponibles: <b>${p.stock}</b></p>` : ''}${p.desc ? `<p>${e(p.desc)}</p>` : ''}`
         + (tope(p) ? `<div class="dlqty"><button type="button" data-n="-1" aria-label="Menos">−</button><input value="${n}" readonly aria-label="Cantidad"><button type="button" data-n="1" aria-label="Más">+</button></div><button type="button" class="btn dlok dlmas" data-add>Agregar al pedido</button>` : '<p class="dlaviso">Agotado</p>') + '<button data-back></button>');
       box.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { n = Math.min(tope(p), Math.max(1, n + +b.dataset.n)); box.querySelector('.dlqty input').value = n; });
       box.querySelector('[data-add]')?.addEventListener('click', () => { qty[p.id] = n; lista(); });
@@ -120,8 +125,8 @@
         + '<button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>' + inp('barrio', 'Tu barrio', barrio)
         + '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" checked> Efectivo</label></fieldset>' + err
         + `<div class="dlbar"><div data-sum><b>Total</b><b>${$(total)}</b></div><button class="btn dlok" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button></div>`);
-      else show(e(m.name), cerrado + busca(m.items.length)
-        + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b>${p.before ? `<s>${$(p.before)}</s>` : ''}<strong>${$(p.price)}${p.off ? ` · -${p.off}%` : ''}</strong>${p.bajo ? '<small><b>Bajo pedido</b></small>' : ''}${p.stock === 0 ? '<small>Agotado</small>' : qty[p.id] ? `<small>${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
+      else show(e(m.name), (m.town ? `<div class="dlsubhead">${townBadge(m.town, 'inline')}</div>` : '') + cerrado + busca(m.items)
+        + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-citem data-sec="${e(p.section || '')}" data-q="${itemQ(p)}" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b>${p.before ? `<s>${$(p.before)}</s>` : ''}<strong>${$(p.price)}${p.off ? ` · -${p.off}%` : ''}</strong>${stockInfo(p)}${qty[p.id] ? `<small class="dlinbag">${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
         + (sel.length ? `<div class="dlbar"><button type="button" class="btn dlok" data-ver>Ver pedido (${sel.reduce((t, p) => t + qty[p.id], 0)}) · ${$(total)}</button></div>` : ''));
       const ir = x => { pedido = x; lista(); box.scrollTop = 0; };
       box.querySelector('[data-ver]')?.addEventListener('click', () => ir(true));
@@ -129,7 +134,7 @@
       if (pedido) box.querySelector('[data-atras]').onclick = () => ir(false);
       else if (m.listing) box.querySelector('[data-atras]').onclick = () => box.close();
       box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => detalle(m.items.find(p => String(p.id) === b.dataset.it)));
-      box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { delete qty[b.dataset.q]; lista(); });
+      box.querySelectorAll('[data-q]:not([data-citem])').forEach(b => b.onclick = () => { delete qty[b.dataset.q]; lista(); });
       box.oninput = ev => { if (ev.target.id === 'dl_barrio') barrio = ev.target.value; };
       box.querySelector('[data-go]')?.addEventListener('click', safe(async () => {
         const btn = box.querySelector('[data-go]'); btn.disabled = true;
@@ -149,26 +154,61 @@
     cart(m);
   });
 
-  // Buscador de los catálogos: filtra por nombre, descripción o sección, sin importar tildes.
-  const busca = n => n ? '<input type="search" class="in dlbusca" data-busca placeholder="Buscar en el catálogo" aria-label="Buscar en el catálogo"><p data-nada hidden>No encontramos productos con esa búsqueda.</p>' : '';
-  const llano = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  // Buscador de los catálogos: filtra por nombre, descripción o sección (y píldoras de sección cuando hay muchas), sin importar tildes.
+  const llano = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function busca(listOrN) {
+    const arr = Array.isArray(listOrN) ? listOrN : null;
+    const n = arr ? arr.length : +listOrN || 0;
+    if (!n) return '';
+    const secs = arr ? [...new Set(arr.map(p => (p.section || '').trim()).filter(Boolean))] : [];
+    return `<div class="dlbwrap" data-bwrap><label class="sq dlbusca-box">${ic('search', 18)}<input type="search" class="dlbusca" data-busca placeholder="Buscar producto o sección en el catálogo…" aria-label="Buscar en el catálogo" autocomplete="off"><small class="dlbcnt" data-bcnt>${n}</small></label>`
+      + (secs.length > 1 ? `<div class="dlsecs" data-bsecs><button type="button" class="on" data-bsec="">Todos (${n})</button>${secs.map(s => `<button type="button" data-bsec="${e(s)}">${e(s)}</button>`).join('')}</div>` : '')
+      + '</div><p class="dlnada" data-nada hidden>No encontramos productos con esa búsqueda.</p>';
+  }
+  function filtrarCatalogo(root) {
+    if (!root) return;
+    const inpEl = root.querySelector('[data-busca]');
+    const q = llano(inpEl ? inpEl.value.trim() : '');
+    const words = q ? q.split(/\s+/).filter(Boolean) : [];
+    const secBtn = root.querySelector('[data-bsec].on');
+    const sec = secBtn ? (secBtn.dataset.bsec || '') : '';
+    const items = [...root.querySelectorAll('[data-citem]')];
+    let vis = 0;
+    items.forEach(x => {
+      const hay = llano((x.dataset.q || x.textContent) + ' ' + (x.dataset.sec || ''));
+      const okSec = !sec || (x.dataset.sec || '') === sec;
+      const okQ = !words.length || words.every(w => hay.includes(w));
+      x.hidden = !(okSec && okQ);
+      if (!x.hidden) vis++;
+    });
+    root.querySelectorAll('h3[data-sec]').forEach(h => { h.hidden = !items.some(x => !x.hidden && x.dataset.sec === h.dataset.sec); });
+    const nada = root.querySelector('[data-nada]'); if (nada) nada.hidden = items.length === 0 || vis > 0;
+    const cnt = root.querySelector('[data-bcnt]'); if (cnt) cnt.textContent = (words.length || sec) ? `${vis} de ${items.length}` : String(items.length);
+  }
   document.addEventListener('input', ev => {
     if (!ev.target.matches('[data-busca]')) return;
-    const root = ev.target.closest('[data-catp], dialog'), q = llano(ev.target.value.trim());
-    const items = [...root.querySelectorAll('.dlprod, .dlitem, :scope > .box')];
-    items.forEach(x => { x.hidden = !llano(x.textContent + ' ' + (x.dataset.sec || '')).includes(q); });
-    root.querySelectorAll('h3[data-sec]').forEach(h => { h.hidden = !items.some(x => !x.hidden && x.dataset.sec === h.dataset.sec); });
-    root.querySelector('[data-nada]').hidden = items.some(x => !x.hidden);
+    filtrarCatalogo(ev.target.closest('[data-catp], dialog'));
+  });
+  document.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-bsec]'); if (!b) return;
+    const root = b.closest('[data-catp], dialog'); if (!root) return;
+    root.querySelectorAll('[data-bsec]').forEach(x => x.classList.toggle('on', x === b));
+    filtrarCatalogo(root);
   });
 
   const carritos = {};   // lo que la persona va agregando en cada negocio
   function cart(m, elegido) {
     if (m.direct) return directo(m, elegido);
     let pos = {};
-    const card = p => `<article class="dlprod" data-sec="${e(p.section || 'Productos')}">${ph(p) || '<div class="dlph dlnoph">Sin foto</div>'}<div class="dlinfo"><b>${e(p.title)}</b>${p.desc ? `<small>${e(p.desc)}</small>` : ''}<div class="dlbuy"><strong>${$(p.price)}</strong><div class="dlqty"><button type="button" data-step="-1" aria-label="Quitar ${e(p.title)}">−</button><input data-p="${p.id}" data-price="${p.price}" value="0" readonly aria-label="Cantidad de ${e(p.title)}"><button type="button" data-step="1" aria-label="Agregar ${e(p.title)}">+</button></div></div></div></article>`;
+    const tope = p => p.bajo ? 20 : Math.min(20, p.stock ?? 20);
+    const card = p => {
+      const sec = p.section || 'Productos', mx = tope(p);
+      return `<article class="dlprod" data-citem data-sec="${e(sec)}" data-q="${itemQ(p)}">${ph(p) || '<div class="dlph dlnoph">Sin foto</div>'}<div class="dlinfo"><b>${e(p.title)}</b>${p.desc ? `<small>${e(p.desc)}</small>` : ''}${stockInfo(p)}<div class="dlbuy"><strong>${$(p.price)}</strong>${mx > 0 ? `<div class="dlqty"><button type="button" data-step="-1" aria-label="Quitar ${e(p.title)}">−</button><input data-p="${p.id}" data-price="${p.price}" data-max="${mx}" value="0" readonly aria-label="Cantidad de ${e(p.title)}"><button type="button" data-step="1" aria-label="Agregar ${e(p.title)}">+</button></div>` : ''}</div></div></article>`;
+    };
     const secs = [...new Set(m.items.map(p => p.section || 'Productos'))];
-    show(e(m.name), (m.open ? '' : `<p class="dlaviso">Cerrado ahora. Atiende de ${e(m.from)} a ${e(m.to)}.</p>`)
-      + busca(m.items.length) + secs.map(x => `<h3 class="dlh" data-sec="${e(x)}">${e(x)}</h3>` + m.items.filter(p => (p.section || 'Productos') === x).map(card).join('')).join('')
+    show(e(m.name), (m.town ? `<div class="dlsubhead">${townBadge(m.town, 'inline')}</div>` : '')
+      + (m.open ? '' : `<p class="dlaviso">Cerrado ahora. Atiende de ${e(m.from)} a ${e(m.to)}.</p>`)
+      + busca(m.items) + secs.map(x => `<h3 class="dlh" data-sec="${e(x)}">${e(x)}</h3>` + m.items.filter(p => (p.section || 'Productos') === x).map(card).join('')).join('')
       + '<div class="dlentrega"><button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>'
       + '<h3 class="dlh">¿Dónde te lo entregamos?</h3>'
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}<option value="" data-otro data-fee="0">Mi barrio no está en la lista</option></select></label><div data-otrobox hidden>${inp('otro', 'Escribe tu barrio')}<p class="dlhint">El negocio te envía el precio del domicilio y tú confirmas.</p></div>`
@@ -179,7 +219,7 @@
     const qs = () => [...box.querySelectorAll('[data-p]')];
     const guardado = carritos[m.biz] || {};
     if (elegido && !guardado[elegido]) guardado[elegido] = 1;
-    qs().forEach(i => { i.value = guardado[i.dataset.p] || 0; });
+    qs().forEach(i => { i.value = Math.min(+i.dataset.max || 20, guardado[i.dataset.p] || 0); });
     const esOtro = () => box.querySelector('#dl_barrio').selectedOptions[0].hasAttribute('data-otro');
     const sum = () => {
       const otro = esOtro(); box.querySelector('[data-otrobox]').hidden = !otro;
@@ -195,7 +235,12 @@
     let map, pin;
     const paso = p => {
       box.dataset.paso = p;
-      const q = box.querySelector('[data-busca]'); if (q) { q.value = ''; box.querySelectorAll('.dlprod, h3[data-sec]').forEach(x => { x.hidden = false; }); box.querySelector('[data-nada]').hidden = true; }
+      const q = box.querySelector('[data-busca]');
+      if (q) {
+        q.value = '';
+        box.querySelectorAll('[data-bsec]').forEach((x, idx) => x.classList.toggle('on', idx === 0));
+        filtrarCatalogo(box);
+      }
       box.scrollTop = 0;
       if (p === 'pedido' && map) setTimeout(() => map.invalidateSize(), 50);
     };
@@ -207,7 +252,7 @@
       qs().forEach((i, k) => { i.value = antes[k]; }); sum(); paso('pedido');
     };
     paso(elegido ? 'pedido' : 'elegir');
-    box.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = b.parentNode.querySelector('input'); i.value = Math.min(20, Math.max(0, +i.value + +b.dataset.step)); sum(); if (box.dataset.paso === 'pedido' && !qs().some(x => +x.value)) { antes = null; paso('elegir'); } });
+    box.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { const i = b.parentNode.querySelector('input'), mx = +i.dataset.max || 20; i.value = Math.min(mx, Math.max(0, +i.value + +b.dataset.step)); sum(); if (box.dataset.paso === 'pedido' && !qs().some(x => +x.value)) { antes = null; paso('elegir'); } });
     const put = (lat, lng) => { pos = { lat, lng }; if (!map) return; if (!pin) { pin = L2.marker([lat, lng], { draggable: true }).addTo(map); pin.on('dragend', () => { pos = pin.getLatLng(); }); } pin.setLatLng([lat, lng]); };
     const el = box.querySelector('[data-map]');
     leaflet().then(() => {
@@ -228,24 +273,72 @@
 
   const NEXT = { creado: ['aceptado', 'rechazado'], aceptado: ['preparando', 'listo', 'cancelado'], preparando: ['listo', 'cancelado'] };
   const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar', entregado: 'Marcar entregado' };
+
+  // E4: lectura de los módulos activos de la cuenta empresarial (desde F0.flags.me).
+  function myMods() {
+    const m = window.F0 && F0.flags && F0.flags.me;
+    return {
+      kind: (m && m.kind) || 'empresa',
+      hasCatalog: !m || m.hasCatalog !== false,
+      hasBilling: !!(m && m.hasBilling),
+      hasQuotes: !!(m && m.hasQuotes),
+      deliveryMode: (m && m.deliveryMode) || 'courier'
+    };
+  }
+  const myBizLabel = () => myMods().kind === 'negocio' ? 'Mi negocio' : 'Mi empresa';
+
+  // Abre el chat con una empresa dejando lista una plantilla clara (para cotizaciones, citas o soporte de facturas).
+  async function egChatDraft(uid, text) {
+    if (!S.me) return needAcc('chat');
+    if (!accOk()) return accStop();
+    if (S.me.ob && !document.querySelector('#ob')) return obCheck(1);
+    if (bx(String(uid))) return toast('No puedes escribir a esta cuenta');
+    const u = U.find(x => String(x.id) === String(uid));
+    await busy(async () => {
+      const t = await thOpen(String(uid), u ? u.name : 'Empresa', null);
+      if (S.th !== t.id) chResetCtx();
+      S.th = t.id; S.tab = 'chat'; ov(1); render();
+      const ci = document.querySelector('#ci');
+      if (ci && text && !ci.value.trim()) { ci.value = text; chatBtn(); ci.focus(); }
+    });
+  }
+  window.egOpenCatalog = () => run(async () => {
+    if (!S.me) return needAcc();
+    await catalog();
+  });
+
   async function orders() {
+    if (role === 'biz' && window.F0 && (!F0.flags || !F0.flags.me)) { try { await F0.load(); } catch (_) {} }
+    const mods = myMods(), hasCat = role !== 'biz' || mods.hasCatalog;
     let list = await DB.call('dl.list'); const crudo = list; box && (box.oninput = null);
     if (role === 'biz') list = list.filter(o => o.mine || o.status !== 'entregado');   // los entregados están en Historial
     const nav = (attr, icon, text) => `<button type="button" class="dlact" ${attr}>${ic(icon, 22)}<span>${text}</span></button>`;
-    show(role === 'biz' ? 'Mi negocio' : 'Mis pedidos', '<div class="dlnav">'
-      + (role === 'biz' ? nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-hist', 'case', 'Historial') : '')
-      + (role === 'admin' ? nav('data-cfg', 'case', 'Barrios y tarifas') + nav('data-rep', 'case', 'Repartidores') : '')
-      + (role === 'client' ? nav('data-shops', 'case', 'Negocios') + nav('data-rep', 'case', 'Soy repartidor') : '')
-      + (role === 'client' ? '' : nav('data-acc', 'case', 'Cuentas'))
-      + `</div><div class="dlsec"><h3>Pedidos (${list.length})</h3><button type="button" class="btn b4" data-r>Actualizar</button></div>` + err + (list.map(o => {
+    let navHtml = '';
+    if (role === 'biz') {
+      if (hasCat) navHtml += nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-hist', 'clock', 'Historial') + nav('data-acc', 'bag', 'Cuentas');
+      if (mods.hasBilling) navHtml += nav('data-bills', 'tag', 'Facturas' + (pendFacturas ? ` (${pendFacturas})` : '')) + nav('data-bcfg', 'shield', 'Configurar facturas');
+      else navHtml += nav('data-bills', 'tag', 'Mis facturas');
+      navHtml += nav('data-pub-go', 'plus', 'Publicar') + nav('data-chat-go', 'chat', 'Mensajes') + nav('data-mods-go', 'building', 'Herramientas');
+    } else if (role === 'admin') {
+      navHtml += nav('data-cfg', 'case', 'Barrios y tarifas') + nav('data-rep', 'case', 'Repartidores') + nav('data-acc', 'case', 'Cuentas');
+    } else {
+      navHtml += nav('data-shops', 'case', 'Negocios') + nav('data-bills', 'tag', 'Mis facturas' + (pendFacturas ? ` (${pendFacturas})` : '')) + nav('data-rep', 'case', 'Soy repartidor');
+    }
+    const modBanner = role === 'biz' && !hasCat ? `<div class="box dlmod-box">
+      <div class="dlmod-pills">${mods.hasBilling ? '<span class="dlmpill bil">Pago de facturas / planes</span>' : ''}${mods.hasQuotes ? '<span class="dlmpill quo">Servicios y cotizaciones</span>' : ''}</div>
+      <p style="margin:6px 0 0;font-size:13.5px;color:var(--mut)">Tu cuenta está configurada sin catálogo de productos.${mods.hasBilling ? ' Tus clientes pueden consultarte o reportar pagos de facturas y planes.' : ''}${mods.hasQuotes ? ' Recibes solicitudes de servicio y cotizaciones directo en Mensajes.' : ''} Puedes publicar planes, servicios, ofertas, vacantes o eventos, o activar el catálogo cuando quieras en <b>Herramientas</b>.</p>
+    </div>` : (role === 'biz' && (mods.hasBilling || mods.hasQuotes) ? `<div class="dlmod-pills" style="margin:0 0 10px"><span class="dlmpill cat">Catálogo activo</span>${mods.hasBilling ? '<span class="dlmpill bil">Pago de facturas / planes</span>' : ''}${mods.hasQuotes ? '<span class="dlmpill quo">Servicios y cotizaciones</span>' : ''}</div>` : '');
+    const showOrdersSec = hasCat || list.length > 0;
+    show(role === 'biz' ? myBizLabel() : 'Mis pedidos', '<div class="dlnav">' + navHtml + '</div>' + modBanner
+      + (showOrdersSec ? `<div class="dlsec"><h3>${role === 'biz' && !hasCat ? 'Mis compras (' + list.length + ')' : 'Pedidos (' + list.length + ')'}</h3><button type="button" class="btn b4" data-r>Actualizar</button></div>` : '') + err + (showOrdersSec ? (list.map(o => {
       const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : o.quote ? ['rechazado'] : o.direct && o.status === 'listo' ? ['entregado', 'cancelado'] : NEXT[o.status] || [];
       const estado = o.quote === 'pendiente' ? 'por cotizar' : o.quote === 'enviado' ? 'por confirmar' : o.status;
       const extra = o.quote === 'pendiente' ? (o.mine ? '<p>Esperando que el negocio envíe el precio del domicilio.</p>' : `<label>Precio del domicilio<input class="in" type="number" inputmode="numeric" min="0" data-fee-in="${o.id}"></label><button class="btn dlok" data-quote="${o.id}">Enviar precio</button>`)
         : o.quote === 'enviado' ? (o.mine ? `<button class="btn dlok" data-ok="${o.id}">Confirmar pedido por ${$(o.sub + o.fee)}</button>` : '<p>Esperando que el cliente confirme.</p>') : '';
       return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
-    }).join('') || '<p>Aún no hay pedidos.</p>'));
+    }).join('') || '<p>Aún no hay pedidos.</p>') : ''));
     box.dataset.v = 'orders'; box.dataset.sig = JSON.stringify(crudo); badge(crudo);
-    box.querySelector('[data-r]').onclick = safe(orders);
+    const btnR = box.querySelector('[data-r]'); if (btnR) btnR.onclick = safe(orders);
     box.querySelectorAll('[data-quote]').forEach(b => b.onclick = safe(async () => {
       const x = box.querySelector(`[data-fee-in="${b.dataset.quote}"]`).value.trim();
       if (!x) throw new Error('Escribe el precio del domicilio');
@@ -258,6 +351,14 @@
     box.querySelector('[data-cfg]')?.addEventListener('click', safe(() => config()));
     box.querySelector('[data-rep]')?.addEventListener('click', safe(courier));
     box.querySelector('[data-acc]')?.addEventListener('click', safe(accounts));
+    box.querySelector('[data-bills]')?.addEventListener('click', safe(billsView));
+    box.querySelector('[data-bcfg]')?.addEventListener('click', safe(billConfigView));
+    box.querySelector('[data-pub-go]')?.addEventListener('click', () => { box.close(); go('pub'); });
+    box.querySelector('[data-chat-go]')?.addEventListener('click', () => { box.close(); go('chat'); });
+    box.querySelector('[data-mods-go]')?.addEventListener('click', () => {
+      box.close(); go('profile');
+      setTimeout(() => document.querySelector('.f0mine-mods, [data-f0="mine"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+    });
     box.querySelectorAll('[data-s]').forEach(b => b.onclick = safe(async () => {
       let reason = '';
       if (/rechazado|cancelado/.test(b.dataset.s)) { reason = prompt('Motivo'); if (reason === null) return; }
@@ -372,7 +473,41 @@
   }
   let feed, feedAt = 0;
   let riders, ridersAt = 0;
-  let enNegocios = false, filtro = '';
+  let enNegocios = false, filtro = '', modFiltro = '';
+  const setEnNegocios = v => { enNegocios = !!v; window.__egEnNegocios = enNegocios; if (!enNegocios) { modFiltro = ''; window.__egFiltrarNegocios = null; } };
+  /** Busca negocios/empresas por nombre, usuario, giro, ciudad/departamento, módulos O por cualquier producto/sección/descripción de su catálogo (kw), aunque no se vea en la tarjeta. */
+  function shopMatch(b, rawQ, dep, mun, modF) {
+    if (dep && b.dc && b.dc !== dep) return false;
+    if (mun && b.mc && b.mc !== mun) return false;
+    if (modF === 'cat' && b.hasCatalog === false) return false;
+    if (modF === 'bil' && !b.hasBilling) return false;
+    if (modF === 'quo' && !b.hasQuotes) return false;
+    const q = llano(rawQ || '').trim();
+    if (!q) return true;
+    const hay = llano([b.name, b.uname, b.categoryName, b.town, b.dep, b.kw].filter(Boolean).join(' '));
+    return q.split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+  }
+  function shopModPills(b) {
+    const out = [];
+    if (b.hasCatalog !== false) out.push('<span class="dlmpill cat">Catálogo</span>');
+    if (b.hasBilling) out.push('<span class="dlmpill bil">Pago de facturas</span>');
+    if (b.hasQuotes) out.push('<span class="dlmpill quo">Servicios</span>');
+    return out.length ? `<div class="dlshop-mods">${out.join('')}</div>` : '';
+  }
+  function shopSubLine(b) {
+    if (b.hasCatalog !== false) {
+      return `${b.open ? '<span class="dlopen">● Abierto</span>' : 'Cerrado'}${b.count ? ` · ${b.count} ${b.count === 1 ? 'producto' : 'productos'}` : (b.categoryName ? ' · ' + e(b.categoryName) : '')}`;
+    }
+    const parts = [];
+    if (b.categoryName) parts.push(e(b.categoryName));
+    if (b.hasBilling) parts.push('Recaudo y planes');
+    else if (b.hasQuotes) parts.push('Cotizaciones y citas');
+    return `<span class="dlopen">● Disponible</span>${parts.length ? ' · ' + parts.join(' · ') : ''}`;
+  }
+  const shopCardHTML = b => `<article class="card dlshop" tabindex="0" role="button" data-biz="${b.id}">`
+    + `<div class="dlshop-media">${b.photo ? `<img src="${e(b.photo)}" alt="">` : `<div class="dlshop-ini">${e((b.name || '?').charAt(0))}</div>`}${townBadge(b.town)}</div>`
+    + `<div class="dlshop-body">${shopModPills(b)}<b>${e(b.name)}</b><small>${shopSubLine(b)}</small>${b.hasBilling && !(S.me && String(S.me.id) === String(b.id)) ? `<button type="button" class="btn dlok dlshop-pay" data-pay-biz="${b.id}">${ic('tag', 15)} Pagar factura / plan</button>` : ''}</div></article>`;
+
   const render0 = window.render;
   window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); marcarRep(); if (enNegocios && S.tab === 'home') run(seccionNegocios); return r; };
   tabs(); run(menu);
@@ -384,7 +519,7 @@
     const list = await feed, m = document.querySelector('#m');
     if (!list.length || S.tab !== 'home' || S.sec !== 'all' || m.querySelector('[data-feed]')) return;
     const el = document.createElement('section'); el.dataset.feed = '1'; el.className = 'wrap'; el.style.cssText = 'flex:none;padding-top:16px';
-    el.innerHTML = '<h2>Pide a los negocios</h2><div class="dlfeed">' + list.map(p => `<div class="box">${ph(p, 'wide')}<b>${e(p.title)}</b><br><small>${e(p.shop)}</small><br>${$(p.price)}<br><button type="button" class="btn" data-shop="${p.biz}" data-title="${e(p.title)}">Pedir</button></div>`).join('') + '</div>';
+    el.innerHTML = '<h2>Pide a los negocios</h2><div class="dlfeed">' + list.map(p => `<div class="box dlfcard">${townBadge(p.town)}${ph(p, 'wide')}<b>${e(p.title)}</b><br><small>${e(p.shop)}</small><br>${$(p.price)}${p.bajo ? ' <small class="dltag bajo">Bajo pedido</small>' : ''}<br><button type="button" class="btn" data-shop="${p.biz}" data-title="${e(p.title)}">Pedir</button></div>`).join('') + '</div>';
     el.querySelectorAll('[data-shop]').forEach(b => b.onclick = () => run(async () => {
       if (!S.me) return needAcc();
       const shop = await DB.call('dl.menu', { biz: +b.dataset.shop });
@@ -409,22 +544,58 @@
   async function shops() {
     box && (box.oninput = null);
     const list = await DB.call('dl.shops');
-    show('Negocios', (S.me ? '<button class="btn b4" data-mine>Mis pedidos</button>' : '') + err + (list.map(b => `<div class="box" data-biz="${b.id}" tabindex="0" role="button" style="cursor:pointer">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;height:160px;object-fit:cover;border-radius:10px">` : '<div style="height:160px;border-radius:10px;background:var(--gt)"></div>'}<b style="display:block;margin-top:8px">${e(b.name)}</b><small>${e(b.town || '')}${b.open ? ' · Abierto' : ''}</small></div>`).join('') || '<p>Todavía no hay negocios con catálogo.</p>'));
+    let qShop = '', mShop = '';
+    const hasBilAny = list.some(b => b.hasBilling), hasQuoAny = list.some(b => b.hasQuotes);
+    const pillsHtml = (hasBilAny || hasQuoAny) ? `<div class="dlsecs" data-shop-mods style="margin:0 0 10px"><button type="button" class="on" data-smod="">Todos</button><button type="button" data-smod="cat">Con catálogo</button>${hasBilAny ? '<button type="button" data-smod="bil">Pago de facturas</button>' : ''}${hasQuoAny ? '<button type="button" data-smod="quo">Servicios</button>' : ''}</div>` : '';
+    show('Negocios y empresas', (S.me ? '<button class="btn b4" data-mine>Mis pedidos</button>' : '')
+      + (list.length ? `<label class="sq dlbusca-box" style="margin:8px 0 10px">${ic('search', 18)}<input type="search" class="dlbusca" data-shop-q placeholder="Buscar empresa, producto de catálogo, factura o servicio…" aria-label="Buscar negocio, factura o producto" autocomplete="off"><small class="dlbcnt" data-shop-cnt>${list.length}</small></label>${pillsHtml}` : '')
+      + err + '<div data-shop-list></div>');
     box.querySelector('[data-mine]')?.addEventListener('click', safe(orders));
-    box.querySelectorAll('[data-biz]').forEach(d => d.onclick = () => { box.close(); pv(String(d.dataset.biz)); });
+    const paintShops = () => {
+      const l = list.filter(b => shopMatch(b, qShop, '', '', mShop));
+      const cnt = box.querySelector('[data-shop-cnt]'); if (cnt) cnt.textContent = (qShop.trim() || mShop) ? `${l.length} de ${list.length}` : String(list.length);
+      const wrap = box.querySelector('[data-shop-list]');
+      wrap.innerHTML = l.length ? '<div class="dlcat">' + l.map(shopCardHTML).join('') + '</div>'
+        : `<p>${list.length ? 'Ningún negocio o empresa coincide con esa búsqueda.' : 'Todavía no hay negocios ni empresas verificadas.'}</p>`;
+      wrap.querySelectorAll('[data-pay-biz]').forEach(btn => {
+        btn.onclick = ev => { ev.stopPropagation(); window.egPayBill(+btn.dataset.payBiz); };
+      });
+      wrap.querySelectorAll('[data-biz]').forEach(d => {
+        d.onclick = () => { box.close(); pv(String(d.dataset.biz)); };
+        d.onkeydown = ev => { if (ev.key === 'Enter' && ev.target === d) d.onclick(); };
+      });
+    };
+    const sq = box.querySelector('[data-shop-q]');
+    if (sq) sq.oninput = () => { qShop = sq.value; paintShops(); };
+    box.querySelectorAll('[data-smod]').forEach(btn => {
+      btn.onclick = () => {
+        mShop = btn.dataset.smod || '';
+        box.querySelectorAll('[data-smod]').forEach(x => x.classList.toggle('on', x === btn));
+        paintShops();
+      };
+    });
+    paintShops();
   }
   async function catalog() {
     const { allowed, items } = await DB.call('dl.config', {});
     if (!allowed) return config();
     show('Catálogo', '<div class="dltop"><button class="btn b4" data-back>Volver</button><button class="btn" data-new>Agregar producto</button></div>' + err
-      + busca(items.length) + (items.length ? '<div class="dlcat">' + items.map(p => `<article class="dlitem" data-sec="${e(p.section || '')}">${ph(p, 'wide') || '<div class="dlnoph">Sin foto</div>'}<div><b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.available ? '' : '<small>Agotado</small>'}${p.stock == null ? '' : `<small>Quedan ${p.stock}</small>`}<button class="btn b4" data-ed="${p.id}">Editar</button></div></article>`).join('') + '</div>'
+      + busca(items) + (items.length ? '<div class="dlcat">' + items.map(p => `<article class="dlitem" data-citem data-sec="${e(p.section || '')}" data-q="${itemQ(p)}">${ph(p, 'wide') || '<div class="dlnoph">Sin foto</div>'}<div>${p.section ? `<small class="dlsec-lbl">${e(p.section)}</small>` : ''}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${stockInfo(p)}<button class="btn b4" data-ed="${p.id}">Editar</button></div></article>`).join('') + '</div>'
         : '<p>Tu catálogo está vacío. Agrega tu primer producto.</p>'));
     const form = p => {
       let fotos = [...(p.photos || [])];
-      show(p.id ? 'Editar producto' : 'Nuevo producto', inp('name', 'Nombre', p.title || '') + inp('section', 'Sección (ej. Salchipapas, Bebidas)', p.section || '') + inp('desc', 'Descripción (opcional)', p.desc || '') + inp('price', 'Precio', p.price || '', 'number') + inp('stock', 'Cantidad disponible (vacío = sin límite)', p.stock ?? '', 'number')
+      const esBajo0 = !!p.bajo;
+      show(p.id ? 'Editar producto' : 'Nuevo producto', inp('name', 'Nombre', p.title || '') + inp('section', 'Sección (ej. Salchipapas, Bebidas)', p.section || '') + inp('desc', 'Descripción (opcional)', p.desc || '') + inp('price', 'Precio', p.price || '', 'number')
+        + '<fieldset class="dlmodo" id="dl_inv_fs"><legend>Disponibilidad del producto</legend>'
+        + `<label><input type="radio" name="dl_inv" value="qty"${!esBajo0 ? ' checked' : ''}> Por cantidad</label>`
+        + `<label><input type="radio" name="dl_inv" value="bajo"${esBajo0 ? ' checked' : ''}> Bajo pedido <small style="color:var(--mut);font-weight:400">(se prepara al pedirlo)</small></label>`
+        + '</fieldset>'
+        + `<div id="dl_stock_w"${esBajo0 ? ' hidden' : ''}>` + inp('stock', 'Cantidad disponible (vacío = sin límite)', esBajo0 ? '' : (p.stock ?? ''), 'number') + '</div>'
         + '<p><b>Fotos</b> (hasta 6). La primera es la portada.</p><div class="dlfotos" data-fotos></div><input type="file" accept="image/*" multiple id="dl_photo" hidden><p><label><input type="checkbox" id="dl_av"' + (p.available === false ? '' : ' checked') + '> Disponible</label></p>' + err
         + '<div class="dlsave"><button class="btn b4" data-back>Volver</button>' + (p.id ? '<button class="btn b4" data-del>Eliminar</button>' : '') + '<button class="btn dlok" data-save>Guardar</button></div>');
-      const grid = box.querySelector('[data-fotos]'), file = box.querySelector('#dl_photo');
+      const grid = box.querySelector('[data-fotos]'), file = box.querySelector('#dl_photo'), stockW = box.querySelector('#dl_stock_w');
+      const isBajo = () => box.querySelector('[name="dl_inv"][value="bajo"]').checked;
+      box.querySelectorAll('[name="dl_inv"]').forEach(r => r.onchange = () => { stockW.hidden = isBajo(); });
       const draw = () => {
         grid.innerHTML = fotos.map((u, i) => `<figure><button type="button" class="dlph" data-ph="${e(JSON.stringify([u]))}" aria-label="Ver foto ${i + 1}"><img src="${e(u)}" alt=""></button>${i ? `<button type="button" data-first="${i}">Portada</button>` : '<small>Portada</small>'}<button type="button" data-rm="${i}">Quitar</button></figure>`).join('')
           + (fotos.length < 6 ? '<button type="button" class="dladd" data-add>+ Agregar fotos</button>' : '');
@@ -439,8 +610,8 @@
         if (nuevas.length && fotos.length >= 6) box.querySelector('[data-err]').textContent = 'Máximo 6 fotos por producto.';
       })); };
       box.querySelector('[data-save]').onclick = safe(async () => {
-        const btn = box.querySelector('[data-save]'); btn.disabled = true;
-        try { await cargando; await DB.call('dl.itemSave', { id: p.id, name: v('name'), section: v('section'), desc: v('desc'), price: +v('price'), stock: v('stock'), available: box.querySelector('#dl_av').checked, photos: fotos }); }
+        const btn = box.querySelector('[data-save]'), bajo = isBajo(); btn.disabled = true;
+        try { await cargando; await DB.call('dl.itemSave', { id: p.id, name: v('name'), section: v('section'), desc: v('desc'), price: +v('price'), bajo, stock: bajo ? '' : v('stock'), available: box.querySelector('#dl_av').checked, photos: fotos }); }
         finally { btn.disabled = false; }
         feedAt = 0; await catalog();
       });
@@ -459,12 +630,21 @@
       if (!after) return;
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.shoptab = '1'; b.className = after.className.replace(/(^|\s)on(?=\s|$)/g, ''); b.textContent = 'Negocios'; b.dataset.t = b.dataset.s = 'Negocios';
-      b.onclick = () => { enNegocios = true; filtro = ''; S.sec = 'all'; if (S.tab !== 'home') go('home'); else render(); document.querySelector('#m').scrollTop = 0; };
+      b.onclick = () => { setEnNegocios(true); filtro = ''; S.q = ''; S.sec = 'all'; if (S.tab !== 'home') go('home'); else render(); document.querySelector('#m').scrollTop = 0; };
       after.after(b);
     });
   }
 
-  let pendientes = 0, nuevos = null, firmaRep = '';
+  let pendientes = 0, pendFacturas = 0, nuevos = null, nuevasFacturas = null, firmaRep = '';
+  function paintBadge() {
+    const tot = pendientes + pendFacturas;
+    document.querySelectorAll('[data-dlp]').forEach(b => {
+      let i = b.querySelector('.dlbdg');
+      if (!tot) return i?.remove();
+      if (!i) { i = document.createElement('i'); i.className = 'dlbdg'; b.appendChild(i); }
+      i.textContent = tot;
+    });
+  }
   function badge(list) {
     if (list) {
       pendientes = list.filter(o => (role === 'biz' ? !o.mine : o.mine) && !['entregado', 'rechazado', 'cancelado', 'no entregado'].includes(o.status)).length;
@@ -472,100 +652,147 @@
       if (nuevos && n.some(id => !nuevos.includes(id))) toast('Tienes un pedido nuevo');
       nuevos = n;
     }
-    document.querySelectorAll('[data-dlp]').forEach(b => {
-      let i = b.querySelector('.dlbdg');
-      if (!pendientes) return i?.remove();
-      if (!i) { i = document.createElement('i'); i.className = 'dlbdg'; b.appendChild(i); }
-      i.textContent = pendientes;
-    });
+    paintBadge();
+  }
+  function badgeBills(list) {
+    if (Array.isArray(list)) {
+      pendFacturas = list.filter(b => (role === 'biz' ? !b.mine : b.mine) && b.status === 'pendiente').length;
+      const n = list.filter(b => !b.mine && b.status === 'pendiente').map(b => b.id);
+      if (nuevasFacturas && n.some(id => !nuevasFacturas.includes(id))) toast('Nuevo pago de factura reportado');
+      nuevasFacturas = n;
+    }
+    paintBadge();
   }
   const escribiendo = () => document.activeElement?.matches('input:not([type=checkbox]),textarea,select');
   let ocupado = false;
-  async function refrescar() {
-    if (ocupado || !S.me || document.hidden) return;
+  /* R4: se integra en el latido único app.pulse de app.js en vez de abrir otro setInterval de red cada 8 s */
+  window.__egDlMode = () => {
+    if (!S.me || !roleFor) return '';
+    if (role === 'courier') return (repVista && !escribiendo()) ? 'courier' : '';
+    return 'orders';
+  };
+  window.__egDlApply = async r => {
+    if (!r || ocupado || !S.me) return;
     ocupado = true;
     try {
       if (role === 'courier') {
-        if (repVista && !escribiendo()) { const f = JSON.stringify(await DB.call('dl.courier')); if (firmaRep && f !== firmaRep && repVista && !escribiendo()) await pintarRep(); firmaRep = f; }
+        if (r.courier && repVista && !escribiendo()) {
+          const f = JSON.stringify(r.courier);
+          if (firmaRep && f !== firmaRep && repVista && !escribiendo()) await pintarRep();
+          firmaRep = f;
+        }
       } else {
-        const list = await DB.call('dl.list'); badge(list);
-        if (box?.open && box.dataset.v === 'orders' && box.dataset.sig !== JSON.stringify(list) && !escribiendo()) { const y = box.scrollTop; await orders(); box.scrollTop = y; }
+        if (Array.isArray(r.orders)) {
+          badge(r.orders);
+          if (box?.open && box.dataset.v === 'orders' && box.dataset.sig !== JSON.stringify(r.orders) && !escribiendo()) {
+            const y = box.scrollTop; await orders(); box.scrollTop = y;
+          }
+        }
+        if (Array.isArray(r.bills)) {
+          badgeBills(r.bills);
+          if (box?.open && box.dataset.v === 'bills' && box.dataset.bsig !== JSON.stringify(r.bills) && !escribiendo()) {
+            const y = box.scrollTop; await billsView(); box.scrollTop = y;
+          }
+        }
       }
-    } catch (x) { /* sin conexión: se intenta en la próxima vuelta */ }
-    finally { ocupado = false; }
+    } finally { ocupado = false; }
+  };
+  async function refrescar() {
+    if (typeof window.egPulse === 'function') return window.egPulse(true);
   }
-  setInterval(refrescar, 8000);
-  document.addEventListener('visibilitychange', refrescar);
 
   async function menu() {
     if (!S.me) return;
     if (roleFor !== S.me.id) { roleFor = S.me.id; rolePending = DB.call('dl.role').catch(x => { roleFor = null; throw x; }); }
     role = await rolePending;
+    if (role === 'biz' && window.F0 && (!F0.flags || !F0.flags.me)) { try { await F0.load(); } catch (_) {} }
     setTimeout(() => { badge(); if (nuevos === null) refrescar(); }, 0);
-    const label = role === 'courier' ? 'Entregas' : role === 'biz' ? 'Mi negocio' : 'Pedidos';
+    const bizLbl = myBizLabel();
+    const label = role === 'courier' ? 'Entregas' : role === 'biz' ? bizLbl : 'Pedidos';
     const open = () => role === 'courier' ? abrirRep('entregas') : run(orders);
     // .nbtm es la barra inferior del celular; .nuser es la parte derecha del encabezado en computador.
     for (const [place, cls] of [['#nav .nbtm', 'nb'], ['#nav .nuser', 'nlk']]) {
       const at = document.querySelector(place);
-      if (!at || at.querySelector('[data-dl]')) continue;
+      if (!at) continue;
+      const prev = at.querySelector('[data-dl]');
+      if (prev) {
+        if (role === 'biz') {
+          const sp = prev.querySelector('span');
+          if (sp) sp.textContent = bizLbl; else prev.textContent = bizLbl;
+        }
+        continue;
+      }
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.dl = '1'; b.className = cls; b.onclick = open;
-      if (role === 'courier') { at.querySelector(`[onclick="go('favs')"]`)?.remove(); barraRep(at, cls); continue; }
-      if (role === 'biz') at.querySelector(`[onclick="go('favs')"]`)?.remove();
-      if (role === 'biz' && cls === 'nb') { barraNegocio(at); continue; }
+      if (role === 'courier') { at.querySelector(`[data-onclick="go('favs')"]`)?.remove(); barraRep(at, cls); continue; }
+      if (role === 'biz') at.querySelector(`[data-onclick="go('favs')"]`)?.remove();
+      if (role === 'biz' && cls === 'nb') { barraNegocio(at, bizLbl); continue; }
       b.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>' + label + '</span>' : label;
-      if (role !== 'biz') { b.dataset.dlp = '1'; const chat = at.querySelector(`[onclick="go('chat')"]`); chat ? chat.after(b) : cls === 'nb' ? at.appendChild(b) : at.prepend(b); }   // el negocio tiene su propio botón «Mi negocio»
+      if (role !== 'biz') { b.dataset.dlp = '1'; const chat = at.querySelector(`[data-onclick="go('chat')"]`); chat ? chat.after(b) : cls === 'nb' ? at.appendChild(b) : at.prepend(b); }   // el negocio tiene su propio botón «Mi empresa» / «Mi negocio»
       if (role === 'biz') {
         const c = document.createElement('button');
         c.type = 'button'; c.dataset.dl = '1'; c.dataset.dlp = '1'; c.className = cls; c.onclick = () => run(orders);
-        c.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>Mi negocio</span>' : 'Mi negocio';
+        c.innerHTML = cls === 'nb' ? ic('case', 22) + '<span>' + bizLbl + '</span>' : bizLbl;
         cls === 'nb' ? at.appendChild(c) : at.prepend(c);
       }
     }
   }
 
-  // Barra del celular del negocio: Inicio, Publicar, Catálogo, Mensajes, Mi perfil.
-  function barraNegocio(at) {
-    const q = t => at.querySelector(`[onclick="go('${t}')"]`);
+  // Barra del celular del negocio: Inicio, Publicar, Mi empresa / Mi negocio, Mensajes, Mi perfil.
+  function barraNegocio(at, bizLbl) {
+    const q = t => at.querySelector(`[data-onclick="go('${t}')"]`);
     const c = document.createElement('button');
     c.type = 'button'; c.dataset.dl = '1'; c.dataset.dlp = '1'; c.className = 'nb'; c.onclick = () => run(orders);
-    c.innerHTML = ic('case', 22) + '<span>Mi negocio</span>';
+    c.innerHTML = ic('case', 22) + '<span>' + (bizLbl || myBizLabel()) + '</span>';
     q('pub')?.after(c);
   }
 
   // Negocios es una sección como las demás (también sin cuenta).
   for (const n of ['setSec', 'go']) {
     const f0 = window[n];
-    window[n] = function (t) { if (n === 'setSec' || t !== 'home') enNegocios = false; cerrarRep(); return f0.apply(this, arguments); };
+    window[n] = function (t) { if (n === 'setSec' || t !== 'home') setEnNegocios(false); cerrarRep(); return f0.apply(this, arguments); };
   }
   async function seccionNegocios() {
+    setEnNegocios(true);
     const m = document.querySelector('#m'), lay = m.querySelector('.cw.lay');
     document.querySelectorAll('.ntabs button, .mtabs button').forEach(b => b.classList.toggle('on', !!b.dataset.shoptab));
     if (!lay) return;
     lay.style.display = 'block';
-    lay.innerHTML = '<section class="res"><p>Cargando negocios…</p></section>';
+    lay.innerHTML = '<section class="res"><p>Cargando negocios y empresas…</p></section>';
     const titulo = m.querySelector('.sbox .bh'), q = m.querySelector('#q');
-    if (titulo) titulo.textContent = 'Negocios de tu zona';
+    if (titulo) titulo.textContent = 'Negocios, catálogos, facturas y servicios';
+    if (q) { q.value = filtro; q.placeholder = 'Buscar empresa, producto de catálogo, pago de facturas o servicio…'; q.setAttribute('aria-label', q.placeholder); }
     const list = await DB.call('dl.shops');
     if (!enNegocios || !lay.isConnected) return;
+    const hasBilAny = list.some(b => b.hasBilling), hasQuoAny = list.some(b => b.hasQuotes);
     const pintarLista = () => {
-      const l = list.filter(b => (b.name + ' ' + (b.town || '')).toLowerCase().includes(filtro.toLowerCase()));
-      lay.innerHTML = `<section class="res"><div class="rh"><div class="rtw"><h2 class="rtt">Negocios</h2><span>${l.length}${l.length === 1 ? ' resultado' : ' resultados'}</span></div>${S.me ? '<button class="btn b4" data-mine style="width:auto">Mis pedidos</button>' : ''}</div>`
-        + (l.length ? '<div class="grid">' + l.map(b => `<article class="card" tabindex="0" role="button" data-biz="${b.id}">${b.photo ? `<img src="${e(b.photo)}" alt="" style="width:100%;aspect-ratio:4/3;object-fit:cover">` : `<div style="aspect-ratio:4/3;background:var(--gt);display:flex;align-items:center;justify-content:center;font-size:64px;font-weight:800;color:var(--g)">${e(b.name.charAt(0))}</div>`}<div style="padding:12px 16px"><b>${e(b.name)}</b><br><small>${e(b.town || '')}${b.open ? ' · Abierto' : ''}</small></div></article>`).join('') + '</div>' : '<div class="empty">Todavía no hay negocios con catálogo.</div>') + '</section>';
+      if (q) filtro = q.value;
+      const l = list.filter(b => shopMatch(b, filtro, S.dep, S.mun, modFiltro));
+      const filterBar = (hasBilAny || hasQuoAny) ? `<div class="dlsecs" style="margin:0 0 14px"><button type="button" class="${!modFiltro ? 'on' : ''}" data-smod="">Todos (${list.filter(b => shopMatch(b, filtro, S.dep, S.mun, '')).length})</button><button type="button" class="${modFiltro === 'cat' ? 'on' : ''}" data-smod="cat">Con catálogo</button>${hasBilAny ? `<button type="button" class="${modFiltro === 'bil' ? 'on' : ''}" data-smod="bil">Pago de facturas</button>` : ''}${hasQuoAny ? `<button type="button" class="${modFiltro === 'quo' ? 'on' : ''}" data-smod="quo">Servicios y citas</button>` : ''}</div>` : '';
+      lay.innerHTML = `<section class="res"><div class="rh"><div class="rtw"><h2 class="rtt">Negocios y empresas</h2><span>${l.length}${l.length === 1 ? ' resultado' : ' resultados'}</span></div>${S.me ? `<button class="btn b4" data-mine style="width:auto">${role === 'biz' ? myBizLabel() : 'Mis pedidos'}</button>` : ''}</div>${filterBar}`
+        + (l.length ? '<div class="grid">' + l.map(shopCardHTML).join('') + '</div>'
+          : `<div class="empty">${list.length ? 'Ningún negocio o empresa coincide con tu búsqueda.' : 'Todavía no hay negocios ni empresas verificadas.'}</div>`) + '</section>';
       lay.querySelector('[data-mine]')?.addEventListener('click', () => run(orders));
+      lay.querySelectorAll('[data-smod]').forEach(btn => {
+        btn.onclick = () => { modFiltro = btn.dataset.smod || ''; pintarLista(); };
+      });
+      lay.querySelectorAll('[data-pay-biz]').forEach(btn => {
+        btn.onclick = ev => { ev.stopPropagation(); window.egPayBill(+btn.dataset.payBiz); };
+      });
       lay.querySelectorAll('[data-biz]').forEach(c => {
         c.onclick = () => pv(String(c.dataset.biz));
-        c.onkeydown = ev => { if (ev.key === 'Enter') c.onclick(); };
+        c.onkeydown = ev => { if (ev.key === 'Enter' && ev.target === c) c.onclick(); };
       });
     };
-    if (q) { q.value = filtro; q.placeholder = 'Nombre del negocio'; q.oninput = () => { filtro = q.value; pintarLista(); }; }
+    window.__egFiltrarNegocios = pintarLista;
+    if (q) q.oninput = () => { filtro = q.value; pintarLista(); };
     pintarLista();
   }
 
   // Pantallas del repartidor, iguales al boceto.
   let repVista = null, repEl = null;
   function barraRep(at, cls) {
-    const q = t => at.querySelector(`[onclick="go('${t}')"]`);
+    const q = t => at.querySelector(`[data-onclick="go('${t}')"]`);
     const boton = (v, icono, texto) => {
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.dl = '1'; b.dataset.rep = v; b.className = cls; b.onclick = () => abrirRep(v);
@@ -667,16 +894,47 @@
     }));
   }
 
-  // Perfil del negocio: muestra su catálogo y permite pedir.
+  // Perfil de la empresa o negocio: muestra acciones de Pago de facturas / Cotizaciones y, si usa catálogo con productos, su catálogo.
   const pvR0 = window.pvR;
   window.pvR = function (id) { const r = pvR0.apply(this, arguments); run(() => catalogoPerfil(id)); return r; };
   async function catalogoPerfil(id) {
     const c = await DB.call('dl.profile', { biz: +id });
     const at = document.querySelector('#ov .pvc');
-    if (!c || !c.items.length || S.pvId !== id || !at || at.querySelector('[data-catp]')) return;
+    if (!c || S.pvId !== id || !at || at.querySelector('[data-catp]')) return;
+    const hasItems = c.hasCatalog !== false && Array.isArray(c.items) && c.items.length > 0;
+    const hasModsCard = !!c.hasBilling || !!c.hasQuotes;
+    if (!hasItems && !hasModsCard) return;
+    const own = S.me && String(S.me.id) === String(id);
+    // Actualizar chip "Empresa" -> "Negocio" en el encabezado si corresponde
+    if (c.kind === 'negocio') {
+      document.querySelectorAll('#ov .pvm .chip').forEach(ch => {
+        if (ch.textContent.trim() === 'Empresa' && ch.lastChild) ch.lastChild.textContent = ' Negocio';
+      });
+    }
     const el = document.createElement('div'); el.dataset.catp = '1';
-    el.innerHTML = '<h2 style="margin:18px 0 10px">Catálogo</h2>' + busca(c.items.length) + (c.direct ? '<div class="dlcat">' + c.items.map(p => `<button type="button" class="dlitem dltap"${c.orders && !(S.me && String(S.me.id) === id) ? ` data-pedir-neg="${p.id}"` : ''}>${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${p.stock === 0 ? '<small>Agotado</small>' : ''}</button>`).join('') + '</div>' : '') + (c.direct ? [] : c.items).map(p => `<div class="box">${ph(p)} <b>${e(p.title)}</b> · ${$(p.price)}<br><small>${e(p.desc)}</small>${S.me && String(S.me.id) === id || !c.orders ? '' : `<button type="button" class="btn dlok dluno" data-pedir-neg="${p.id}">Hacer pedido</button>`}</div>`).join('')
-      + (S.me && String(S.me.id) === id ? '' : c.orders ? '' : '<p>Este negocio aún no recibe pedidos.</p>');
+    let html = '';
+    if (hasModsCard) {
+      html += `<div class="box dlpv-mods"><div class="dlcat-hd" style="margin:0 0 8px"><div class="dlmod-pills">${c.categoryName ? `<span class="dlmpill">${e(c.categoryName)}</span>` : ''}${c.hasBilling ? '<span class="dlmpill bil">Pago de facturas / planes</span>' : ''}${c.hasQuotes ? '<span class="dlmpill quo">Servicios y cotizaciones</span>' : ''}</div>${!hasItems ? townBadge(c.town, 'inline') : ''}</div>`
+        + `<p style="margin:0 0 ${own ? '0' : '10px'};font-size:13.5px;color:var(--mut)">${c.hasBilling && c.hasQuotes ? 'Esta empresa recibe pagos o reportes de facturas/planes y atiende cotizaciones o citas.' : c.hasBilling ? 'Esta empresa recibe pagos o consultas de facturas, mensualidades, planes o cuotas.' : 'Solicita una cotización o agenda tu servicio directo con esta empresa.'}</p>`
+        + (own ? '' : `<div class="dlpv-btns">${c.hasBilling ? `<button type="button" class="btn dlok" data-pv-bill="${e(id)}">${ic('tag', 17)} Pagar o consultar factura / plan</button>` : ''}${c.hasQuotes ? `<button type="button" class="btn ${c.hasBilling ? 'b4' : 'b3'}" data-pv-quo="${e(id)}">${ic('wrench', 17)} Cotizar o agendar servicio</button>` : ''}</div>`)
+        + '</div>';
+    }
+    if (hasItems) {
+      html += `<div class="dlcat-hd"><h2 style="margin:0">Catálogo</h2>${townBadge(c.town, 'inline')}</div>`
+        + busca(c.items)
+        + (c.direct
+          ? '<div class="dlcat">' + c.items.map(p => `<button type="button" class="dlitem dltap" data-citem data-sec="${e(p.section || '')}" data-q="${itemQ(p)}"${c.orders && !own && (p.bajo || p.stock !== 0) ? ` data-pedir-neg="${p.id}"` : ''}>${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}${p.section ? `<small class="dlsec-lbl">${e(p.section)}</small>` : ''}<b>${e(p.title)}</b><strong>${$(p.price)}</strong>${stockInfo(p)}</button>`).join('') + '</div>'
+          : c.items.map(p => `<div class="box" data-citem data-sec="${e(p.section || '')}" data-q="${itemQ(p)}"><div class="dlrow">${ph(p)}<div class="dlinfo">${p.section ? `<small class="dlsec-lbl">${e(p.section)}</small>` : ''}<b>${e(p.title)}</b> · <strong>${$(p.price)}</strong>${p.desc ? `<small>${e(p.desc)}</small>` : ''}${stockInfo(p)}</div></div>${own || !c.orders || (!p.bajo && p.stock === 0) ? '' : `<button type="button" class="btn dlok dluno" data-pedir-neg="${p.id}">Hacer pedido</button>`}</div>`).join(''))
+        + (own ? '' : c.orders ? '' : '<p>Este negocio aún no recibe pedidos.</p>');
+    }
+    el.innerHTML = html;
+    el.querySelector('[data-pv-bill]')?.addEventListener('click', () => {
+      if (typeof window.egPayBill === 'function') return window.egPayBill(+id, c);
+      run(() => egChatDraft(id, 'Hola, quiero pagar o consultar mi factura / plan. Mi número de referencia o cédula es: '));
+    });
+    el.querySelector('[data-pv-quo]')?.addEventListener('click', () => {
+      run(() => egChatDraft(id, 'Hola, me gustaría solicitar una cotización o agendar un servicio: '));
+    });
     el.querySelectorAll('[data-pedir-neg]').forEach(b => b.onclick = () => run(async () => {
       if (!S.me) return needAcc();
       const m = await DB.call('dl.menu', { biz: +id });
@@ -686,9 +944,276 @@
     at.prepend(el);
   }
 
+  /* =====================================================================
+   * Fase C (E6 & E7): Módulo «Pagar factura / plan / cuota»
+   *  - window.egPayBill(bizId): formulario de pago con planes sugeridos o valor libre + comprobante imagen/PDF
+   *  - billReceiptView(b): recibo con código único (EG-...)
+   *  - billsView(): bandeja de recaudos (empresa) y mis pagos de facturas (cliente)
+   *  - billConfigView(): configuración de referencia, planes frecuentes e instrucciones de pago
+   * ===================================================================== */
+  const BILL_METHODS = { transferencia: 'Transferencia / Nequi / Daviplata', efectivo: 'Efectivo / Punto físico', online: 'Pago en línea' };
+  const BILL_ST = { pendiente: 'En verificación', confirmado: 'Confirmado', rechazado: 'Rechazado' };
+  const fmtWhen = ts => ts ? new Date(ts).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+
+  async function readProofFile(file) {
+    if (file.type === 'application/pdf') {
+      if (file.size > 5 * 1024 * 1024) throw new Error('El PDF es muy pesado (máx. 5 MB)');
+      return file;   // db.js packPayload lo envía directo como Blob binario por multipart/form-data
+    }
+    if (!/^image\//.test(file.type)) throw new Error('Elige una foto (JPG, PNG, WEBP) o un PDF');
+    return shrink(file);
+  }
+
+  function billReceiptView(b, fromPay = false) {
+    box && (box.oninput = null);
+    const stCls = b.status === 'confirmado' ? 'ok' : b.status === 'rechazado' ? 'rej' : 'pend';
+    show('Recibo de pago', '<button class="btn b4" data-back>Volver</button>'
+      + `<div class="box dlrcpt ${stCls}">`
+      + `<div class="dlrcpt-hd"><span class="dlrcpt-st ${stCls}">${e(BILL_ST[b.status] || b.status)}</span><code class="dlrcpt-code">${e(b.receiptCode)}</code></div>`
+      + (fromPay ? '<p style="margin:6px 0 10px;font-size:13.5px;color:var(--mut)">Tu reporte y comprobante fueron enviados a la empresa y quedaron registrados en su conversación de Mensajes.</p>' : '')
+      + `<div class="dlrcpt-amt">${$(b.amount)}</div>`
+      + `<dl class="dlrcpt-dl">`
+      + `<div><dt>Empresa</dt><dd>${e(b.bizName)}</dd></div>`
+      + `<div><dt>Concepto / Plan</dt><dd>${e(b.concept)}</dd></div>`
+      + `<div><dt>Referencia</dt><dd>${e(b.refCode)}</dd></div>`
+      + `<div><dt>Titular</dt><dd>${e(b.payerName)}</dd></div>`
+      + `<div><dt>Medio</dt><dd>${e(BILL_METHODS[b.method] || b.method)}</dd></div>`
+      + `<div><dt>Fecha reporte</dt><dd>${e(fmtWhen(b.createdTs) || b.createdAt)}</dd></div>`
+      + (b.resolvedTs ? `<div><dt>Fecha respuesta</dt><dd>${e(fmtWhen(b.resolvedTs))}</dd></div>` : '')
+      + (b.note ? `<div><dt>Nota</dt><dd>${e(b.note)}</dd></div>` : '')
+      + (b.reason ? `<div><dt>Motivo rechazo</dt><dd style="color:#b42318;font-weight:700">${e(b.reason)}</dd></div>` : '')
+      + `</dl>`
+      + `<div class="dlacts" style="margin-top:12px">`
+      + `<button type="button" class="btn b4" data-copy-rcpt>Copiar código</button>`
+      + (b.proofUrl ? (b.proofPdf ? `<a class="btn b4" href="${e(b.proofUrl)}" target="_blank" rel="noopener">Ver comprobante PDF</a>` : `<button type="button" class="btn b4" data-ph="${e(JSON.stringify([b.proofUrl]))}">Ver comprobante</button>`) : '')
+      + `<button type="button" class="btn dlok" data-go-bills>Ir a mis facturas</button>`
+      + `</div></div>` + err);
+    box.querySelector('[data-back]').onclick = safe(billsView);
+    box.querySelector('[data-go-bills]').onclick = safe(billsView);
+    box.querySelector('[data-copy-rcpt]').onclick = () => {
+      const txt = `${b.receiptCode} · ${b.bizName} · ${b.concept} · ${$(b.amount)} · Ref. ${b.refCode}`;
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => toast('Recibo copiado'), () => {});
+      else toast(b.receiptCode);
+    };
+  }
+
+  window.egPayBill = (bizId) => run(async () => {
+    if (!S.me) return needAcc();
+    if (typeof accOk === 'function' && !accOk()) return accStop();
+    const info = await DB.call('bill.publicConfig', { biz: +bizId });
+    const cfg = info.cfg || {};
+    if (!cfg.active) throw new Error('Esta empresa pausó temporalmente la recepción de facturas');
+    ov();
+    const plans = Array.isArray(cfg.plans) ? cfg.plans : [];
+    const allowCustom = cfg.allowCustom !== false || !plans.length;
+    let proofPayload = '', selIdx = plans.length ? 0 : -1;
+
+    show('Pagar a ' + e(info.name), '<button class="btn b4" data-back>Volver</button>'
+      + (info.town ? `<div class="dlsubhead">${townBadge(info.town, 'inline')}</div>` : '')
+      + (cfg.instructions ? `<div class="box dlmod-box"><b style="display:block;margin-bottom:4px">Medios e instrucciones de pago</b><div class="dlbill-inst">${e(cfg.instructions)}</div></div>` : '<p class="dlhint" style="margin-top:0">Realiza tu transferencia o pago a la empresa y adjunta aquí tu comprobante con el número de referencia.</p>')
+      + (plans.length ? `<label>Elige tu plan o concepto<div class="dlbill-plans" data-bplans>`
+        + plans.map((pl, idx) => `<button type="button" class="dlbplan${idx === 0 ? ' on' : ''}" data-pidx="${idx}"><b>${e(pl.name)}</b><strong>${$(pl.amount)}</strong></button>`).join('')
+        + (allowCustom ? `<button type="button" class="dlbplan${selIdx === -1 ? ' on' : ''}" data-pidx="-1"><b>Otro valor o factura</b><small>Escribir concepto y monto</small></button>` : '')
+        + `</div></label>` : '')
+      + `<div id="dl_bcustom"${plans.length && selIdx >= 0 ? ' hidden' : ''}>`
+      + inp('bconcept', 'Concepto de pago (ej.: Factura mayo, Cuota #3)', plans[0] ? plans[0].name : 'Pago de factura')
+      + inp('bamount', 'Valor pagado (COP)', plans[0] ? plans[0].amount : '', 'number')
+      + `</div>`
+      + inp('bref', cfg.refLabel || 'Cédula, contrato o referencia de pago', '')
+      + (cfg.refHint ? `<small class="dlhint" style="display:block;margin:-8px 0 10px">${e(cfg.refHint)}</small>` : '')
+      + inp('bpayer', 'Nombre del titular', (S.me && S.me.name) || '')
+      + `<fieldset class="dlmodo"><legend>Medio utilizado</legend>`
+      + `<label><input type="radio" name="dl_bmeth" value="transferencia" checked> Transferencia / Nequi / Daviplata</label>`
+      + `<label><input type="radio" name="dl_bmeth" value="efectivo"> Efectivo / Punto autorizado</label>`
+      + `</fieldset>`
+      + `<label>Comprobante de pago <small data-bproof-req style="font-weight:400;color:var(--mut)">(foto o PDF, máx. 5 MB)</small><input class="in" type="file" id="dl_bproof" accept="image/*,application/pdf"></label>`
+      + `<small class="dlhint" data-bproof-note style="display:block;margin:-6px 0 10px"></small>`
+      + inp('bnote', 'Nota opcional', '')
+      + err
+      + `<div class="dlbar"><button type="button" class="btn dlok" data-bsend>Enviar pago y generar recibo</button></div>`);
+
+    box.querySelector('[data-back]').onclick = () => box.close();
+    const custWrap = box.querySelector('#dl_bcustom');
+    box.querySelectorAll('[data-pidx]').forEach(btn => {
+      btn.onclick = () => {
+        selIdx = +btn.dataset.pidx;
+        box.querySelectorAll('[data-pidx]').forEach(x => x.classList.toggle('on', x === btn));
+        if (selIdx >= 0 && plans[selIdx]) {
+          custWrap.hidden = true;
+          box.querySelector('#dl_bconcept').value = plans[selIdx].name;
+          box.querySelector('#dl_bamount').value = plans[selIdx].amount;
+        } else {
+          custWrap.hidden = false;
+          box.querySelector('#dl_bconcept').value = '';
+          box.querySelector('#dl_bamount').value = '';
+          box.querySelector('#dl_bconcept').focus();
+        }
+      };
+    });
+
+    const proofIn = box.querySelector('#dl_bproof'), proofNote = box.querySelector('[data-bproof-note]');
+    let loadingProof = Promise.resolve();
+    proofIn.onchange = () => {
+      const f = proofIn.files && proofIn.files[0];
+      proofPayload = '';
+      if (!f) { proofNote.textContent = ''; return; }
+      proofNote.textContent = 'Preparando comprobante…';
+      loadingProof = readProofFile(f).then(res => {
+        proofPayload = res;
+        proofNote.textContent = 'Comprobante listo: ' + f.name;
+      }).catch(x => {
+        proofIn.value = '';
+        proofNote.textContent = '';
+        box.querySelector('[data-err]').textContent = x.message;
+      });
+    };
+
+    box.querySelector('[data-bsend]').onclick = safe(async () => {
+      const btn = box.querySelector('[data-bsend]');
+      btn.disabled = true;
+      try {
+        await loadingProof;
+        const method = box.querySelector('input[name="dl_bmeth"]:checked')?.value || 'transferencia';
+        const chosen = (selIdx >= 0 && plans[selIdx]) ? plans[selIdx] : null;
+        const concept = chosen ? chosen.name : v('bconcept');
+        const amount = chosen ? +chosen.amount : +v('bamount');
+        const res = await DB.call('bill.pay', {
+          biz: +bizId,
+          refCode: v('bref'),
+          payerName: v('bpayer'),
+          concept,
+          amount,
+          method,
+          note: v('bnote'),
+          proof: proofPayload
+        });
+        toast('Pago enviado · Recibo ' + res.receiptCode);
+        billReceiptView(res, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  async function billsView() {
+    box && (box.oninput = null);
+    const list = await DB.call('bill.list', {});
+    badgeBills(list);
+    const mods = myMods(), isBiz = role === 'biz';
+    const incoming = list.filter(b => !b.mine), outgoing = list.filter(b => b.mine);
+    const pendIn = incoming.filter(b => b.status === 'pendiente').length;
+    const sumOk = incoming.filter(b => b.status === 'confirmado').reduce((t, b) => t + b.amount, 0);
+
+    const cardBill = b => {
+      const stCls = b.status === 'confirmado' ? 'ok' : b.status === 'rechazado' ? 'rej' : 'pend';
+      const proofBtn = b.proofUrl
+        ? (b.proofPdf ? `<a class="btn b4" href="${e(b.proofUrl)}" target="_blank" rel="noopener">Ver PDF</a>` : `<button type="button" class="btn b4" data-ph="${e(JSON.stringify([b.proofUrl]))}">Ver comprobante</button>`)
+        : '';
+      return `<div class="box dlorder dlbill-row ${stCls}">`
+        + `<span class="dlst ${stCls}">${e(BILL_ST[b.status] || b.status)}</span>`
+        + `<b>${$(b.amount)}</b> · <span>${e(b.concept)}</span><br>`
+        + `<small style="color:var(--mut)">Recibo <code>${e(b.receiptCode)}</code> · ${e(fmtWhen(b.createdTs) || b.createdAt)}</small><br>`
+        + `${b.mine ? `Empresa: <b>${e(b.bizName)}</b>` : `Pagador: <b>${e(b.payerName)}</b>`}`
+        + ` · Ref.: <b>${e(b.refCode)}</b> · ${e(BILL_METHODS[b.method] || b.method)}`
+        + (b.note ? `<br><small>Nota: ${e(b.note)}</small>` : '')
+        + (b.reason ? `<br><small style="color:#b42318;font-weight:700">Motivo rechazo: ${e(b.reason)}</small>` : '')
+        + `<div class="dlacts">`
+        + `${proofBtn}<button type="button" class="btn b4" data-rcpt="${b.id}">Recibo</button>`
+        + (!b.mine && b.status === 'pendiente' ? `<button type="button" class="btn dlok" data-bdec="${b.id}" data-bok="1">Confirmar pago</button><button type="button" class="btn dlno" data-bdec="${b.id}" data-bok="">Rechazar</button>` : '')
+        + `</div></div>`;
+    };
+
+    let body = '<div class="dltop"><button class="btn b4" data-back>Volver</button>'
+      + (isBiz && mods.hasBilling ? '<button class="btn b4" data-bcfg>Configurar facturas</button>' : '')
+      + '<button class="btn b4" data-r>Actualizar</button></div>' + err;
+
+    if (isBiz && (mods.hasBilling || incoming.length)) {
+      body += `<div class="box dlmod-box" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">`
+        + `<div><small style="color:var(--mut)">Total recaudado confirmado</small><h2 style="margin:2px 0 0">${$(sumOk)}</h2></div>`
+        + `<div><span class="dlmpill bil">${pendIn} por verificar</span></div></div>`
+        + `<h3 class="dlh">Pagos recibidos (${incoming.length})</h3>`
+        + (incoming.length ? incoming.map(cardBill).join('') : '<p style="color:var(--mut)">Aún no has recibido pagos de facturas o planes.</p>');
+    }
+    if (!isBiz || outgoing.length) {
+      body += `<h3 class="dlh">Mis pagos enviados (${outgoing.length})</h3>`
+        + (outgoing.length ? outgoing.map(cardBill).join('') : '<p style="color:var(--mut)">Aún no has pagado facturas desde Easify Go. Busca una empresa con insignia <b>Pago de facturas</b> en Negocios.</p>');
+    }
+
+    show(isBiz && mods.hasBilling ? 'Facturas y recaudos' : 'Mis facturas', body);
+    box.dataset.v = 'bills';
+    box.dataset.bsig = JSON.stringify(list);
+    box.querySelector('[data-back]').onclick = safe(orders);
+    box.querySelector('[data-r]').onclick = safe(billsView);
+    box.querySelector('[data-bcfg]')?.addEventListener('click', safe(billConfigView));
+    box.querySelectorAll('[data-rcpt]').forEach(btn => {
+      btn.onclick = () => {
+        const found = list.find(x => x.id === +btn.dataset.rcpt);
+        if (found) billReceiptView(found, false);
+      };
+    });
+    box.querySelectorAll('[data-bdec]').forEach(btn => {
+      btn.onclick = safe(async () => {
+        const ok = !!btn.dataset.bok;
+        let reason = '';
+        if (!ok) {
+          reason = prompt('Escribe el motivo del rechazo (ej.: comprobante ilegible o referencia no coincide):');
+          if (reason === null) return;
+          if (reason.trim().length < 3) throw new Error('Escribe un motivo claro para el cliente');
+        }
+        await DB.call('bill.decide', { id: +btn.dataset.bdec, ok, reason: reason.trim() });
+        toast(ok ? 'Pago confirmado y recibo emitido' : 'Pago rechazado');
+        await billsView();
+      });
+    });
+  }
+
+  async function billConfigView() {
+    box && (box.oninput = null);
+    const { verified, cfg } = await DB.call('bill.myConfig', {});
+    if (!verified) {
+      show('Configurar facturas', '<button class="btn b4" data-back>Volver</button><p>Disponible cuando tu empresa o negocio esté aprobado y con insignia <b>Verificado</b>.</p>');
+      box.querySelector('[data-back]').onclick = safe(orders);
+      return;
+    }
+    const plansTxt = (cfg.plans || []).map(p => `${p.name}: ${p.amount}`).join('\n');
+    const parsePlans = raw => raw.split('\n').map(l => l.match(/^(.+?):\s*\$?([\d.]+)\s*$/)).filter(Boolean).map(m => ({ name: m[1].trim(), amount: +m[2].replace(/\./g, '') }));
+
+    show('Configurar facturas y planes', '<button class="btn b4" data-back>Volver</button>'
+      + `<p><label><input type="checkbox" id="dl_b_act"${cfg.active ? ' checked' : ''}> Recibir pagos y reportes de facturas / planes</label></p>`
+      + inp('b_lbl', '¿Qué dato le pides al cliente para identificar su pago?', cfg.refLabel || 'Cédula, contrato o referencia de pago')
+      + inp('b_hint', 'Ejemplo o ayuda debajo del campo (opcional)', cfg.refHint || 'Ej.: Cédula del titular o Contrato #1045')
+      + `<label>Planes o conceptos frecuentes (opcional, uno por línea: <code>Nombre: valor</code>)<textarea class="in" id="dl_b_plans" rows="5" placeholder="Plan Fibra 100 Mbps: 65000&#10;Mensualidad completa: 80000">${e(plansTxt)}</textarea></label>`
+      + `<p><label><input type="checkbox" id="dl_b_cust"${cfg.allowCustom ? ' checked' : ''}> Permitir que el cliente también escriba otro valor manual de factura</label></p>`
+      + `<label>Instrucciones y cuentas para transferir (Nequi, Bancolombia, Daviplata, punto físico)<textarea class="in" id="dl_b_inst" rows="4" placeholder="Ej.: Nequi 310 000 0000 a nombre de Mi Empresa SAS · Ahorros Bancolombia 123-456789-00">${e(cfg.instructions || '')}</textarea></label>`
+      + err + '<button class="btn dlok" data-save>Guardar configuración</button>');
+
+    box.querySelector('[data-back]').onclick = safe(orders);
+    box.querySelector('[data-save]').onclick = safe(async () => {
+      const btn = box.querySelector('[data-save]'); btn.disabled = true;
+      try {
+        await DB.call('bill.saveConfig', {
+          active: box.querySelector('#dl_b_act').checked,
+          refLabel: v('b_lbl'),
+          refHint: v('b_hint'),
+          plans: parsePlans(v('b_plans')),
+          allowCustom: box.querySelector('#dl_b_cust').checked,
+          instructions: v('b_inst')
+        });
+        if (window.F0) await F0.load();
+        toast('Configuración de facturas guardada');
+        btn.textContent = 'Guardado ✓';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   const route0 = window.nfRoute;
   window.nfRoute = function (d) {
     route0.apply(this, arguments);
-    if (d && d.dl && S.me && (!d.to || d.to === S.me.id)) d.rep ? abrirRep('entregas') : run(orders);
+    if (d && S.me && (!d.to || String(d.to) === String(S.me.id))) {
+      if (d.bill) run(billsView);
+      else if (d.dl) d.rep ? abrirRep('entregas') : run(orders);
+    }
   };
 })();
