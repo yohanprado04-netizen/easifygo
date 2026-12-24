@@ -981,22 +981,49 @@ function h_bill_decide(array $in) {
   $saved = row('SELECT bp.*, b.name biz_name, p.name payer_acc FROM bill_payments bp JOIN users b ON b.id = bp.biz_id JOIN users p ON p.id = bp.payer_id WHERE bp.id = ?', [$id]);
   return bill_view($saved, $meId);
 }
-/** Sección Empresas: todas las cuentas de empresa verificadas, con sus categorías (la del negocio y las de sus publicaciones). */
+/** Sección Empresas: a qué se dedica cada una, según las palabras de su catálogo y de sus publicaciones. */
+const EMP_RUBROS = [
+  'Electrónica y tecnología' => 'celular|telefono|computador|portatil|televisor|tv|audifono|parlante|cargador|electronic[oa]|electrodomestico|nevera|lavadora|ventilador|impresora|tablet|consola|camara',
+  'Comidas y bebidas' => 'comida|almuerzo|desayuno|cena|hamburguesa|salchipapa|pizza|perro caliente|pollo|carne|pescado|arroz|jugo|bebida|granizado|gaseosa|helado|torta|pastel|pan|galleta|postre|empanada|restaurante',
+  'Ropa y calzado' => 'ropa|camisa|camiseta|blusa|pantalon|jean|vestido|falda|zapato|tenis|sandalia|calzado|gorra|uniforme|bolso',
+  'Joyería y accesorios' => 'joya|joyeria|anillo|cadena|arete|pulsera|collar|dije|reloj|oro|plata',
+  'Belleza y cuidado' => 'belleza|maquillaje|perfume|crema|shampoo|champu|cabello|peinado|manicure|unas acrilicas|barberia|corte de pelo',
+  'Hogar y ferretería' => 'mueble|cama|colchon|silla|mesa|sofa|ferreteria|herramienta|pintura|cemento|tornillo|cortina|cocina',
+  'Salud' => 'medicamento|farmacia|drogueria|vitamina|suplemento|odontolog[a-z]*|terapia|gimnasio',
+  'Vehículos y repuestos' => 'moto|motocicleta|carro|vehiculo|repuesto|llanta|aceite de motor|casco|lancha|motor',
+  'Educación y papelería' => 'curso|clases de|academia|colegio|libro|cuaderno|papeleria|utiles',
+  'Servicios' => 'servicio tecnico|servicios profesionales|reparacion|mantenimiento|instalacion|diseno|asesoria|transporte|hotel|hospedaje',
+];
+function emp_rubros(string $texto): array {
+  $t = strtr(mb_strtolower($texto, 'UTF-8'), ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);
+  $out = [];
+  foreach (EMP_RUBROS as $rubro => $palabras) if (preg_match('/\b(?:' . $palabras . ')(?:s|es)?\b/u', $t)) $out[] = $rubro;
+  return $out;
+}
+/** Cuentas verificadas registradas como Empresa (las registradas como Negocio no salen aquí). */
 function h_dl_empresas(array $in) {
   $bs = array_values(array_filter(rows("SELECT * FROM users WHERE acc_type = 'empresa' ORDER BY name"), 'dl_biz_ok'));
   if (!$bs) return [];
-  $ids = array_map(fn($b) => (int)$b['id'], $bs); $cats = []; $giro = [];
-  foreach (rows("SELECT DISTINCT l.user_id, c.name FROM listings l JOIN categories c ON c.id = l.category_id
-      WHERE l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND l.user_id IN (" . in_list($ids) . ')', $ids) as $r) $cats[(int)$r['user_id']][] = $r['name'];
+  $ids = array_map(fn($b) => (int)$b['id'], $bs); $perfil = []; $texto = [];
   try {
-    $nombres = defined('BIZ_CATEGORIES') ? BIZ_CATEGORIES : [];
-    foreach (rows('SELECT user_id, category FROM business_profiles WHERE user_id IN (' . in_list($ids) . ')', $ids) as $r)
-      if ((string)$r['category'] !== '') $giro[(int)$r['user_id']] = $nombres[$r['category']] ?? $r['category'];
+    foreach (rows('SELECT user_id, kind, category FROM business_profiles WHERE user_id IN (' . in_list($ids) . ')', $ids) as $r) $perfil[(int)$r['user_id']] = $r;
   } catch (Throwable $e) { error_log('[easifygo] dl_empresas: ' . $e->getMessage()); }
-  return array_map(function ($b) use ($cats, $giro) {
-    $id = (int)$b['id'];
-    return ['id'=>$id, 'name'=>$b['name'], 'town'=>dl_town_of($b), 'dc'=>substr((string)($b['mun_code'] ?? ''), 0, 2), 'mc'=>(string)($b['mun_code'] ?? ''),
-      'photo'=>$b['avatar'] ? img_url('avatar', $b['avatar']) : '',
-      'cats'=>array_values(array_unique(array_merge(isset($giro[$id]) ? [$giro[$id]] : [], $cats[$id] ?? [])))];
+  $bs = array_values(array_filter($bs, fn($b) => (($b['biz_kind'] ?? '') ?: ($perfil[(int)$b['id']]['kind'] ?? '')) !== 'negocio'));
+  if (!$bs) return [];
+  $ids = array_map(fn($b) => (int)$b['id'], $bs);
+  try {
+    foreach (rows('SELECT biz_id, name, section, description FROM catalog_items WHERE available = 1 AND biz_id IN (' . in_list($ids) . ')', $ids) as $r)
+      $texto[(int)$r['biz_id']][] = $r['name'] . ' ' . $r['section'] . ' ' . $r['description'];
+  } catch (Throwable $e) { error_log('[easifygo] dl_empresas: ' . $e->getMessage()); }
+  foreach (rows("SELECT * FROM listings WHERE status = 'ok' AND paused = 0 AND sold = 0 AND user_id IN (" . in_list($ids) . ')', $ids) as $r)
+    $texto[(int)$r['user_id']][] = $r['title'] . ' ' . $r['description'] . ' ' . implode(' ', array_column(items_of($r), 'd'));
+  $nombres = defined('BIZ_CATEGORIES') ? BIZ_CATEGORIES : [];
+  return array_map(function ($b) use ($perfil, $texto, $nombres) {
+    $id = (int)$b['id']; $todo = implode(' ', $texto[$id] ?? []);
+    $cats = emp_rubros($todo);
+    if (!$cats) { $c = (string)($perfil[$id]['category'] ?? ''); $cats = [$c !== '' && $c !== 'otro' ? ($nombres[$c] ?? $c) : 'Otros']; }
+    $mc = (string)($b['mun_code'] ?? '');
+    return ['id'=>$id, 'name'=>$b['name'], 'town'=>dl_town_of($b), 'dc'=>substr($mc, 0, 2), 'mc'=>$mc,
+      'photo'=>$b['avatar'] ? img_url('avatar', $b['avatar']) : '', 'cats'=>$cats, 'kw'=>mb_substr($todo, 0, 3000)];
   }, $bs);
 }

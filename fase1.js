@@ -790,7 +790,10 @@
   }
 
   // Sección Empresas: las empresas verificadas con sus categorías; al tocar una se abre su perfil.
-  let empresas = null, empresasAt = 0, empCat = '';
+  let empresas = null, empresasAt = 0, empCat = '', pintarEmpresas = null;
+  // Al cambiar departamento o municipio solo se llama a hl(): hay que repintar también las empresas.
+  const hl0 = window.hl;
+  window.hl = function () { const r = hl0.apply(this, arguments); pintarEmpresas?.(); return r; };
   async function seccionEmpresas() {
     if (!empresas || Date.now() - empresasAt > 60000) { empresas = await DB.call('dl.empresas'); empresasAt = Date.now(); }
     const lay = document.querySelector('#m .cw.lay');
@@ -799,8 +802,8 @@
     if (!box) { box = document.createElement('section'); box.className = 'cw'; box.dataset.empresas = '1'; lay.before(box); }
     const pintar = () => {
       const q = llano(document.querySelector('#q')?.value || S.q || '').trim();
-      const zona = empresas.filter(b => (!S.dep || b.dc === S.dep) && (!S.mun || b.mc === S.mun) && (!q || llano([b.name, b.town, ...b.cats].join(' ')).includes(q)));
-      const cats = [...new Set(zona.flatMap(b => b.cats))].sort();
+      const zona = empresas.filter(b => (!S.dep || b.dc === S.dep) && (!S.mun || b.mc === S.mun) && (!q || llano([b.name, b.town, ...b.cats, b.kw].join(' ')).includes(q)));
+      const cats = [...new Set(zona.flatMap(b => b.cats))].sort((a, b) => (a === 'Otros') - (b === 'Otros') || a.localeCompare(b, 'es'));
       if (empCat && !cats.includes(empCat)) empCat = '';
       const l = zona.filter(b => !empCat || b.cats.includes(empCat));
       box.innerHTML = `<div class="rh"><div class="rtw"><h2 class="rtt">Empresas</h2><span>${l.length}${l.length === 1 ? ' resultado' : ' resultados'}</span></div></div>`
@@ -812,9 +815,10 @@
         c.onkeydown = ev => { if (ev.key === 'Enter' && ev.target === c) c.onclick(); };
       });
     };
+    pintarEmpresas = () => { if (S.sec === 'emp' && box.isConnected) pintar(); };
     pintar();
     const inp = document.querySelector('#q');
-    if (inp && !inp.dataset.emp) { inp.dataset.emp = '1'; inp.addEventListener('input', () => { if (S.sec === 'emp' && box.isConnected) pintar(); }); }
+    if (inp && !inp.dataset.emp) { inp.dataset.emp = '1'; inp.addEventListener('input', () => pintarEmpresas?.()); }
   }
 
   // Pantallas del repartidor, iguales al boceto.
