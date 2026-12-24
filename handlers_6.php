@@ -981,3 +981,22 @@ function h_bill_decide(array $in) {
   $saved = row('SELECT bp.*, b.name biz_name, p.name payer_acc FROM bill_payments bp JOIN users b ON b.id = bp.biz_id JOIN users p ON p.id = bp.payer_id WHERE bp.id = ?', [$id]);
   return bill_view($saved, $meId);
 }
+/** Sección Empresas: todas las cuentas de empresa verificadas, con sus categorías (la del negocio y las de sus publicaciones). */
+function h_dl_empresas(array $in) {
+  $bs = array_values(array_filter(rows("SELECT * FROM users WHERE acc_type = 'empresa' ORDER BY name"), 'dl_biz_ok'));
+  if (!$bs) return [];
+  $ids = array_map(fn($b) => (int)$b['id'], $bs); $cats = []; $giro = [];
+  foreach (rows("SELECT DISTINCT l.user_id, c.name FROM listings l JOIN categories c ON c.id = l.category_id
+      WHERE l.status = 'ok' AND l.paused = 0 AND l.sold = 0 AND l.user_id IN (" . in_list($ids) . ')', $ids) as $r) $cats[(int)$r['user_id']][] = $r['name'];
+  try {
+    $nombres = defined('BIZ_CATEGORIES') ? BIZ_CATEGORIES : [];
+    foreach (rows('SELECT user_id, category FROM business_profiles WHERE user_id IN (' . in_list($ids) . ')', $ids) as $r)
+      if ((string)$r['category'] !== '') $giro[(int)$r['user_id']] = $nombres[$r['category']] ?? $r['category'];
+  } catch (Throwable $e) { error_log('[easifygo] dl_empresas: ' . $e->getMessage()); }
+  return array_map(function ($b) use ($cats, $giro) {
+    $id = (int)$b['id'];
+    return ['id'=>$id, 'name'=>$b['name'], 'town'=>dl_town_of($b), 'dc'=>substr((string)($b['mun_code'] ?? ''), 0, 2), 'mc'=>(string)($b['mun_code'] ?? ''),
+      'photo'=>$b['avatar'] ? img_url('avatar', $b['avatar']) : '',
+      'cats'=>array_values(array_unique(array_merge(isset($giro[$id]) ? [$giro[$id]] : [], $cats[$id] ?? [])))];
+  }, $bs);
+}

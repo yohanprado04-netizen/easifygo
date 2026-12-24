@@ -509,7 +509,7 @@
     + `<div class="dlshop-body">${shopModPills(b)}<b>${e(b.name)}</b><small>${shopSubLine(b)}</small>${b.hasBilling && !(S.me && String(S.me.id) === String(b.id)) ? `<button type="button" class="btn dlok dlshop-pay" data-pay-biz="${b.id}">${ic('tag', 15)} Pagar factura / plan</button>` : ''}</div></article>`;
 
   const render0 = window.render;
-  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); marcarRep(); if (enNegocios && S.tab === 'home') run(seccionNegocios); return r; };
+  window.render = function () { const r = render0.apply(this, arguments); tabs(); run(menu); marcarRep(); if (enNegocios && S.tab === 'home') run(seccionNegocios); else if (S.tab === 'home' && S.sec === 'emp') run(seccionEmpresas); return r; };
   tabs(); run(menu);
 
   // Lo que publican los negocios en su catálogo sale en Inicio, igual para todos.
@@ -630,7 +630,7 @@
       if (!after) return;
       const b = document.createElement('button');
       b.type = 'button'; b.dataset.shoptab = '1'; b.className = after.className.replace(/(^|\s)on(?=\s|$)/g, ''); b.textContent = 'Negocios'; b.dataset.t = b.dataset.s = 'Negocios';
-      b.onclick = () => { setEnNegocios(true); filtro = ''; S.q = ''; S.sec = 'all'; if (S.tab !== 'home') go('home'); else render(); document.querySelector('#m').scrollTop = 0; };
+      b.onclick = () => { filtro = ''; S.q = ''; S.sec = 'all'; if (S.tab !== 'home') go('home'); setEnNegocios(true); render(); document.querySelector('#m').scrollTop = 0; };
       after.after(b);
     });
   }
@@ -750,7 +750,7 @@
   // Negocios es una sección como las demás (también sin cuenta).
   for (const n of ['setSec', 'go']) {
     const f0 = window[n];
-    window[n] = function (t) { if (n === 'setSec' || t !== 'home') setEnNegocios(false); cerrarRep(); return f0.apply(this, arguments); };
+    window[n] = function (t) { setEnNegocios(false); cerrarRep(); return f0.apply(this, arguments); };
   }
   async function seccionNegocios() {
     setEnNegocios(true);
@@ -787,6 +787,34 @@
     window.__egFiltrarNegocios = pintarLista;
     if (q) q.oninput = () => { filtro = q.value; pintarLista(); };
     pintarLista();
+  }
+
+  // Sección Empresas: las empresas verificadas con sus categorías; al tocar una se abre su perfil.
+  let empresas = null, empresasAt = 0, empCat = '';
+  async function seccionEmpresas() {
+    if (!empresas || Date.now() - empresasAt > 60000) { empresas = await DB.call('dl.empresas'); empresasAt = Date.now(); }
+    const lay = document.querySelector('#m .cw.lay');
+    if (!lay || enNegocios || S.tab !== 'home' || S.sec !== 'emp' || !empresas.length) return;
+    let box = document.querySelector('#m [data-empresas]');
+    if (!box) { box = document.createElement('section'); box.className = 'cw'; box.dataset.empresas = '1'; lay.before(box); }
+    const pintar = () => {
+      const q = llano(document.querySelector('#q')?.value || S.q || '').trim();
+      const zona = empresas.filter(b => (!S.dep || b.dc === S.dep) && (!S.mun || b.mc === S.mun) && (!q || llano([b.name, b.town, ...b.cats].join(' ')).includes(q)));
+      const cats = [...new Set(zona.flatMap(b => b.cats))].sort();
+      if (empCat && !cats.includes(empCat)) empCat = '';
+      const l = zona.filter(b => !empCat || b.cats.includes(empCat));
+      box.innerHTML = `<div class="rh"><div class="rtw"><h2 class="rtt">Empresas</h2><span>${l.length}${l.length === 1 ? ' resultado' : ' resultados'}</span></div></div>`
+        + (cats.length ? `<div class="dlsecs" style="margin:0 0 14px">${['', ...cats].map(c => `<button type="button" class="${empCat === c ? 'on' : ''}" data-ec="${e(c)}">${c ? e(c) : 'Todas'}</button>`).join('')}</div>` : '')
+        + `<div class="grid" style="margin-bottom:18px">${l.map(b => `<article class="card dlshop" tabindex="0" role="button" data-emp="${b.id}"><div class="dlshop-media">${b.photo ? `<img src="${e(b.photo)}" alt="">` : `<div class="dlshop-ini">${e((b.name || '?').charAt(0))}</div>`}${townBadge(b.town)}</div><div class="dlshop-body">${b.cats.length ? `<div class="dlshop-mods">${b.cats.map(c => `<span class="dlmpill cat">${e(c)}</span>`).join('')}</div>` : ''}<b>${e(b.name)}</b><span class="cbtn">Ver perfil</span></div></article>`).join('')}</div>`;
+      box.querySelectorAll('[data-ec]').forEach(x => { x.onclick = () => { empCat = x.dataset.ec; pintar(); }; });
+      box.querySelectorAll('[data-emp]').forEach(c => {
+        c.onclick = () => pv(String(c.dataset.emp));
+        c.onkeydown = ev => { if (ev.key === 'Enter' && ev.target === c) c.onclick(); };
+      });
+    };
+    pintar();
+    const inp = document.querySelector('#q');
+    if (inp && !inp.dataset.emp) { inp.dataset.emp = '1'; inp.addEventListener('input', () => { if (S.sec === 'emp' && box.isConnected) pintar(); }); }
   }
 
   // Pantallas del repartidor, iguales al boceto.
