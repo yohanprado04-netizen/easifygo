@@ -146,9 +146,7 @@ function h_dl_shops(array $in) {
         : ", NULL bp_kind, NULL bp_cat, NULL bp_barrio, 1 has_catalog, 0 has_billing, 0 has_quotes, 'courier' delivery_mode")
     . " FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code"
     . ($withMods ? " LEFT JOIN business_profiles bp ON bp.user_id = u.id" : "")
-    . " WHERE u.acc_type = 'empresa' AND ("
-    . ($withMods ? "COALESCE(bp.has_billing, 0) = 1 OR COALESCE(bp.has_quotes, 0) = 1 OR " : "")
-    . "u.id IN (SELECT biz_id FROM catalog_items))
+    . " WHERE u.acc_type = 'empresa'
         ORDER BY (u.mun_code = ?) DESC, u.name",
     [$u['mun_code'] ?? '']
   );
@@ -174,13 +172,14 @@ function h_dl_shops(array $in) {
     $cntMap[$bid] = ($cntMap[$bid] ?? 0) + 1;
     $kwMap[$bid][] = trim($ci['name'] . ' ' . $ci['section'] . ' ' . $ci['description']);
   }
+  foreach (rows("SELECT user_id, title, description FROM listings WHERE status = 'ok' AND paused = 0 AND sold = 0 AND user_id IN (" . in_list($bids) . ')', $bids) as $l)
+    $kwMap[(int)$l['user_id']][] = $l['title'] . ' ' . mb_substr((string)$l['description'], 0, 200);   // buscar también por lo publicado
   $cats = defined('BIZ_CATEGORIES') ? BIZ_CATEGORIES : [];
   foreach ($valid as $bid => $b) {
     $cnt = $cntMap[$bid] ?? 0;
     $hasCat = array_key_exists('has_catalog', $b) && $b['has_catalog'] !== null ? ((bool)$b['has_catalog'] || $cnt > 0) : ($cnt > 0);
     $hasBil = !empty($b['has_billing']);
     $hasQuo = !empty($b['has_quotes']);
-    if (!$hasCat && !$hasBil && !$hasQuo) continue;
     $catCode = (string)($b['bp_cat'] ?? '');
     $catName = $catCode !== '' ? ($cats[$catCode] ?? $catCode) : '';
     $c = $hasCat ? dl_cfg($bid) : ['active' => false];
