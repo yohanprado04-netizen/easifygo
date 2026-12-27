@@ -475,7 +475,8 @@ function h_dl_status(array $in) {
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $u['id'], now()]);
   db()->commit();
   if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
-  if ($to === 'listo' && !$direct) foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
+  if ($to === 'listo' && !$direct) dl_block_table();
+  if ($to === 'listo' && !$direct) foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?) AND c.user_id NOT IN (SELECT courier_id FROM courier_block)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
     notify((int)$c['user_id'], "Pedido #$id listo para recoger", $u['name'] . ' · ' . $o['barrio'], ['tab'=>'profile', 'dl'=>$id, 'rep'=>1]);
   $recoge = $direct && $o['barrio'] === DL_RECOGE;
   if ($recoge && $to === 'listo') {   // solo avisar al cliente que ya puede pasar
@@ -515,16 +516,32 @@ function h_dl_confirm(array $in) {
 }
 
 /* ---------- Fase 2: repartidores. «Cerca» = mismo municipio del negocio. ---------- */
+/** Repartidores a los que el administrador les bloqueó los pedidos: ni avisos ni pedidos nuevos. */
+function dl_block_table(): void {
+  static $done = false; if ($done) return; $done = true;
+  try { db()->query('SELECT 1 FROM courier_block LIMIT 1'); return; } catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; }
+  foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . '/migrations/039_repartidor_bloqueo.sql')))) as $st) db()->exec($st);
+}
+function dl_blocked(int $id): bool { dl_block_table(); return (bool)val('SELECT 1 FROM courier_block WHERE courier_id = ?', [$id]); }
+function h_dl_courierBlock(array $in) {
+  need_admin(); dl_block_table(); $id = (int)($in['id'] ?? 0);
+  if (!val("SELECT 1 FROM couriers WHERE user_id = ? AND status = 'ok'", [$id])) jerr('Repartidor no encontrado', 404);
+  if (!empty($in['block'])) q('INSERT IGNORE INTO courier_block (courier_id) VALUES (?)', [$id]);
+  else q('DELETE FROM courier_block WHERE courier_id = ?', [$id]);
+  return true;
+}
 function dl_courier(int $id): ?array { return row('SELECT * FROM couriers WHERE user_id = ?', [$id]); }
 function dl_ready_courier(array $u): array {
   $c = dl_courier((int)$u['id']);
   if (!$c || $c['status'] !== 'ok' || !$c['active'] || $u['blocked']) jerr('Debes ser un repartidor aprobado y estar Activo', 403);
+  if (dl_blocked((int)$u['id'])) jerr('El administrador bloqueó tus pedidos', 403);
   return $c;
 }
 function h_dl_courier(array $in) {
   $u = need_user(); $me = (int)$u['id']; $c = dl_courier($me);
   $sel = 'SELECT o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
-  $free = $c && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
+  $bloq = $c && dl_blocked($me);
+  $free = $c && !$bloq && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
     ? rows("$sel WHERE o.status = 'listo' AND o.id NOT IN (SELECT order_id FROM order_direct) AND b.mun_code = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$u['mun_code'], $me, $me]) : [];
   // Antes de aceptar no se muestran los datos del cliente.
   $free = array_map(fn($o) => array_diff_key($o, ['ref'=>1, 'lat'=>1, 'lng'=>1, 'client'=>1]), $free);
@@ -533,7 +550,7 @@ function h_dl_courier(array $in) {
   unset($m);
   $gan = "SELECT COALESCE(SUM(o.fee), 0) FROM orders o JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? AND o.status = 'entregado'";
   $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
-  return ['status'=>$c['status'] ?? '', 'why'=>$c['why'] ?? '', 'active'=>!empty($c['active']), 'free'=>$free, 'mine'=>$mine, 'me'=>$me,
+  return ['blocked'=>$bloq, 'status'=>$c['status'] ?? '', 'why'=>$c['why'] ?? '', 'active'=>!empty($c['active']), 'free'=>$free, 'mine'=>$mine, 'me'=>$me,
     'won'=>['total'=>(int)val($gan, [$me]), 'today'=>(int)val("$gan AND EXISTS (SELECT 1 FROM order_history h WHERE h.order_id = o.id AND h.status = 'entregado' AND DATE(h.at - INTERVAL 5 HOUR) = ?)", [$me, $hoy])]];
 }
 function h_dl_apply(array $in) {
@@ -609,11 +626,11 @@ function h_dl_claim(array $in) {
   return true;
 }
 function h_dl_courierList(array $in) {
-  need_admin();
+  need_admin(); dl_block_table();
   return array_map(function ($c) {
     $f = []; foreach (json_decode($c['files'], true) ?: [] as $k => $p) $f[$k] = img_url('vf', $p);
-    return ['id'=>(int)$c['user_id'], 'files'=>$f] + array_intersect_key($c, array_flip(['full_name','doc','phone','barrio','vehicle','plate','ref_name','ref_phone','status','active','mun']));
-  }, rows("SELECT c.*, d.nom_mpio mun FROM couriers c JOIN users u ON u.id = c.user_id LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE c.status <> 'rej' ORDER BY c.status DESC"));
+    return ['id'=>(int)$c['user_id'], 'files'=>$f, 'blocked'=>(bool)$c['bloqueado']] + array_intersect_key($c, array_flip(['full_name','doc','phone','barrio','vehicle','plate','ref_name','ref_phone','status','active','mun']));
+  }, rows("SELECT c.*, d.nom_mpio mun, (cb.courier_id IS NOT NULL) bloqueado FROM couriers c JOIN users u ON u.id = c.user_id LEFT JOIN divipola d ON d.cod_mpio = u.mun_code LEFT JOIN courier_block cb ON cb.courier_id = c.user_id WHERE c.status <> 'rej' ORDER BY c.status DESC"));
 }
 function h_dl_courierDecide(array $in) {
   need_admin(); $id = (int)($in['id'] ?? 0); $ok = !empty($in['ok']); $why = s($in, 'reason', 160);

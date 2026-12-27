@@ -413,11 +413,22 @@
     i.onload = () => { const k = Math.min(1, 1600 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = i.width * k; c.height = i.height * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .85)); };
     i.onerror = () => no(new Error('No se pudo abrir la foto')); i.src = url;
   });
+  let repQ = '', repCiudad = '';   // búsqueda del administrador en Repartidores
+  const norm = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   async function courier() {
     box && (box.oninput = null);
     if (S.role === 'admin') {
       const list = await DB.call('dl.courierList');
-      show('Repartidores', err + (list.map(c => `<div class="box"><b>${e(c.full_name)}</b> · ${c.status === 'ok' ? (+c.active ? 'Activo' : 'Inactivo') : 'Pendiente'}<br>CC ${e(c.doc)} · ${e(c.phone)}<br>${e(c.mun)} · ${e(c.barrio)} · ${e(c.vehicle)} ${e(c.plate)}<br>Referencia: ${e(c.ref_name)} ${e(c.ref_phone)}<br>${Object.entries(c.files).map(([k, u]) => `<a href="${e(u)}" target="_blank">${e(k)}</a>`).join(' · ')}<br><button class="btn b4" data-id="${c.id}" data-ok="1"${c.status === 'ok' ? ' hidden' : ''}>Aprobar</button> <button class="btn b4" data-id="${c.id}" data-ok="">Rechazar</button></div>`).join('') || '<p>Sin registros.</p>'));
+      const muns = [...new Set(list.map(c => c.mun || 'Sin ciudad'))].sort((a, b) => a.localeCompare(b));
+      show('Repartidores', err + `<label>Buscar<input class="in" type="search" data-buscar-rep placeholder="Nombre, cédula o teléfono" value="${e(repQ)}"></label><label>Ciudad<select class="in" data-ciudad-rep><option value="">Todas las ciudades</option>${muns.map(m => `<option${m === repCiudad ? ' selected' : ''}>${e(m)}</option>`).join('')}</select></label><p class="dlhint" data-cuantos aria-live="polite"></p>` + (list.map(c => `<div class="box" data-rq="${e(norm(`${c.full_name} ${c.doc} ${c.phone}`))}" data-rm="${e(c.mun || 'Sin ciudad')}"><b>${e(c.full_name)}</b> · ${c.status === 'ok' ? (+c.active ? 'Activo' : 'Inactivo') : 'Pendiente'}${c.blocked ? ' · <b style="color:#b42318">Pedidos bloqueados</b>' : ''}<br>CC ${e(c.doc)} · ${e(c.phone)}<br>${e(c.mun)} · ${e(c.barrio)} · ${e(c.vehicle)} ${e(c.plate)}<br>Referencia: ${e(c.ref_name)} ${e(c.ref_phone)}<br>${Object.entries(c.files).map(([k, u]) => `<a href="${e(u)}" target="_blank">${e(k)}</a>`).join(' · ')}<br><button class="btn b4" data-id="${c.id}" data-ok="1"${c.status === 'ok' ? ' hidden' : ''}>Aprobar</button> <button class="btn b4" data-id="${c.id}" data-ok="">Rechazar</button>${c.status === 'ok' ? ` <button class="btn ${c.blocked ? 'dlok' : 'dlno'}" data-bloq="${c.id}" data-v="${c.blocked ? '' : '1'}">${c.blocked ? 'Desbloquear pedidos' : 'Bloquear pedidos'}</button>` : ''}</div>`).join('') || '<p>Sin registros.</p>'));
+      const filtrar = () => {
+        repQ = box.querySelector('[data-buscar-rep]').value; repCiudad = box.querySelector('[data-ciudad-rep]').value;
+        let n = 0;
+        box.querySelectorAll('[data-rq]').forEach(x => { x.hidden = !x.dataset.rq.includes(norm(repQ.trim())) || (!!repCiudad && x.dataset.rm !== repCiudad); if (!x.hidden) n++; });
+        box.querySelector('[data-cuantos]').textContent = n === 1 ? '1 repartidor' : `${n} repartidores`;
+      };
+      box.querySelector('[data-buscar-rep]').oninput = filtrar; box.querySelector('[data-ciudad-rep]').onchange = filtrar; filtrar();
+      box.querySelectorAll('[data-bloq]').forEach(b => b.onclick = safe(async () => { await DB.call('dl.courierBlock', { id: +b.dataset.bloq, block: !!b.dataset.v }); await courier(); }));
       box.querySelectorAll('[data-ok]').forEach(b => b.onclick = safe(async () => {
         let reason = '';
         if (!b.dataset.ok) { reason = prompt('Motivo'); if (reason === null) return; }
@@ -897,7 +908,7 @@
     let titulo = 'Entregas', h = '';
     if (v === 'entregas') {
       h = caja(`<label style="min-height:44px;display:flex;justify-content:space-between;align-items:center"><b>Estoy activo</b><input type="checkbox" data-on${d.active ? ' checked' : ''} style="width:24px;height:24px"></label>`)
-        + (curso ? boton(`Ver entregas en curso (${d.mine.filter(o => STEPS[o.status]).length})`, 'data-curso') : '') + sub('Pedidos listos para recoger')
+        + (curso ? boton(`Ver entregas en curso (${d.mine.filter(o => STEPS[o.status]).length})`, 'data-curso') : '') + sub(d.blocked ? 'El administrador bloqueó tus pedidos.' : 'Pedidos listos para recoger')
         + (d.free.map(o => caja(`<b>${e(o.biz)}</b><br>Entrega en: ${e(o.barrio)}<br>Cobras: ${$(+o.subtotal + +o.fee)} · Ganas: <b style="color:#0a7d3c">${$(o.fee)}</b><div style="margin-top:8px">${boton('Aceptar entrega', `data-take="${o.id}"`)}</div>`)).join('') || caja('No hay pedidos listos.'));
     } else if (v === 'curso') {
       titulo = 'Entregas en curso';
