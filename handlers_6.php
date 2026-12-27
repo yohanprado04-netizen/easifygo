@@ -108,13 +108,22 @@ function dl_var_stock(int $order, int $signo): bool {
   }
   return true;
 }
+/** «Yo lo recojo»: el pedido va como directo (sin repartidor ni domicilio) y con este texto en lugar del barrio. */
+const DL_RECOGE = 'Recoge en el negocio';
+function dl_local(int $biz): array {
+  $p = row('SELECT address, barrio, delivery_only FROM business_profiles WHERE user_id = ?', [$biz]);
+  return ['ok'=>!$p || !$p['delivery_only'], 'at'=>$p ? implode(', ', array_filter([$p['address'], $p['barrio']])) : ''];
+}
 function h_dl_menu(array $in) {
   if (!empty($in['listing'])) return dl_var_menu((int)$in['listing']);
   $u = row('SELECT u.*, COALESCE(NULLIF(d.municipio, \'\'), NULLIF(u.mun, \'\'), d.nom_mpio) town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id = ?', [(int)($in['biz'] ?? 0)]);
   if (!$u || !dl_biz_ok($u)) return null;
   $c = dl_cfg((int)$u['id']);
   if (!$c['active']) return null;
-  return ['direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'town'=>dl_town_of($u), 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'], 'zones'=>$c['zones'],
+  $local = dl_local((int)$u['id']);
+  return ['pickup'=>$c['courier'] && $local['ok'], 'pickupAt'=>$local['at'], 'direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'town'=>dl_town_of($u), 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'],
+    'zones'=>dl_zonas_hora($c['zones'] ?: dl_base((string)($u['mun_code'] ?? '')), (string)($u['mun_code'] ?? '')),
+    'turno'=>($u['mun_code'] ?? '') === '27001' ? (dl_es_dia() ? 'día' : 'noche') : '',
     'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
 }
 /** Inicio: últimos productos disponibles de los negocios que reciben pedidos. */
@@ -300,7 +309,34 @@ function dl_zones($list): array {
   }
   return $zones;
 }
-function dl_base(string $mun): array { return array_map(fn($r) => ['name'=>$r['name'], 'fee'=>(int)$r['fee']], rows('SELECT name, fee FROM delivery_mun_fees WHERE mun_code = ? ORDER BY name', [$mun])); }
+/** Carga una sola vez los barrios de Quibdó (tarifa de NOCHE). Después el administrador los edita en el panel. */
+function dl_seed_quibdo(): void {
+  static $hecho = false; if ($hecho) return; $hecho = true;
+  db()->exec('CREATE TABLE IF NOT EXISTS app_seeds (k VARCHAR(40) NOT NULL PRIMARY KEY)');
+  if (val('SELECT 1 FROM app_seeds WHERE k = ?', ['barrios_quibdo_1'])) return;
+  $lista = [
+    7000 => 'Centro|Cristo Rey|César Conto|Roma|Alameda Reyes|El Silencio|Pandeyuca|Yesca Grande|Yesquita|García Gómez|Chambacú|Chamblún|Venecia',
+    8000 => 'San Vicente|Valencia|San Martín|Pablo VI|Niño Jesús|Palenque|Kennedy|San José|Miraflores|Huapango|Monserrate|Subestación|Buenos Aires|Samper|Obrero|La Victoria|Santa Elena|La Unión|La Gloria|Álamos|Dos de Mayo|La Paz|Tomás Pérez|Julio Figueroa Villa|San Judas|Santa Ana|Porvenir|Santo Domingo|La Esmeralda',
+    9000 => 'El Reposo 1|El Reposo 2|La Fe|Villa del Socorro|El Caraño|Paraíso|Las Américas|Los Ángeles|Cohimbra|La Virgen del Carmen|La Playita|Las Mercedes|La Aurora|Horizonte|Las Palmas|Simón Bolívar|Nicolás Medrano|Alfonso López|San Francisco de Medrano|Las Brisas|Viento Libre|El Jardín|Los Rosales',
+    10000 => 'El Futuro|Mis Esfuerzos|Villa España|Obapo|Suba|Uribe Vélez|Piñal|Zona Minera|Las Margaritas|El Bosque|El Rocío|La Orquídea|Los Lirios|Las Dalias|Los Claveles',
+  ];
+  db()->beginTransaction();
+  if (q('INSERT IGNORE INTO app_seeds (k) VALUES (?)', ['barrios_quibdo_1'])->rowCount()) {
+    q('DELETE FROM delivery_mun_fees WHERE mun_code = ?', ['27001']);
+    foreach ($lista as $fee => $nombres) foreach (explode('|', $nombres) as $n) q('REPLACE INTO delivery_mun_fees VALUES (?,?,?)', ['27001', $n, $fee]);
+  }
+  db()->commit();
+}
+/** En Quibdó la tarifa general es la de noche; de 6:00 a. m. a 6:00 p. m. baja $2.000. Un precio propio del negocio no se toca. */
+function dl_es_dia(): bool { $h = (int)date('G'); return $h >= 6 && $h < 18; }
+function dl_zonas_hora(array $zonas, string $mun): array {
+  if ($mun !== '27001') return $zonas;
+  $base = array_column(dl_base($mun), 'fee', 'name');
+  if (!$zonas) foreach ($base as $n => $f) $zonas[] = ['name'=>(string)$n, 'fee'=>$f];
+  if (!dl_es_dia()) return $zonas;
+  return array_map(fn($z) => ($base[$z['name']] ?? null) === (int)$z['fee'] ? ['name'=>$z['name'], 'fee'=>max(0, (int)$z['fee'] - 2000)] : $z, $zonas);
+}
+function dl_base(string $mun): array { if ($mun === '27001') dl_seed_quibdo(); return array_map(fn($r) => ['name'=>$r['name'], 'fee'=>(int)$r['fee']], rows('SELECT name, fee FROM delivery_mun_fees WHERE mun_code = ? ORDER BY name', [$mun])); }
 function h_dl_baseSave(array $in) {
   need_admin(); $z = dl_zones($in['zones'] ?? []); $mun = s($in, 'mun', 5);
   if (!val('SELECT 1 FROM divipola WHERE cod_mpio = ?', [$mun])) jerr('Elige el municipio');
@@ -310,8 +346,11 @@ function h_dl_baseSave(array $in) {
 }
 function h_dl_config(array $in) {
   $u = need_user();
+  if ($u['role'] === 'admin' && ($m = s($in, 'mun', 5)) !== '' && !val('SELECT 1 FROM divipola WHERE cod_mpio = ?', [$m]))
+    $in['mun'] = (string)val('SELECT cod_mpio FROM divipola WHERE cod_dpto = ? ORDER BY cod_mpio LIMIT 1', [substr($m, 0, 2)]);
   return ['allowed'=>dl_biz_ok($u), 'base'=>dl_base($u['role'] === 'admin' ? s($in, 'mun', 5) : (string)($u['mun_code'] ?? '')),
-    'muns'=>$u['role'] === 'admin' ? rows("SELECT cod_mpio id, nom_mpio name FROM divipola WHERE cod_dpto = '27' ORDER BY nom_mpio") : [], 'cfg'=>dl_cfg((int)$u['id']), 'items'=>dl_products((int)$u['id'])];
+    'deps'=>$u['role'] === 'admin' ? rows('SELECT DISTINCT cod_dpto id, departamento name FROM divipola ORDER BY departamento') : [],
+    'muns'=>$u['role'] === 'admin' ? rows('SELECT cod_mpio id, nom_mpio name FROM divipola WHERE cod_dpto = ? ORDER BY nom_mpio', [substr(s($in, 'mun', 5) ?: '27001', 0, 2)]) : [], 'cfg'=>dl_cfg((int)$u['id']), 'items'=>dl_products((int)$u['id'])];
 }
 function h_dl_save(array $in) {
   $u = need_active();
@@ -320,7 +359,7 @@ function h_dl_save(array $in) {
   $from = s($in, 'from', 5); $to = s($in, 'to', 5);
   foreach ([$from, $to] as $t) if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t)) jerr('Horario no válido');
   if (isset($in['courier'])) q('REPLACE INTO dl_modes VALUES (?,?)', [$u['id'], (int)!empty($in['courier'])]);
-  if (!empty($in['active']) && !$zones && dl_courier_on((int)$u['id'])) jerr('Agrega al menos un barrio con su tarifa');
+  if (!empty($in['active']) && !$zones && !dl_base((string)($u['mun_code'] ?? '')) && dl_courier_on((int)$u['id'])) jerr('Agrega al menos un barrio con su tarifa');
   q('REPLACE INTO delivery_settings VALUES (?,?,?,?,?,?,?,?)', [$u['id'], (int)!empty($in['active']), (int)!empty($in['openNow']), $from, $to,
     max(0, min(1000000, (int)($in['min'] ?? 0))), json_encode($zones, JSON_UNESCAPED_UNICODE), json_encode(array_map('intval', (array)($in['off'] ?? [])))]);
   return h_dl_config([]);
@@ -333,10 +372,12 @@ function h_dl_order(array $in) {
   if ($m['biz'] === (int)$u['id']) jerr('No puedes pedirte a ti mismo');
   if (!$m['open']) jerr('El negocio está cerrado');
   $otro = !empty($in['otro']);   // barrio fuera de la lista: el negocio pone el precio del domicilio
-  $direct = !empty($m['direct']); $otro = $otro && !$direct;
-  $zone = ($otro || $direct) ? ['name'=>s($in, 'barrio', 80), 'fee'=>0] : current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80)));
+  $pickup = !empty($in['pickup']);
+  if ($pickup && empty($m['pickup'])) jerr('Este negocio no permite recoger el pedido');
+  $direct = !empty($m['direct']) || $pickup; $otro = $otro && !$direct;
+  $zone = $pickup ? ['name'=>DL_RECOGE, 'fee'=>0] : (($otro || $direct) ? ['name'=>s($in, 'barrio', 80), 'fee'=>0] : current(array_filter($m['zones'], fn($z) => $z['name'] === s($in, 'barrio', 80))));
   if (!$zone || mb_strlen($zone['name']) < 3) jerr($otro ? 'Escribe tu barrio' : 'Elige tu barrio');
-  $ref = s($in, 'ref', 160);
+  $ref = $pickup ? '' : s($in, 'ref', 160);
   if (mb_strlen($ref) < 4 && !$direct) jerr('Escribe una referencia para encontrarte');
   $sel = []; $sub = 0;
   foreach ($m['items'] as $p) {
@@ -351,8 +392,8 @@ function h_dl_order(array $in) {
   unset($x);
   $pay = $sub + $zone['fee'];   // el total sale de los precios del vendedor
   rate_limit('order|' . $u['id'], 5, 60);
-  $lat = is_numeric($in['lat'] ?? null) && abs((float)$in['lat']) <= 90 ? (float)$in['lat'] : null;
-  $lng = is_numeric($in['lng'] ?? null) && abs((float)$in['lng']) <= 180 ? (float)$in['lng'] : null;
+  $lat = !$pickup && is_numeric($in['lat'] ?? null) && abs((float)$in['lat']) <= 90 ? (float)$in['lat'] : null;
+  $lng = !$pickup && is_numeric($in['lng'] ?? null) && abs((float)$in['lng']) <= 180 ? (float)$in['lng'] : null;
   db()->beginTransaction();
   q('INSERT INTO orders (buyer_id,biz_id,barrio,ref,lat,lng,subtotal,fee,pay_with,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)', [$u['id'], $m['biz'], $zone['name'], $ref, $lat, $lng, $sub, $zone['fee'], $pay, now()]);
   $id = (int)db()->lastInsertId();
@@ -371,7 +412,7 @@ function h_dl_order(array $in) {
   }
   if ($otro) q('INSERT INTO order_quotes VALUES (?,?)', [$id, 'pendiente']);
   db()->commit();
-  dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . ($otro ? '. Productos: $' . number_format($sub, 0, ',', '.') . '. Falta el precio del domicilio' : '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.')) . '. Barrio: ' . $zone['name'] . '.');
+  dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . ($otro ? '. Productos: $' . number_format($sub, 0, ',', '.') . '. Falta el precio del domicilio' : ($pickup ? '. Total: $' . number_format($sub, 0, ',', '.') . '. ' . DL_RECOGE . '.' : '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.') . '. Barrio: ' . $zone['name'] . '.')));
   notify($m['biz'], "Nuevo pedido #$id", $u['name'] . ' · ' . $zone['name'], ['tab'=>'profile', 'dl'=>$id]);
   return ['id'=>$id];
 }
@@ -395,9 +436,9 @@ function h_dl_list(array $in) {
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
       'direct'=>(bool)$o['is_direct'],
       'quote'=>$o['status'] === 'creado' ? (string)($o['quote_state'] ?? '') : '',
-      'code'=>(int)$o['buyer_id'] === $me   // el cliente ve el de entrega; el negocio el de recogida desde que confirma
+      'code'=>$o['is_direct'] ? '' : ((int)$o['buyer_id'] === $me   // sin repartidor no hay códigos. El cliente ve el de entrega; el negocio el de recogida
         ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
-        : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes((int)$o['id'])['pickup'] : ''),
+        : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes((int)$o['id'])['pickup'] : '')),
       'items'=>$itemsByOrder[(int)$o['id']] ?? []], $os);
 }
 /** Historial del negocio: pedidos confirmados, repartidor y total ganado (solo entregados, sin domicilio). */
@@ -436,6 +477,14 @@ function h_dl_status(array $in) {
   if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
   if ($to === 'listo' && !$direct) foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
     notify((int)$c['user_id'], "Pedido #$id listo para recoger", $u['name'] . ' · ' . $o['barrio'], ['tab'=>'profile', 'dl'=>$id, 'rep'=>1]);
+  $recoge = $direct && $o['barrio'] === DL_RECOGE;
+  if ($recoge && $to === 'listo') {   // solo avisar al cliente que ya puede pasar
+    $at = dl_local((int)$u['id'])['at'];
+    $txt = 'Ya puedes pasar a recogerlo en ' . $u['name'] . ($at !== '' ? " ($at)" : '') . '.';
+    dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id LISTO. $txt");
+    notify((int)$o['buyer_id'], "Pedido #$id listo para recoger", $txt, ['tab'=>'profile', 'dl'=>$id]);
+    return true;
+  }
   if ($biz) dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id " . (['aceptado'=>'CONFIRMADO', 'rechazado'=>'RECHAZADO', 'preparando'=>'en preparación', 'listo'=>'listo para recoger', 'cancelado'=>'CANCELADO', 'entregado'=>'entregado'][$to]) . ($why ? ": $why" : '.'));
   notify((int)($biz ? $o['buyer_id'] : $o['biz_id']), "Pedido #$id: $to", $why, ['tab'=>'profile', 'dl'=>$id]);
   return true;

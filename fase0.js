@@ -125,7 +125,7 @@ ${[['empresa', 'building', 'Constituida legalmente, con NIT y Cámara de Comerci
 <label for="${p}_category">${t('Categoría o giro principal')}</label><select class="in" id="${p}_category" data-onchange="F0.catAuto('${p}')"><option value="">Elige una categoría</option>${Object.keys(CATS).map(k => `<option value="${k}">${CATS[k]}</option>`).join('')}</select>
 ${modsBlockHTML(p)}
 ${field(p, 'whatsapp', t('WhatsApp o teléfono de contacto'), 'type="tel" maxlength="30" placeholder="300 000 0000"')}
-${field(p, 'barrio', t('Barrio'), `maxlength="80" list="${p}_barrios"`)}<datalist id="${p}_barrios">${((window.Store && Store.barrios) || []).map(b => `<option value="${e(b)}">`).join('')}</datalist>
+${field(p, 'barrio', t('Barrio'), `maxlength="80" list="${p}_barrios"`)}<datalist id="${p}_barrios">${''}</datalist>
 ${field(p, 'address', t('Dirección o referencia del local'), 'maxlength="160" placeholder="Ej.: frente a la tienda La Esquina"')}
 <label class="chk2"><input type="checkbox" id="${p}_deliveryOnly"><span>Sin atención al público en local (virtual o solo domicilios)</span></label>
 ${fileIn(p, 'photos', t('Fotos del local, sede o productos (opcional ahora, máx. 3)'), 3, false, p === 'a' ? 'Puedes subirlas ahora o después desde Mi perfil.' : '')}

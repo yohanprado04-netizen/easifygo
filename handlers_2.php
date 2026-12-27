@@ -818,7 +818,7 @@ function h_admin_setBlocked(array $in) {
   if ($id === (int)$a['id']) jerr('No puedes bloquearte a ti mismo');
   $u = row("SELECT * FROM users WHERE id = ? AND role = 'user'", [$id]); if (!$u) jerr('Usuario no encontrado (los administradores no se bloquean)', 404);
   q('UPDATE users SET blocked = ? WHERE id = ?', [$b ? 1 : 0, $id]);
-  if ($b) pay_set('user', $id, false, $a, 'Cuenta bloqueada');
+  if ($b) { try { pay_set('user', $id, false, $a, 'Cuenta bloqueada'); } catch (Throwable $e) { error_log('[easifygo] bloquear: ' . $e->getMessage()); } }   // el bloqueo ya quedó hecho
   log_act('blk', ($b ? 'Bloqueó' : 'Desbloqueó') . ' la cuenta de ' . $u['name']); return true;
 }
 /** Un administrador nuevo primero se registra como usuario normal; luego se promueve. */

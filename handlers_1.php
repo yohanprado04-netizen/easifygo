@@ -666,6 +666,17 @@ function h_catalog_departments(array $in) {
   return array_map(fn($d) => [$d['cod_dpto'], $d['departamento']], rows('SELECT DISTINCT cod_dpto, departamento FROM divipola ORDER BY departamento'));
 }
 function h_catalog_barrios(array $in) { return array_column(rows('SELECT name FROM barrios ORDER BY name'), 'name'); }
+/** Barrios de UN municipio: los que puso el administrador; Quibdó además tiene la lista base. */
+function h_catalog_barriosMun(array $in) {
+  $mun = s($in, 'mun', 5); $out = [];
+  if (!preg_match('/^\d{5}$/', $mun)) return $out;
+  if ($mun === '27001' && function_exists('dl_seed_quibdo')) try { dl_seed_quibdo(); } catch (Throwable $e) { error_log('[easifygo] barrios: ' . $e->getMessage()); }
+  try { $out = array_column(rows('SELECT name FROM delivery_mun_fees WHERE mun_code = ?', [$mun]), 'name'); }
+  catch (Throwable $e) { error_log('[easifygo] barriosMun: ' . $e->getMessage()); }
+  if ($mun === '27001') $out = array_merge($out, h_catalog_barrios([]));
+  $out = array_values(array_unique($out)); sort($out, SORT_NATURAL | SORT_FLAG_CASE);
+  return $out;
+}
 
 /* =============================================================== PERFILES */
 function h_profiles_get(array $in) { $u = row('SELECT ' . USER_PUBLIC_COLS . ' FROM users WHERE id = ?', [(int)($in['id'] ?? 0)]); return $u ? m_user($u) : null; }

@@ -210,29 +210,37 @@
       + (m.open ? '' : `<p class="dlaviso">Cerrado ahora. Atiende de ${e(m.from)} a ${e(m.to)}.</p>`)
       + busca(m.items) + secs.map(x => `<h3 class="dlh" data-sec="${e(x)}">${e(x)}</h3>` + m.items.filter(p => (p.section || 'Productos') === x).map(card).join('')).join('')
       + '<div class="dlentrega"><button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>'
-      + '<h3 class="dlh">¿Dónde te lo entregamos?</h3>'
+      + (m.pickup ? '<h3 class="dlh">¿Cómo lo quieres recibir?</h3><label><input type="radio" name="dl_modo" value="dom" checked> A domicilio</label><label><input type="radio" name="dl_modo" value="rec"> Yo lo recojo (sin costo de domicilio)</label>'
+        + `<div data-recbox hidden><p class="dlhint">Te avisamos cuando esté listo.${m.pickupAt ? ' Lo recoges en: ' + e(m.pickupAt) + '.' : ''}</p></div>` : '')
+      + '<div data-dombox><h3 class="dlh">¿Dónde te lo entregamos?</h3>'
+      + (m.turno ? `<small>Tarifa de ${m.turno} (de 6:00 a. m. a 6:00 p. m. el domicilio cuesta $2.000 menos).</small>` : '')
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}<option value="" data-otro data-fee="0">Mi barrio no está en la lista</option></select></label><div data-otrobox hidden>${inp('otro', 'Escribe tu barrio')}<p class="dlhint">El negocio te envía el precio del domicilio y tú confirmas.</p></div>`
       + inp('ref', 'Referencia (ej. frente a la tienda X)')
-      + '<button type="button" class="btn b4" data-geo>Usar mi ubicación</button><p class="dlhint">Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map class="dlmap"></div></div>'
-      + `<div class="dlbar dlfin"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small>Pagas en efectivo al recibir.</small></div><div class="dlbar dlver"><button type="button" class="btn dlok" data-ver></button></div>`);
+      + '<button type="button" class="btn b4" data-geo>Usar mi ubicación</button><p class="dlhint">Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map class="dlmap"></div></div></div>'
+      + `<div class="dlbar dlfin"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small data-pago>Pagas en efectivo al recibir.</small></div><div class="dlbar dlver"><button type="button" class="btn dlok" data-ver></button></div>`);
     box.scrollTop = 0;
     const qs = () => [...box.querySelectorAll('[data-p]')];
     const guardado = carritos[m.biz] || {};
     if (elegido && !guardado[elegido]) guardado[elegido] = 1;
     qs().forEach(i => { i.value = Math.min(+i.dataset.max || 20, guardado[i.dataset.p] || 0); });
     const esOtro = () => box.querySelector('#dl_barrio').selectedOptions[0].hasAttribute('data-otro');
+    const recoge = () => !!box.querySelector('[name=dl_modo][value=rec]:checked');
     const sum = () => {
-      const otro = esOtro(); box.querySelector('[data-otrobox]').hidden = !otro;
+      const rec = recoge(), otro = !rec && esOtro(); box.querySelector('[data-otrobox]').hidden = !otro;
+      box.querySelector('[data-dombox]').hidden = rec;
+      const rb = box.querySelector('[data-recbox]'); if (rb) rb.hidden = !rec;
+      box.querySelector('[data-pago]').textContent = rec ? 'Pagas en efectivo al recoger.' : 'Pagas en efectivo al recibir.';
+      if (!rec && map) setTimeout(() => map.invalidateSize(), 50);
       carritos[m.biz] = Object.fromEntries(qs().map(i => [i.dataset.p, +i.value]));
       box.querySelector('[data-go]').textContent = otro ? 'Pedir precio del domicilio' : 'Enviar pedido';
-      const s = qs().reduce((t, i) => t + i.dataset.price * +i.value, 0), n = qs().reduce((t, i) => t + +i.value, 0), f = +box.querySelector('#dl_barrio').selectedOptions[0].dataset.fee;
-      box.querySelector('[data-sum]').innerHTML = n ? `<span>Productos (${n})</span><span>${$(s)}</span><span>Domicilio</span><span>${otro ? 'Por confirmar' : $(f)}</span><b>Total</b><b>${otro ? $(s) + ' + domicilio' : $(s + f)}</b>` : '';
+      const s = qs().reduce((t, i) => t + i.dataset.price * +i.value, 0), n = qs().reduce((t, i) => t + +i.value, 0), f = rec ? 0 : +box.querySelector('#dl_barrio').selectedOptions[0].dataset.fee;
+      box.querySelector('[data-sum]').innerHTML = n ? `<span>Productos (${n})</span><span>${$(s)}</span><span>Domicilio</span><span>${rec ? 'Lo recoges tú' : otro ? 'Por confirmar' : $(f)}</span><b>Total</b><b>${otro ? $(s) + ' + domicilio' : $(s + f)}</b>` : '';
       const ver = box.querySelector('[data-ver]'); ver.disabled = !n; ver.textContent = n ? `Confirmar selección (${n}) · ${$(s)}` : 'Elige tus productos';
       box.querySelector('[data-go]').disabled = !m.open || !n || s < m.min;
       qs().forEach(i => i.closest('.dlprod').classList.toggle('on', +i.value > 0));
     };
-    box.oninput = sum; sum();
     let map, pin;
+    box.oninput = sum; sum();
     const paso = p => {
       box.dataset.paso = p;
       const q = box.querySelector('[data-busca]');
@@ -265,12 +273,14 @@
     box.querySelector('[data-geo]').onclick = ev => navigator.geolocation.getCurrentPosition(p => { put(p.coords.latitude, p.coords.longitude); if (map) map.setView([pos.lat, pos.lng], 17); ev.target.textContent = 'Ubicación agregada ✓'; }, () => { ev.target.textContent = 'No se pudo; marca el mapa'; });
     box.querySelector('[data-go]').onclick = safe(async () => {
       const btn = box.querySelector('[data-go]'); btn.disabled = true;
-      try { await DB.call('dl.order', Object.assign({ biz: m.biz, barrio: esOtro() ? v('otro') : v('barrio'), otro: esOtro(), ref: v('ref'), qty: Object.fromEntries(qs().map(i => [i.dataset.p, +i.value])) }, pos)); }
+      const qty = Object.fromEntries(qs().map(i => [i.dataset.p, +i.value]));
+      try { await DB.call('dl.order', recoge() ? { biz: m.biz, pickup: true, qty } : Object.assign({ biz: m.biz, barrio: esOtro() ? v('otro') : v('barrio'), otro: esOtro(), ref: v('ref'), qty }, pos)); }
       finally { btn.disabled = false; }
       delete carritos[m.biz]; box.oninput = null; await orders();
     });
   }
 
+  const RECOGE = 'Recoge en el negocio';   // igual que DL_RECOGE en handlers_6.php
   const NEXT = { creado: ['aceptado', 'rechazado'], aceptado: ['preparando', 'listo', 'cancelado'], preparando: ['listo', 'cancelado'] };
   const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar', entregado: 'Marcar entregado' };
 
@@ -335,7 +345,7 @@
       const estado = o.quote === 'pendiente' ? 'por cotizar' : o.quote === 'enviado' ? 'por confirmar' : o.status;
       const extra = o.quote === 'pendiente' ? (o.mine ? '<p>Esperando que el negocio envíe el precio del domicilio.</p>' : `<label>Precio del domicilio<input class="in" type="number" inputmode="numeric" min="0" data-fee-in="${o.id}"></label><button class="btn dlok" data-quote="${o.id}">Enviar precio</button>`)
         : o.quote === 'enviado' ? (o.mine ? `<button class="btn dlok" data-ok="${o.id}">Confirmar pedido por ${$(o.sub + o.fee)}</button>` : '<p>Esperando que el cliente confirme.</p>') : '';
-      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · pago en efectivo${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
+      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · pago en efectivo${o.barrio === RECOGE ? ' al recoger' : ''}${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>') : ''));
     box.dataset.v = 'orders'; box.dataset.sig = JSON.stringify(crudo); badge(crudo);
     const btnR = box.querySelector('[data-r]'); if (btnR) btnR.onclick = safe(orders);
@@ -369,24 +379,27 @@
     const h = await DB.call('dl.history'); box.oninput = null;
     show('Historial', '<button class="btn b4" data-back>Volver</button>' + err
       + `<div class="box">Total ganado (pedidos entregados)<h2>${$(h.total)}</h2></div>`
-      + (h.orders.map(o => `<div class="box dlorder"><span class="dlst">${e(o.status)}</span><b>Pedido #${o.id}</b><br>Cliente: ${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>Entrega: ${e(o.barrio)} · ${e(o.ref)}<br>Fecha: ${e(o.date)}<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b><br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b></div>`).join('') || '<p>Aún no has confirmado pedidos.</p>'));
+      + (h.orders.map(o => `<div class="box dlorder"><span class="dlst">${e(o.status)}</span><b>Pedido #${o.id}</b><br>Cliente: ${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>Entrega: ${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}<br>Fecha: ${e(o.date)}${o.barrio === RECOGE ? '' : `<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b>`}<br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b></div>`).join('') || '<p>Aún no has confirmado pedidos.</p>'));
     box.querySelector('[data-back]').onclick = safe(orders);
   }
   async function config(mun = '27001') {
-    const { allowed, cfg: c, base, muns } = await DB.call('dl.config', { mun });
+    const { allowed, cfg: c, base, deps, muns } = await DB.call('dl.config', { mun });
+    if (muns.length && !muns.some(m => m.id === mun)) mun = muns[0].id;
     const txt = z => e(z.map(x => x.name + ': ' + x.fee).join('\n'));
     const parse = s => s.split('\n').map(l => l.match(/^(.+):\s*\$?([\d.]+)\s*$/)).filter(Boolean).map(m => ({ name: m[1].trim(), fee: +m[2].replace(/\./g, '') }));
     if (S.role === 'admin') {
-      show('Barrios y tarifas base', `<label>Municipio<select class="in" id="dl_mun">${muns.map(m => `<option value="${m.id}"${m.id === mun ? ' selected' : ''}>${e(m.name)}</option>`).join('')}</select></label><label>Uno por línea (Niño Jesús: 4000)<textarea class="in" id="dl_zones" rows="10">${txt(base)}</textarea></label>` + err + '<button class="btn dlok" data-save>Guardar</button>');
+      show('Barrios y tarifas base', `<label>Departamento<select class="in" id="dl_dep">${deps.map(d => `<option value="${d.id}"${d.id === mun.slice(0, 2) ? ' selected' : ''}>${e(d.name)}</option>`).join('')}</select></label><label>Municipio<select class="in" id="dl_mun">${muns.map(m => `<option value="${m.id}"${m.id === mun ? ' selected' : ''}>${e(m.name)}</option>`).join('')}</select></label><label>Uno por línea (Centro: 4000)<textarea class="in" id="dl_zones" rows="10">${txt(base)}</textarea></label>` + err + '<button class="btn dlok" data-save>Guardar</button>');
       box.querySelector('[data-save]').onclick = safe(async () => { await DB.call('dl.baseSave', { mun, zones: parse(v('zones')) }); toast('Guardado');
         box.querySelector('[data-save]').textContent = 'Guardado ✓'; });
       box.querySelector('#dl_mun').onchange = ev => run(() => config(ev.target.value));
+      // Al cambiar de departamento se abre su primer municipio (el código termina en 001 para la capital).
+      box.querySelector('#dl_dep').onchange = ev => run(() => config(ev.target.value + '001'));
       return;
     }
     if (!allowed) return show('Mis domicilios', '<p>Disponible para empresas y negocios aprobados y verificados.</p>');
     const chk = (id, label, on) => `<p><label><input type="checkbox" id="dl_${id}"${on ? ' checked' : ''}> ${label}</label></p>`;
     show('Mis domicilios', chk('active', 'Recibo pedidos', c.active) + chk('courier', 'Necesito repartidores', c.courier) + chk('open', 'Abierto (quítalo para cerrar ya)', c.openNow) + inp('from', 'Abre', c.from, 'time') + inp('to', 'Cierra', c.to, 'time') + inp('min', 'Pedido mínimo', c.min, 'number')
-      + `<label>Barrios y tarifa, uno por línea (Niño Jesús: 4000)<textarea class="in" id="dl_zones" rows="5">${txt(c.zones.length ? c.zones : base)}</textarea></label>`
+      + `<label>Barrios y tarifa, uno por línea (Centro: 4000)<textarea class="in" id="dl_zones" rows="5">${txt(c.zones.length ? c.zones : base)}</textarea></label>`
       + err + '<button class="btn dlok" data-save>Guardar</button>');
     box.querySelector('[data-save]').onclick = safe(async () => {
       const zones = parse(v('zones'));
