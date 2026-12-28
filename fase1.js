@@ -436,7 +436,10 @@
       if (!confirm(`¿Ya viste en tu banco o Nequi que llegaron ${b.dataset.total}?\n\nNo confirmes solo por la captura: puede ser falsa.`)) return;
       await DB.call('dl.payCheck', { id: +b.dataset.paid, ok: true }); await orders();
     }));
-    box.querySelectorAll('[data-nopaid]').forEach(b => b.onclick = safe(async () => { await DB.call('dl.payCheck', { id: +b.dataset.nopaid, ok: false }); await orders(); }));
+    box.querySelectorAll('[data-nopaid]').forEach(b => b.onclick = safe(async () => {
+      const reason = prompt('¿Por qué no aceptas el pago? El cliente verá este motivo.'); if (reason === null) return;
+      await DB.call('dl.payCheck', { id: +b.dataset.nopaid, ok: false, reason }); await orders();
+    }));
   }
   async function payConfig() {
     const p = await DB.call('dl.payInfo'); box.oninput = null;

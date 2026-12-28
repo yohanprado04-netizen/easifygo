@@ -196,12 +196,14 @@ function h_dl_payCheck(array $in) {
   $u = need_user(); $id = (int)($in['id'] ?? 0); $ok = !empty($in['ok']); dl_pay_tables();
   $o = row("SELECT o.* FROM orders o JOIN order_transfer t ON t.order_id = o.id WHERE o.id = ? AND o.biz_id = ? AND o.status = 'aceptado' AND t.state = 'enviado'", [$id, $u['id']]);
   if (!$o) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  $why = s($in, 'reason', 80);
+  if (!$ok && $why === '') jerr('Escribe el motivo para que el cliente lo sepa');
   $done = $ok ? q("UPDATE order_transfer SET state = 'pagado', deadline = NULL WHERE order_id = ? AND state = 'enviado'", [$id])
               : q("UPDATE order_transfer SET state = 'espera', deadline = ? WHERE order_id = ? AND state = 'enviado'", [time() + DL_PAY_MIN * 60, $id]);
   if (!$done->rowCount()) jerr('El pedido ya cambió', 409);
-  $txt = $ok ? 'Recibimos tu pago. ¡Gracias!' : 'Aún no nos llega tu pago. Revisa los datos y envía el comprobante otra vez en ' . DL_PAY_MIN . ' minutos o el pedido se cancela.';
+  $txt = $ok ? 'Recibimos tu pago. ¡Gracias!' : 'Pago no aceptado. Motivo: ' . $why . '. Reenvía en ' . DL_PAY_MIN . ' min o se cancela.';
   dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #" . dl_num($id) . ": $txt");
-  notify((int)$o['buyer_id'], "Pedido #" . dl_num($id) . ": " . ($ok ? 'pago recibido' : 'no llegó el pago'), $txt, ['tab'=>'profile', 'dl'=>$id]);
+  notify((int)$o['buyer_id'], "Pedido #" . dl_num($id) . ": " . ($ok ? 'pago recibido' : 'pago no aceptado'), $txt, ['tab'=>'profile', 'dl'=>$id]);
   return true;
 }
 /** La captura se guarda grande (hasta 2600 px) para que se puedan leer el valor, la fecha y la referencia. Se re-codifica para quitar metadatos. */
