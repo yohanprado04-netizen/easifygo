@@ -114,6 +114,134 @@ function dl_local(int $biz): array {
   $p = row('SELECT address, barrio, delivery_only FROM business_profiles WHERE user_id = ?', [$biz]);
   return ['ok'=>!$p || !$p['delivery_only'], 'at'=>$p ? implode(', ', array_filter([$p['address'], $p['barrio']])) : ''];
 }
+/* ---------- Pago por transferencia: se paga DESPUÉS de que el negocio confirma; él revisa su banco antes de dar el pago por recibido. ---------- */
+const DL_PAY_MIN = 20;   // minutos para enviar el comprobante
+function dl_pay_tables(): void {
+  static $done = false; if ($done) return; $done = true;
+  try { db()->query('SELECT 1 FROM order_transfer LIMIT 1'); db()->query('SELECT 1 FROM biz_payinfo LIMIT 1'); return; } catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; }
+  $sql = preg_replace('/^--.*$/m', '', (string)file_get_contents(ROOT . '/migrations/040_transferencias.sql'));
+  foreach (array_filter(array_map('trim', explode(';', $sql))) as $st) db()->exec($st);
+}
+function dl_payinfo(int $biz): ?array { dl_pay_tables(); return row('SELECT holder, llave, nequi, bancolombia FROM biz_payinfo WHERE biz_id = ?', [$biz]) ?: null; }
+function dl_transfer(int $order): ?array { dl_pay_tables(); return row('SELECT * FROM order_transfer WHERE order_id = ?', [$order]) ?: null; }
+function dl_money(int $n): string { return '$' . number_format($n, 0, ',', '.'); }
+function h_dl_payInfo(array $in) {
+  $u = need_active();
+  if (!dl_biz_ok($u)) jerr('Solo los negocios verificados pueden recibir transferencias', 403);
+  return dl_payinfo((int)$u['id']) ?? ['holder'=>'', 'llave'=>'', 'nequi'=>'', 'bancolombia'=>''];
+}
+function h_dl_paySave(array $in) {
+  $u = need_active();
+  if (!dl_biz_ok($u)) jerr('Solo los negocios verificados pueden recibir transferencias', 403);
+  dl_pay_tables();
+  if (!empty($in['off'])) { q('DELETE FROM biz_payinfo WHERE biz_id = ?', [$u['id']]); return true; }
+  $holder = s($in, 'holder', 80); $llave = s($in, 'llave', 80);
+  $nequi = preg_replace('/[\s.-]+/', '', s($in, 'nequi', 30)); $banco = preg_replace('/[\s.-]+/', '', s($in, 'bancolombia', 40));
+  if (mb_strlen($holder) < 3) jerr('Escribe el nombre del titular');
+  if ($llave === '' && $nequi === '' && $banco === '') jerr('Llena al menos uno: llave, Nequi o Bancolombia');
+  if ($nequi !== '' && !preg_match('/^3\d{9}$/', $nequi)) jerr('El número Nequi debe tener 10 dígitos y empezar por 3');
+  if ($banco !== '' && !preg_match('/^\d{9,16}$/', $banco)) jerr('La cuenta Bancolombia debe tener solo números (9 a 16)');
+  rate_limit('payinfo|' . $u['id'], 10, 60);
+  q('REPLACE INTO biz_payinfo (biz_id, holder, llave, nequi, bancolombia) VALUES (?,?,?,?,?)', [$u['id'], $holder, $llave, $nequi, $banco]);
+  notify((int)$u['id'], 'Cambiaron tus datos de transferencia', 'Si no fuiste tú, cambia tu contraseña y revisa los datos.', ['tab'=>'profile', 'dl'=>1]);
+  return true;
+}
+/** Devuelve las unidades apartadas al confirmar (se usa al cancelar un pedido ya confirmado). */
+function dl_restock(int $id, bool $direct): void {
+  foreach (rows('SELECT item_id, qty FROM order_stock WHERE order_id = ?', [$id]) as $x) q('UPDATE catalog_stock SET stock = stock + ? WHERE item_id = ?', [$x['qty'], $x['item_id']]);
+  if ($direct) dl_var_stock($id, 1);
+}
+/** Sin cron: los plazos vencidos se revisan cuando el cliente o el negocio abren sus pedidos. */
+function dl_pay_expire(int $me): void {
+  dl_pay_tables();
+  $os = rows("SELECT o.id, o.buyer_id, o.biz_id FROM orders o JOIN order_transfer t ON t.order_id = o.id WHERE (o.buyer_id = ? OR o.biz_id = ?) AND o.status = 'aceptado' AND t.state = 'espera' AND t.deadline < ?", [$me, $me, time()]);
+  foreach ($os as $o) {
+    $id = (int)$o['id'];
+    $direct = (bool)val('SELECT 1 FROM order_direct WHERE order_id = ?', [$id]);
+    db()->beginTransaction();
+    $t = row("SELECT order_id FROM order_transfer WHERE order_id = ? AND state = 'espera' AND deadline < ? FOR UPDATE", [$id, time()]);
+    if (!$t || !q("UPDATE orders SET status = 'cancelado', reason = 'No se envió el comprobante a tiempo' WHERE id = ? AND status = 'aceptado'", [$id])->rowCount()) { db()->rollBack(); continue; }
+    dl_restock($id, $direct);
+    q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'cancelado', $o['buyer_id'], now()]);
+    db()->commit();
+    dl_chat((int)$o['biz_id'], (int)$o['buyer_id'], "Pedido #$id CANCELADO: no se envió el comprobante a tiempo. Si ya habías pagado, escríbenos por aquí.");
+    foreach ([$o['buyer_id'], $o['biz_id']] as $to) notify((int)$to, "Pedido #$id cancelado", 'No se envió el comprobante a tiempo', ['tab'=>'profile', 'dl'=>$id]);
+  }
+}
+/** El cliente envía (o cambia) la captura de su transferencia. */
+function h_dl_payProof(array $in) {
+  $u = need_active(); $id = (int)($in['id'] ?? 0); $me = (int)$u['id'];
+  dl_pay_expire($me);
+  $o = row("SELECT o.* FROM orders o JOIN order_transfer t ON t.order_id = o.id WHERE o.id = ? AND o.buyer_id = ? AND o.status = 'aceptado' AND t.state <> 'pagado'", [$id, $me]);
+  if (!$o) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  rate_limit('proof|' . $me, 10, 60);
+  $rel = dl_proof_store((string)($in['proof'] ?? ''), $id);
+  $old = (string)val('SELECT proof FROM order_transfer WHERE order_id = ?', [$id]);
+  if (!q("UPDATE order_transfer SET state = 'enviado', proof = ?, deadline = NULL WHERE order_id = ? AND state <> 'pagado'", [$rel, $id])->rowCount()) { @unlink(STORAGE . '/pay/' . $rel); jerr('El pedido ya cambió', 409); }
+  if ($old !== '' && $old !== $rel) @unlink(STORAGE . '/pay/' . $old);
+  dl_chat($me, (int)$o['biz_id'], "Pedido #$id: ya pagué. Envié el comprobante; revísalo en Pedidos.");
+  notify((int)$o['biz_id'], "Pedido #$id: el cliente dice que ya pagó", 'Antes de confirmar, verifica en tu banco o Nequi que la plata llegó.', ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
+/** El negocio confirma que la plata llegó, o avisa que no. */
+function h_dl_payCheck(array $in) {
+  $u = need_user(); $id = (int)($in['id'] ?? 0); $ok = !empty($in['ok']); dl_pay_tables();
+  $o = row("SELECT o.* FROM orders o JOIN order_transfer t ON t.order_id = o.id WHERE o.id = ? AND o.biz_id = ? AND o.status = 'aceptado' AND t.state = 'enviado'", [$id, $u['id']]);
+  if (!$o) jerr('El pedido ya cambió. Actualiza la lista.', 409);
+  $done = $ok ? q("UPDATE order_transfer SET state = 'pagado', deadline = NULL WHERE order_id = ? AND state = 'enviado'", [$id])
+              : q("UPDATE order_transfer SET state = 'espera', deadline = ? WHERE order_id = ? AND state = 'enviado'", [time() + DL_PAY_MIN * 60, $id]);
+  if (!$done->rowCount()) jerr('El pedido ya cambió', 409);
+  $txt = $ok ? 'Recibimos tu pago. ¡Gracias!' : 'Aún no nos llega tu pago. Revisa los datos y envía el comprobante otra vez en ' . DL_PAY_MIN . ' minutos o el pedido se cancela.';
+  dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id: $txt");
+  notify((int)$o['buyer_id'], "Pedido #$id: " . ($ok ? 'pago recibido' : 'no llegó el pago'), $txt, ['tab'=>'profile', 'dl'=>$id]);
+  return true;
+}
+/** La captura se guarda grande (hasta 2600 px) para que se puedan leer el valor, la fecha y la referencia. Se re-codifica para quitar metadatos. */
+function dl_proof_store(string $v, int $order): string {
+  $max = (int)MAX_IMAGE_BYTES; $msg = 'La imagen es muy pesada (máx. ' . (int)($max / 1048576) . ' MB)';
+  if (str_starts_with($v, '@up:')) $bin = read_multipart_bytes($v, $max, $msg);
+  elseif (preg_match('#^data:image/(?:jpeg|png|webp);base64,(.+)$#s', $v, $m)) $bin = (string)base64_decode($m[1], true);
+  else jerr('Adjunta la captura del comprobante (JPG, PNG o WEBP)');
+  if ($bin === '' || strlen($bin) > $max) jerr($msg);
+  $info = @getimagesizefromstring($bin);
+  if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) jerr('El archivo no es una imagen');
+  [$w, $h] = $info;
+  if ($w < 200 || $h < 200) jerr('La imagen es muy pequeña: sube la captura completa');
+  if ($w * $h > 40_000_000) jerr('Dimensiones de imagen no permitidas');
+  $im = @imagecreatefromstring($bin); if (!$im) jerr('No se pudo procesar la imagen');
+  if ($info[2] === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+    $ex = @exif_read_data('data://image/jpeg;base64,' . base64_encode($bin));
+    $deg = [3 => 180, 6 => 270, 8 => 90][(int)($ex['Orientation'] ?? 1)] ?? 0;
+    if ($deg && ($rot = imagerotate($im, $deg, 0))) $im = $rot;
+  }
+  $w = imagesx($im); $h = imagesy($im); $k = min(1, 2600 / max($w, $h));
+  $nw = max(1, (int)round($w * $k)); $nh = max(1, (int)round($h * $k));
+  $bg = imagecreatetruecolor($nw, $nh); imagefill($bg, 0, 0, imagecolorallocate($bg, 255, 255, 255));
+  imagecopyresampled($bg, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
+  $dir = STORAGE . '/pay/' . $order;
+  if (!is_dir($dir) && !@mkdir($dir, 0750, true)) jerr('No se pudo guardar el comprobante', 500);
+  $rel = $order . '/' . bin2hex(random_bytes(10)) . '.jpg';
+  if (!imagejpeg($bg, STORAGE . '/pay/' . $rel, 94)) jerr('No se pudo guardar el comprobante', 500);
+  return $rel;
+}
+function dl_proof_url(int $order, ?string $rel): string {
+  return $rel ? (PHP_SAPI === 'cli' ? '' : app_base()) . 'api.php?a=payproof&o=' . $order . '&v=' . substr(basename($rel), 0, 8) : '';
+}
+/** GET api.php?a=payproof&o=ID — solo el cliente, el negocio del pedido o un administrador. */
+function serve_pay_proof(): never {
+  $u = me();
+  if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+  if (!$u) { http_response_code(401); exit; }
+  $id = (int)($_GET['o'] ?? 0);
+  try { $o = row('SELECT o.buyer_id, o.biz_id, t.proof FROM orders o JOIN order_transfer t ON t.order_id = o.id WHERE o.id = ?', [$id]); } catch (PDOException) { $o = null; }
+  if (!$o) { http_response_code(404); exit; }
+  if ($u['role'] !== 'admin' && (int)$o['buyer_id'] !== (int)$u['id'] && (int)$o['biz_id'] !== (int)$u['id']) { http_response_code(403); exit; }
+  $f = STORAGE . '/pay/' . $o['proof'];
+  if (!preg_match('#^\d+/[a-f0-9]{20}\.jpg$#', (string)$o['proof']) || !is_file($f)) { http_response_code(404); exit; }
+  header('Content-Type: image/jpeg'); header('X-Content-Type-Options: nosniff'); header('Cache-Control: private, max-age=3600'); header('Content-Length: ' . filesize($f));
+  readfile($f); exit;
+}
+
 function h_dl_menu(array $in) {
   if (!empty($in['listing'])) return dl_var_menu((int)$in['listing']);
   $u = row('SELECT u.*, COALESCE(NULLIF(d.municipio, \'\'), NULLIF(u.mun, \'\'), d.nom_mpio) town FROM users u LEFT JOIN divipola d ON d.cod_mpio = u.mun_code WHERE u.id = ?', [(int)($in['biz'] ?? 0)]);
@@ -121,7 +249,7 @@ function h_dl_menu(array $in) {
   $c = dl_cfg((int)$u['id']);
   if (!$c['active']) return null;
   $local = dl_local((int)$u['id']);
-  return ['pickup'=>$c['courier'] && $local['ok'], 'pickupAt'=>$local['at'], 'direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'town'=>dl_town_of($u), 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'],
+  return ['transfer'=>(bool)dl_payinfo((int)$u['id']), 'pickup'=>$c['courier'] && $local['ok'], 'pickupAt'=>$local['at'], 'direct'=>!$c['courier'], 'biz'=>(int)$u['id'], 'name'=>$u['name'], 'town'=>dl_town_of($u), 'open'=>dl_open($c), 'from'=>$c['from'], 'to'=>$c['to'], 'min'=>$c['min'],
     'zones'=>dl_zonas_hora($c['zones'] ?: dl_base((string)($u['mun_code'] ?? '')), (string)($u['mun_code'] ?? '')),
     'turno'=>($u['mun_code'] ?? '') === '27001' ? (dl_es_dia() ? 'día' : 'noche') : '',
     'items'=>array_values(array_filter(dl_products((int)$u['id']), fn($p) => $p['available']))];
@@ -391,6 +519,9 @@ function h_dl_order(array $in) {
   foreach ($sel as &$x) if (!empty($x[0]['bajo'])) $x[0]['title'] .= ' (bajo pedido)';   // lo ven el negocio y el cliente en el pedido y el chat
   unset($x);
   $pay = $sub + $zone['fee'];   // el total sale de los precios del vendedor
+  $transfer = ($in['method'] ?? '') === 'transfer';
+  if ($transfer && empty($m['transfer'])) jerr('Este negocio no recibe transferencias');
+  dl_pay_tables();
   rate_limit('order|' . $u['id'], 5, 60);
   $lat = !$pickup && is_numeric($in['lat'] ?? null) && abs((float)$in['lat']) <= 90 ? (float)$in['lat'] : null;
   $lng = !$pickup && is_numeric($in['lng'] ?? null) && abs((float)$in['lng']) <= 180 ? (float)$in['lng'] : null;
@@ -411,13 +542,15 @@ function h_dl_order(array $in) {
     }
   }
   if ($otro) q('INSERT INTO order_quotes VALUES (?,?)', [$id, 'pendiente']);
+  if ($transfer) q('INSERT INTO order_transfer (order_id) VALUES (?)', [$id]);
   db()->commit();
-  dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . ($otro ? '. Productos: $' . number_format($sub, 0, ',', '.') . '. Falta el precio del domicilio' : ($pickup ? '. Total: $' . number_format($sub, 0, ',', '.') . '. ' . DL_RECOGE . '.' : '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.') . '. Barrio: ' . $zone['name'] . '.')));
-  notify($m['biz'], "Nuevo pedido #$id", $u['name'] . ' · ' . $zone['name'], ['tab'=>'profile', 'dl'=>$id]);
+  dl_chat((int)$u['id'], $m['biz'], "Pedido #$id: " . implode(', ', array_map(fn($x) => $x[1] . '× ' . $x[0]['title'], $sel)) . ($otro ? '. Productos: $' . number_format($sub, 0, ',', '.') . '. Falta el precio del domicilio' : ($pickup ? '. Total: $' . number_format($sub, 0, ',', '.') . '. ' . DL_RECOGE . '.' : '. Total con domicilio: $' . number_format($sub + $zone['fee'], 0, ',', '.') . '. Barrio: ' . $zone['name'] . '.')) . ($transfer ? ' Pago por transferencia.' : ''));
+  notify($m['biz'], "Nuevo pedido #$id", $u['name'] . ' · ' . $zone['name'] . ($transfer ? ' · Transferencia' : ''), ['tab'=>'profile', 'dl'=>$id]);
   return ['id'=>$id];
 }
 function h_dl_list(array $in) {
   $u = need_user(); $me = (int)$u['id'];
+  dl_pay_expire($me);
   $os = rows('SELECT o.*, b.name bname, c.name cname, (od.order_id IS NOT NULL) is_direct, oq.state quote_state
               FROM orders o
               JOIN users b ON b.id = o.biz_id
@@ -432,9 +565,16 @@ function h_dl_list(array $in) {
   foreach (rows("SELECT order_id, title, qty FROM order_items WHERE order_id IN ($inO)", $oids) as $it) {
     $itemsByOrder[(int)$it['order_id']][] = ['title' => $it['title'], 'qty' => $it['qty']];
   }
+  $pays = [];
+  foreach (rows("SELECT * FROM order_transfer WHERE order_id IN ($inO)", $oids) as $t) $pays[(int)$t['order_id']] = $t;
+  $pago = function ($o) use ($pays, $me) {
+    $t = $pays[(int)$o['id']] ?? null; if (!$t) return null;
+    $ver = (int)$o['buyer_id'] === $me && $o['status'] === 'aceptado' && $t['state'] !== 'pagado';   // los datos de cobro solo se muestran cuando toca pagar
+    return ['state'=>$t['state'], 'proof'=>dl_proof_url((int)$o['id'], $t['proof']), 'until'=>$t['state'] === 'espera' && $o['status'] === 'aceptado' ? (int)$t['deadline'] : 0, 'info'=>$ver ? dl_payinfo((int)$o['biz_id']) : null];
+  };
   return array_map(fn($o) => ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
-      'direct'=>(bool)$o['is_direct'],
+      'direct'=>(bool)$o['is_direct'], 'pay'=>$pago($o),
       'quote'=>$o['status'] === 'creado' ? (string)($o['quote_state'] ?? '') : '',
       'code'=>$o['is_direct'] ? '' : ((int)$o['buyer_id'] === $me   // sin repartidor no hay códigos. El cliente ve el de entrega; el negocio el de recogida
         ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
@@ -444,10 +584,11 @@ function h_dl_list(array $in) {
 /** Historial del negocio: pedidos confirmados, repartidor y total ganado (solo entregados, sin domicilio). */
 function h_dl_history(array $in) {
   $u = need_user(); $me = (int)$u['id'];
-  $list = rows("SELECT o.*, c.name cname, r.name rname FROM orders o JOIN users c ON c.id = o.buyer_id LEFT JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN users r ON r.id = oc.courier_id WHERE o.biz_id = ? AND o.status NOT IN ('creado', 'rechazado', 'cancelado') ORDER BY o.id DESC LIMIT 100", [$me]);
+  dl_pay_tables();
+  $list = rows("SELECT o.*, c.name cname, r.name rname, t.state tstate, t.proof tproof FROM orders o JOIN users c ON c.id = o.buyer_id LEFT JOIN order_transfer t ON t.order_id = o.id LEFT JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN users r ON r.id = oc.courier_id WHERE o.biz_id = ? AND o.status NOT IN ('creado', 'rechazado', 'cancelado') ORDER BY o.id DESC LIMIT 100", [$me]);
   return ['total'=>(int)val("SELECT COALESCE(SUM(subtotal), 0) FROM orders WHERE biz_id = ? AND status = 'entregado'", [$me]),
     'orders'=>array_map(fn($o) => ['id'=>(int)$o['id'], 'status'=>$o['status'], 'who'=>$o['cname'], 'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'date'=>$o['created_at'],
-      'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'courier'=>$o['rname'], 'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])], $list)];
+      'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'courier'=>$o['rname'], 'transfer'=>$o['tstate'] !== null, 'proof'=>dl_proof_url((int)$o['id'], $o['tproof']), 'items'=>rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$o['id']])], $list)];
 }
 function h_dl_status(array $in) {
   $u = need_user(); $id = (int)($in['id'] ?? 0); $to = s($in, 'status', 12); $why = s($in, 'reason', 160);
@@ -455,6 +596,9 @@ function h_dl_status(array $in) {
   $biz = $o && (int)$o['biz_id'] === (int)$u['id'];
   if (!$o || (!$biz && (int)$o['buyer_id'] !== (int)$u['id'])) jerr('Pedido no encontrado', 404);
   $next = $biz ? ['creado'=>['aceptado','rechazado'], 'aceptado'=>['listo','preparando','cancelado'], 'preparando'=>['listo','cancelado']] : ['creado'=>['cancelado']];
+  $tr = dl_transfer($id);
+  if ($tr && !$biz && $tr['state'] === 'espera') $next['aceptado'] = ['cancelado'];   // todavía no ha pagado: puede desistir
+  if ($tr && $biz && $tr['state'] !== 'pagado' && in_array($to, ['preparando','listo','entregado'], true)) jerr('Primero confirma que recibiste el pago', 409);
   if ($to === 'aceptado' && val('SELECT 1 FROM order_quotes WHERE order_id = ?', [$id])) jerr('Primero envía el precio del domicilio y espera la confirmación del cliente', 409);
   $direct = (bool)val('SELECT 1 FROM order_direct WHERE order_id = ?', [$id]);
   if ($direct && $biz) $next['listo'] = ['entregado','cancelado'];
@@ -473,7 +617,16 @@ function h_dl_status(array $in) {
   if ($direct && $to === 'aceptado' && !dl_var_stock($id, -1)) { db()->rollBack(); jerr('No hay suficientes unidades en el anuncio', 409); }
   if ($direct && $to === 'cancelado' && $o['status'] !== 'creado') dl_var_stock($id, 1);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, $to, $u['id'], now()]);
+  if ($tr && $to === 'aceptado') q('UPDATE order_transfer SET deadline = ? WHERE order_id = ?', [time() + DL_PAY_MIN * 60, $id]);
   db()->commit();
+  if ($tr && $to === 'aceptado') {
+    $txt = 'CONFIRMADO. Transfiere ' . dl_money((int)$o['subtotal'] + (int)$o['fee']) . ' y sube el comprobante en Pedidos antes de ' . DL_PAY_MIN . ' minutos.';
+    dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #$id $txt");
+    notify((int)$o['buyer_id'], "Pedido #$id: ya puedes pagar", $txt, ['tab'=>'profile', 'dl'=>$id]);
+    if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
+    return true;
+  }
+  if ($tr && $biz && $to === 'cancelado' && $tr['state'] !== 'espera') $why .= '. Si ya pagaste, el negocio debe devolverte el dinero';
   if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
   if ($to === 'listo' && !$direct) dl_block_table();
   if ($to === 'listo' && !$direct) foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND r.mun_code = ? AND r.id NOT IN (?, ?) AND c.user_id NOT IN (SELECT courier_id FROM courier_block)", [$u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
@@ -539,7 +692,8 @@ function dl_ready_courier(array $u): array {
 }
 function h_dl_courier(array $in) {
   $u = need_user(); $me = (int)$u['id']; $c = dl_courier($me);
-  $sel = 'SELECT o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
+  dl_pay_tables();
+  $sel = 'SELECT (SELECT COUNT(*) FROM order_transfer t WHERE t.order_id = o.id) paid, o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
   $bloq = $c && dl_blocked($me);
   $free = $c && !$bloq && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
     ? rows("$sel WHERE o.status = 'listo' AND o.id NOT IN (SELECT order_id FROM order_direct) AND b.mun_code = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$u['mun_code'], $me, $me]) : [];
@@ -612,12 +766,13 @@ function h_dl_claim(array $in) {
   $o = row('SELECT o.*, b.mun_code mun FROM orders o JOIN users b ON b.id = o.biz_id WHERE o.id = ?', [$id]);
   if (!$o || $o['mun'] !== $u['mun_code'] || (int)$o['buyer_id'] === $me || (int)$o['biz_id'] === $me) jerr('Pedido no disponible', 404);
   dl_holds_table();
+  $prepago = (bool)dl_transfer($id);   // pagado por transferencia: no maneja efectivo del negocio
   db()->beginTransaction();
   if (row('SELECT order_id FROM order_holds WHERE order_id = ? AND courier_id <> ? AND until_ts > ? FOR UPDATE', [$id, $me, time()])) { db()->rollBack(); jerr('En espera: otro repartidor lo está confirmando', 409); }
   row('SELECT user_id FROM couriers WHERE user_id = ? FOR UPDATE', [$me]);   // dos aceptaciones a la vez no pueden saltarse el tope
   $d = dl_debt($me, (int)$o['biz_id']);
   if ($d['late']) { db()->rollBack(); jerr('Tienes dinero de días anteriores sin rendir a este negocio'); }
-  if ($d['total'] + (int)$o['subtotal'] > DL_CAP) { db()->rollBack(); jerr('Con este pedido pasarías el tope de $150.000 con este negocio. Rinde primero.'); }
+  if (!$prepago && $d['total'] + (int)$o['subtotal'] > DL_CAP) { db()->rollBack(); jerr('Con este pedido pasarías el tope de $150.000 con este negocio. Rinde primero.'); }
   if (!q("UPDATE orders SET status = 'asignado' WHERE id = ? AND status = 'listo' AND id NOT IN (SELECT order_id FROM order_direct)", [$id])->rowCount()) { db()->rollBack(); jerr('Otro repartidor ya tomó este pedido', 409); }
   q('INSERT INTO order_courier VALUES (?,?)', [$id, $me]);
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'asignado', $me, now()]);
@@ -657,14 +812,14 @@ function h_dl_advance(array $in) {
   if (!$o) jerr('Pedido no encontrado', 404);
   $from = ['recogido'=>['asignado'], 'en camino'=>['recogido'], 'entregado'=>['en camino'], 'no entregado'=>['recogido', 'en camino']];
   if (!in_array($o['status'], $from[$to] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
-  $k = dl_codes($id); $money = null;
+  $k = dl_codes($id); $money = null; $prepago = (bool)dl_transfer($id);
   if ($to === 'recogido' || $to === 'entregado') {
     rate_limit('code|' . $me . '|' . $id, 6, 15);
     if (s($in, 'code', 4) !== $k[$to === 'recogido' ? 'pickup' : 'delivery']) jerr('Código incorrecto');
   }
   if ($to === 'entregado') {
     $money = (int)($in['amount'] ?? 0);
-    if ($money !== (int)$o['subtotal'] + (int)$o['fee']) jerr('El monto cobrado debe ser igual al total del pedido');
+    if ($money !== ($prepago ? 0 : (int)$o['subtotal'] + (int)$o['fee'])) jerr('El monto cobrado debe ser igual al total del pedido');
   }
   if ($to === 'no entregado' && $why === '') jerr('Escribe el motivo');
   if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) jerr('El pedido ya cambió', 409);
@@ -691,27 +846,30 @@ function h_dl_couriers(array $in) {
 const DL_CAP = 150000;
 /** Lo que el repartidor debe (entregado sin rendir) a un negocio, lo que lleva en curso y si hay deuda de días anteriores. */
 function dl_debt(int $courier, int $biz): array {
+  dl_pay_tables();
   $r = row("SELECT COALESCE(SUM(CASE WHEN o.status = 'entregado' THEN o.subtotal END), 0) owed, COALESCE(SUM(o.subtotal), 0) total,
       MIN(CASE WHEN o.status = 'entregado' THEN (SELECT DATE(MAX(h.at) - INTERVAL 5 HOUR) FROM order_history h WHERE h.order_id = o.id AND h.status = 'entregado') END) since
     FROM orders o JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN order_settled s ON s.order_id = o.id
-    WHERE oc.courier_id = ? AND o.biz_id = ? AND s.order_id IS NULL AND o.status IN ('asignado','recogido','en camino','entregado')", [$courier, $biz]);
+    WHERE oc.courier_id = ? AND o.biz_id = ? AND o.id NOT IN (SELECT order_id FROM order_transfer) AND s.order_id IS NULL AND o.status IN ('asignado','recogido','en camino','entregado')", [$courier, $biz]);
   $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
   return ['owed'=>(int)$r['owed'], 'total'=>(int)$r['total'], 'late'=>$r['since'] !== null && $r['since'] < $hoy];
 }
 function h_dl_accounts(array $in) {
+  dl_pay_tables();
   $u = need_user(); $me = (int)$u['id']; $admin = $u['role'] === 'admin';
   $list = rows("SELECT oc.courier_id courier, o.biz_id biz, c.full_name cname, b.name bname, COUNT(*) n, SUM(o.subtotal) sold, SUM(o.fee) fees,
       SUM(CASE WHEN s.order_id IS NULL THEN o.subtotal ELSE 0 END) owed
     FROM orders o JOIN order_courier oc ON oc.order_id = o.id JOIN couriers c ON c.user_id = oc.courier_id JOIN users b ON b.id = o.biz_id LEFT JOIN order_settled s ON s.order_id = o.id
-    WHERE o.status = 'entregado'" . ($admin ? '' : ' AND (o.biz_id = ? OR oc.courier_id = ?)') . " GROUP BY oc.courier_id, o.biz_id, c.full_name, b.name ORDER BY owed DESC", $admin ? [] : [$me, $me]);
+    WHERE o.status = 'entregado' AND o.id NOT IN (SELECT order_id FROM order_transfer)" . ($admin ? '' : ' AND (o.biz_id = ? OR oc.courier_id = ?)') . " GROUP BY oc.courier_id, o.biz_id, c.full_name, b.name ORDER BY owed DESC", $admin ? [] : [$me, $me]);
   return ['cap'=>DL_CAP, 'list'=>array_map(fn($r) => $r + ['canConfirm'=>(int)$r['biz'] === $me && (int)$r['owed'] > 0, 'late'=>dl_debt((int)$r['courier'], (int)$r['biz'])['late']], $list)];
 }
 /** Solo el negocio confirma que recibió el dinero. El monto debe coincidir con lo pendiente en ese momento. */
 function h_dl_settle(array $in) {
+  dl_pay_tables();
   $u = need_user(); $me = (int)$u['id']; $courier = (int)($in['courier'] ?? 0);
   db()->beginTransaction();
   $os = rows("SELECT o.id, o.subtotal FROM orders o JOIN order_courier oc ON oc.order_id = o.id LEFT JOIN order_settled s ON s.order_id = o.id
-    WHERE o.biz_id = ? AND oc.courier_id = ? AND o.status = 'entregado' AND s.order_id IS NULL FOR UPDATE", [$me, $courier]);
+    WHERE o.biz_id = ? AND oc.courier_id = ? AND o.status = 'entregado' AND o.id NOT IN (SELECT order_id FROM order_transfer) AND s.order_id IS NULL FOR UPDATE", [$me, $courier]);
   $sum = (int)array_sum(array_column($os, 'subtotal'));
   if (!$os || $sum !== (int)($in['amount'] ?? 0)) { db()->rollBack(); jerr('El valor pendiente cambió. Actualiza la lista.', 409); }
   foreach ($os as $o) q('INSERT INTO order_settled VALUES (?,?)', [$o['id'], now()]);

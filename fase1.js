@@ -105,7 +105,7 @@
 
   // Negocio sin repartidor: productos de dos en dos, detalle al tocar, pedido en efectivo.
   function directo(m, elegido) {
-    const clave = m.listing ? 'v' + m.listing : m.biz; const qty = carritos[clave] || (carritos[clave] = {}); let barrio = '', pedido = false;
+    const clave = m.listing ? 'v' + m.listing : m.biz; const qty = carritos[clave] || (carritos[clave] = {}); let barrio = '', pedido = false, metodo = 'cash';
     const tope = p => p.bajo ? 20 : Math.min(20, p.stock ?? 20);
     const detalle = p => {
       let n = qty[p.id] || 1;
@@ -123,7 +123,7 @@
       if (pedido) show('Tu pedido', cerrado
         + '<div class="dlsel">' + sel.map(p => `<div><span>${qty[p.id]} × ${e(p.title)}<small>${$(p.price)} c/u${p.bajo ? ' · Bajo pedido' : ''}</small></span><b>${$(p.price * qty[p.id])}</b><button type="button" class="btn dlno" data-q="${p.id}">Quitar</button></div>`).join('') + '</div>'
         + '<button type="button" class="btn dlok dlmas" data-more>+ Agregar más productos</button>' + inp('barrio', 'Tu barrio', barrio)
-        + '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" checked> Efectivo</label></fieldset>' + err
+        + `<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" name="dl_pago" value="cash"${metodo === 'cash' ? ' checked' : ''}> Efectivo</label>${m.transfer ? `<label><input type="radio" name="dl_pago" value="transfer"${metodo === 'transfer' ? ' checked' : ''}> Transferencia</label><p class="dlhint">${AVISO_PAGO}</p>` : ''}</fieldset>` + err
         + `<div class="dlbar"><div data-sum><b>Total</b><b>${$(total)}</b></div><button class="btn dlok" data-go${m.open ? '' : ' disabled'}>Enviar pedido</button></div>`);
       else show(e(m.name), (m.town ? `<div class="dlsubhead">${townBadge(m.town, 'inline')}</div>` : '') + cerrado + busca(m.items)
         + '<div class="dlcat">' + m.items.map(p => `<button type="button" class="dlitem dltap" data-citem data-sec="${e(p.section || '')}" data-q="${itemQ(p)}" data-it="${p.id}">${p.photo ? `<img src="${e(p.photo)}" alt="">` : '<span class="dlnoph">Sin foto</span>'}<b>${e(p.title)}</b>${p.before ? `<s>${$(p.before)}</s>` : ''}<strong>${$(p.price)}${p.off ? ` · -${p.off}%` : ''}</strong>${stockInfo(p)}${qty[p.id] ? `<small class="dlinbag">${qty[p.id]} en tu pedido</small>` : ''}</button>`).join('') + '</div>'
@@ -135,10 +135,10 @@
       else if (m.listing) box.querySelector('[data-atras]').onclick = () => box.close();
       box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => detalle(m.items.find(p => String(p.id) === b.dataset.it)));
       box.querySelectorAll('[data-q]:not([data-citem])').forEach(b => b.onclick = () => { delete qty[b.dataset.q]; lista(); });
-      box.oninput = ev => { if (ev.target.id === 'dl_barrio') barrio = ev.target.value; };
+      box.oninput = ev => { if (ev.target.id === 'dl_barrio') barrio = ev.target.value; if (ev.target.name === 'dl_pago') metodo = ev.target.value; };
       box.querySelector('[data-go]')?.addEventListener('click', safe(async () => {
         const btn = box.querySelector('[data-go]'); btn.disabled = true;
-        try { await DB.call('dl.order', { biz: m.biz, listing: m.listing, barrio: v('barrio'), ref: '', qty }); } finally { btn.disabled = false; }
+        try { await DB.call('dl.order', { biz: m.biz, listing: m.listing, barrio: v('barrio'), ref: '', qty, method: metodo }); } finally { btn.disabled = false; }
         delete carritos[clave]; box.oninput = null; await orders();
       }));
     };
@@ -196,6 +196,7 @@
     filtrarCatalogo(root);
   });
 
+  const AVISO_PAGO = 'Cuando el negocio confirme tu pedido verás sus datos, pagas y subes la captura del comprobante.';
   const carritos = {};   // lo que la persona va agregando en cada negocio
   function cart(m, elegido) {
     if (m.direct) return directo(m, elegido);
@@ -217,6 +218,7 @@
       + `<label>Barrio<select class="in" id="dl_barrio">${m.zones.map(z => `<option value="${e(z.name)}" data-fee="${z.fee}">${e(z.name)} (${$(z.fee)})</option>`).join('')}<option value="" data-otro data-fee="0">Mi barrio no está en la lista</option></select></label><div data-otrobox hidden>${inp('otro', 'Escribe tu barrio')}<p class="dlhint">El negocio te envía el precio del domicilio y tú confirmas.</p></div>`
       + inp('ref', 'Referencia (ej. frente a la tienda X)')
       + '<button type="button" class="btn b4" data-geo>Usar mi ubicación</button><p class="dlhint">Toca el mapa o arrastra el pin hasta tu puerta.</p><div data-map class="dlmap"></div></div></div>'
+      + (m.transfer ? '<fieldset class="dlmodo"><legend>¿Cómo vas a pagar?</legend><label><input type="radio" name="dl_pago" value="cash" checked> Efectivo</label><label><input type="radio" name="dl_pago" value="transfer"> Transferencia</label></fieldset>' : '')
       + `<div class="dlbar dlfin"><div data-sum aria-live="polite"></div>${m.min ? `<small data-min>Pedido mínimo: ${$(m.min)}</small>` : ''}${err}<button class="btn dlok" data-go disabled>Enviar pedido</button><small data-pago>Pagas en efectivo al recibir.</small></div><div class="dlbar dlver"><button type="button" class="btn dlok" data-ver></button></div>`);
     box.scrollTop = 0;
     const qs = () => [...box.querySelectorAll('[data-p]')];
@@ -225,11 +227,12 @@
     qs().forEach(i => { i.value = Math.min(+i.dataset.max || 20, guardado[i.dataset.p] || 0); });
     const esOtro = () => box.querySelector('#dl_barrio').selectedOptions[0].hasAttribute('data-otro');
     const recoge = () => !!box.querySelector('[name=dl_modo][value=rec]:checked');
+    const porTransfer = () => !!box.querySelector('[name=dl_pago][value=transfer]:checked');
     const sum = () => {
       const rec = recoge(), otro = !rec && esOtro(); box.querySelector('[data-otrobox]').hidden = !otro;
       box.querySelector('[data-dombox]').hidden = rec;
       const rb = box.querySelector('[data-recbox]'); if (rb) rb.hidden = !rec;
-      box.querySelector('[data-pago]').textContent = rec ? 'Pagas en efectivo al recoger.' : 'Pagas en efectivo al recibir.';
+      box.querySelector('[data-pago]').textContent = porTransfer() ? AVISO_PAGO : rec ? 'Pagas en efectivo al recoger.' : 'Pagas en efectivo al recibir.';
       if (!rec && map) setTimeout(() => map.invalidateSize(), 50);
       carritos[m.biz] = Object.fromEntries(qs().map(i => [i.dataset.p, +i.value]));
       box.querySelector('[data-go]').textContent = otro ? 'Pedir precio del domicilio' : 'Enviar pedido';
@@ -273,8 +276,8 @@
     box.querySelector('[data-geo]').onclick = ev => navigator.geolocation.getCurrentPosition(p => { put(p.coords.latitude, p.coords.longitude); if (map) map.setView([pos.lat, pos.lng], 17); ev.target.textContent = 'Ubicación agregada ✓'; }, () => { ev.target.textContent = 'No se pudo; marca el mapa'; });
     box.querySelector('[data-go]').onclick = safe(async () => {
       const btn = box.querySelector('[data-go]'); btn.disabled = true;
-      const qty = Object.fromEntries(qs().map(i => [i.dataset.p, +i.value]));
-      try { await DB.call('dl.order', recoge() ? { biz: m.biz, pickup: true, qty } : Object.assign({ biz: m.biz, barrio: esOtro() ? v('otro') : v('barrio'), otro: esOtro(), ref: v('ref'), qty }, pos)); }
+      const qty = Object.fromEntries(qs().map(i => [i.dataset.p, +i.value])), method = porTransfer() ? 'transfer' : 'cash';
+      try { await DB.call('dl.order', recoge() ? { biz: m.biz, pickup: true, qty, method } : Object.assign({ biz: m.biz, barrio: esOtro() ? v('otro') : v('barrio'), otro: esOtro(), ref: v('ref'), qty, method }, pos)); }
       finally { btn.disabled = false; }
       delete carritos[m.biz]; box.oninput = null; await orders();
     });
@@ -325,7 +328,7 @@
     const nav = (attr, icon, text) => `<button type="button" class="dlact" ${attr}>${ic(icon, 22)}<span>${text}</span></button>`;
     let navHtml = '';
     if (role === 'biz') {
-      if (hasCat) navHtml += nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-hist', 'clock', 'Historial') + nav('data-acc', 'bag', 'Cuentas');
+      if (hasCat) navHtml += nav('data-cat', 'grid', 'Catálogo') + nav('data-cfg', 'case', 'Horario y barrios') + nav('data-hist', 'clock', 'Historial') + nav('data-acc', 'bag', 'Cuentas') + nav('data-paycfg', 'bag', 'Transferencias');
       if (mods.hasBilling) navHtml += nav('data-bills', 'tag', 'Facturas' + (pendFacturas ? ` (${pendFacturas})` : '')) + nav('data-bcfg', 'shield', 'Configurar facturas');
       else navHtml += nav('data-bills', 'tag', 'Mis facturas');
       navHtml += nav('data-pub-go', 'plus', 'Publicar') + nav('data-chat-go', 'chat', 'Mensajes') + nav('data-mods-go', 'building', 'Herramientas');
@@ -341,11 +344,12 @@
     const showOrdersSec = hasCat || list.length > 0;
     show(role === 'biz' ? myBizLabel() : 'Mis pedidos', '<div class="dlnav">' + navHtml + '</div>' + modBanner
       + (showOrdersSec ? `<div class="dlsec"><h3>${role === 'biz' && !hasCat ? 'Mis compras (' + list.length + ')' : 'Pedidos (' + list.length + ')'}</h3><button type="button" class="btn b4" data-r>Actualizar</button></div>` : '') + err + (showOrdersSec ? (list.map(o => {
-      const acts = o.mine ? (o.status === 'creado' ? ['cancelado'] : []) : o.quote ? ['rechazado'] : o.direct && o.status === 'listo' ? ['entregado', 'cancelado'] : NEXT[o.status] || [];
+      let acts = o.mine ? (o.status === 'creado' || (o.status === 'aceptado' && o.pay?.state === 'espera') ? ['cancelado'] : []) : o.quote ? ['rechazado'] : o.direct && o.status === 'listo' ? ['entregado', 'cancelado'] : NEXT[o.status] || [];
+      if (!o.mine && o.pay && o.pay.state !== 'pagado') acts = acts.filter(a => !/preparando|listo|entregado/.test(a));
       const estado = o.quote === 'pendiente' ? 'por cotizar' : o.quote === 'enviado' ? 'por confirmar' : o.status;
       const extra = o.quote === 'pendiente' ? (o.mine ? '<p>Esperando que el negocio envíe el precio del domicilio.</p>' : `<label>Precio del domicilio<input class="in" type="number" inputmode="numeric" min="0" data-fee-in="${o.id}"></label><button class="btn dlok" data-quote="${o.id}">Enviar precio</button>`)
         : o.quote === 'enviado' ? (o.mine ? `<button class="btn dlok" data-ok="${o.id}">Confirmar pedido por ${$(o.sub + o.fee)}</button>` : '<p>Esperando que el cliente confirme.</p>') : '';
-      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · pago en efectivo${o.barrio === RECOGE ? ' al recoger' : ''}${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
+      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>#${o.id}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · ${o.pay ? 'pago por transferencia' : 'pago en efectivo' + (o.barrio === RECOGE ? ' al recoger' : '')}${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}${pagoHtml(o)}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>') : ''));
     box.dataset.v = 'orders'; box.dataset.sig = JSON.stringify(crudo); badge(crudo);
     const btnR = box.querySelector('[data-r]'); if (btnR) btnR.onclick = safe(orders);
@@ -356,6 +360,8 @@
     }));
     box.querySelectorAll('[data-ok]').forEach(b => b.onclick = safe(async () => { await DB.call('dl.confirm', { id: +b.dataset.ok }); await orders(); }));
     box.querySelector('[data-hist]')?.addEventListener('click', safe(historial));
+    box.querySelector('[data-paycfg]')?.addEventListener('click', safe(payConfig));
+    enlazarPago();
     box.querySelector('[data-cat]')?.addEventListener('click', safe(catalog));
     box.querySelector('[data-shops]')?.addEventListener('click', safe(shops));
     box.querySelector('[data-cfg]')?.addEventListener('click', safe(() => config()));
@@ -375,11 +381,60 @@
       await DB.call('dl.status', { id: +b.dataset.id, status: b.dataset.s, reason }); await orders();
     }));
   }
+  const verComprobante = url => `<div class="dlpago-doc"><button type="button" class="dlph" data-ph="${e(JSON.stringify([url]))}" aria-label="Ampliar comprobante" style="width:120px;height:160px"><img src="${e(url)}" alt="Comprobante de pago" style="width:100%;height:100%;object-fit:contain"></button><br><a href="${e(url)}" target="_blank" rel="noopener">Abrir en tamaño completo</a></div>`;
+  const hora = t => new Date(t * 1000).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  const aviso = html => `<p style="background:#fff4d6;color:#5c4200;border:1px solid #e8b93a;border-radius:10px;padding:10px;margin:8px 0">${html}</p>`;
+  const subir = (o, t) => `<label><b>${t}</b><input class="in" type="file" accept="image/jpeg,image/png,image/webp" data-proof="${o.id}"></label>`;
+  function pagoHtml(o) {
+    const p = o.pay; if (!p || ['cancelado', 'rechazado'].includes(o.status)) return '';
+    const total = $(o.sub + o.fee);
+    const repart = !o.mine && !o.direct && p.state === 'pagado' && o.status !== 'entregado' ? aviso(`El cliente ya te pagó. <b>Págale ${$(o.fee)} en efectivo al repartidor</b> cuando le entregues el pedido.`) : '';
+    if (p.state === 'pagado') return `<p><b style="color:#0a7d3c">Pago confirmado ✓</b></p>${p.proof ? verComprobante(p.proof) : ''}${repart}`;
+    if (o.status === 'creado') return `<p>${o.mine ? 'Espera a que el negocio confirme para pagar.' : 'El cliente pagará por transferencia cuando confirmes.'}</p>`;
+    if (o.mine) {
+      const datos = p.info ? [['Llave', p.info.llave], ['Nequi', p.info.nequi], ['Bancolombia', p.info.bancolombia]].filter(x => x[1]).map(x => `<p style="margin:4px 0">${x[0]}: <b>${e(x[1])}</b> <button type="button" class="btn b4" data-copiar="${e(x[1])}">Copiar</button></p>`).join('') + `<p style="margin:4px 0">Titular: <b>${e(p.info.holder)}</b></p>` : '<p>El negocio quitó sus datos de transferencia. Escríbele por el chat.</p>';
+      if (p.state === 'enviado') return `<p><b>Comprobante enviado.</b> El negocio lo está revisando.</p>${verComprobante(p.proof)}<details><summary>Cambiar comprobante</summary>${subir(o, 'Nueva captura')}</details>`;
+      return aviso(`Transfiere <b>${total}</b> y sube la captura <b>antes de las ${hora(p.until)}</b>, o el pedido se cancela.`) + datos + subir(o, 'Subir comprobante');
+    }
+    if (p.state === 'espera') return `<p>Esperando que el cliente pague ${total} (hasta las ${hora(p.until)}).</p>${p.proof ? verComprobante(p.proof) : ''}`;
+    return aviso('<b>Antes de tocar «Pago recibido», abre tu app del banco o Nequi y comprueba que la plata llegó.</b> Una captura puede ser falsa o editada.')
+      + `<p>Debe haber llegado: <b>${total}</b></p>${verComprobante(p.proof)}<div class="dlacts"><button type="button" class="btn dlok" data-paid="${o.id}" data-total="${total}">Pago recibido</button> <button type="button" class="btn dlno" data-nopaid="${o.id}">No me llegó</button></div>`;
+  }
+  const grande = file => file.size <= 5.5e6 ? file : new Promise((ok, no) => {   // la captura va original; solo se reduce si pesa demasiado
+    const i = new Image(), url = URL.createObjectURL(file);
+    i.onload = () => { const k = Math.min(1, 2600 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = i.width * k; c.height = i.height * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .92)); };
+    i.onerror = () => no(new Error('No se pudo abrir la foto')); i.src = url;
+  });
+  function enlazarPago() {
+    box.querySelectorAll('[data-copiar]').forEach(b => b.onclick = () => navigator.clipboard?.writeText(b.dataset.copiar).then(() => { b.textContent = 'Copiado ✓'; }));
+    box.querySelectorAll('[data-proof]').forEach(i => i.onchange = safe(async () => {
+      const f = i.files[0]; if (!f) return;
+      i.disabled = true;
+      try { await DB.call('dl.payProof', { id: +i.dataset.proof, proof: await grande(f) }); }
+      catch (x) { i.disabled = false; i.value = ''; throw x; }
+      i.blur(); await orders(); toast('Comprobante enviado');
+    }));
+    box.querySelectorAll('[data-paid]').forEach(b => b.onclick = safe(async () => {
+      if (!confirm(`¿Ya viste en tu banco o Nequi que llegaron ${b.dataset.total}?\n\nNo confirmes solo por la captura: puede ser falsa.`)) return;
+      await DB.call('dl.payCheck', { id: +b.dataset.paid, ok: true }); await orders();
+    }));
+    box.querySelectorAll('[data-nopaid]').forEach(b => b.onclick = safe(async () => { await DB.call('dl.payCheck', { id: +b.dataset.nopaid, ok: false }); await orders(); }));
+  }
+  async function payConfig() {
+    const p = await DB.call('dl.payInfo'); box.oninput = null;
+    show('Transferencias', '<button class="btn b4" data-back>Volver</button><p>Llena al menos uno para que tus clientes puedan pagarte por transferencia.</p>'
+      + inp('holder', 'Nombre del titular', p.holder) + inp('llave', 'Llave (Bre-B)', p.llave) + inp('nequi', 'Número Nequi', p.nequi, 'tel') + inp('bancolombia', 'Cuenta Bancolombia', p.bancolombia)
+      + aviso('<b>Revisa cada comprobante en tu banco o Nequi antes de confirmar el pago.</b> Una captura puede ser falsa. Si vendes con repartidor, le pagas el domicilio en efectivo al entregarle el pedido.')
+      + err + '<button class="btn dlok" data-save>Guardar</button> ' + (p.holder ? '<button class="btn dlno" data-off>Dejar de recibir transferencias</button>' : ''));
+    box.querySelector('[data-back]').onclick = safe(orders);
+    box.querySelector('[data-save]').onclick = safe(async () => { await DB.call('dl.paySave', { holder: v('holder'), llave: v('llave'), nequi: v('nequi'), bancolombia: v('bancolombia') }); box.querySelector('[data-save]').textContent = 'Guardado ✓'; });
+    box.querySelector('[data-off]')?.addEventListener('click', safe(async () => { await DB.call('dl.paySave', { off: true }); await orders(); }));
+  }
   async function historial() {
     const h = await DB.call('dl.history'); box.oninput = null;
     show('Historial', '<button class="btn b4" data-back>Volver</button>' + err
       + `<div class="box">Total ganado (pedidos entregados)<h2>${$(h.total)}</h2></div>`
-      + (h.orders.map(o => `<div class="box dlorder"><span class="dlst">${e(o.status)}</span><b>Pedido #${o.id}</b><br>Cliente: ${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>Entrega: ${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}<br>Fecha: ${e(o.date)}${o.barrio === RECOGE ? '' : `<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b>`}<br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b></div>`).join('') || '<p>Aún no has confirmado pedidos.</p>'));
+      + (h.orders.map(o => `<div class="box dlorder"><span class="dlst">${e(o.status)}</span><b>Pedido #${o.id}</b><br>Cliente: ${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>Entrega: ${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}<br>Fecha: ${e(o.date)}${o.barrio === RECOGE ? '' : `<br>Repartidor: <b>${e(o.courier || 'Aún sin asignar')}</b>`}<br>Productos ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>${o.transfer ? '<br>Pagó por transferencia' + (o.proof ? verComprobante(o.proof) : '') : ''}</div>`).join('') || '<p>Aún no has confirmado pedidos.</p>'));
     box.querySelector('[data-back]').onclick = safe(orders);
   }
   async function config(mun = '27001') {
@@ -452,7 +507,7 @@
       return;
     }
     if (d.status === 'pend') return show('Repartidor', '<p>Tu registro está en revisión.</p>');
-    const card = (o, mine) => `<div class="box"><b>#${o.id} · ${e(o.status)}</b><br>Recoger en ${e(o.biz)}<br>Entregar en ${e(o.barrio)}${mine ? ` · ${e(o.ref)} · ${e(o.client)}` : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>Cobras ${$(+o.subtotal + +o.fee)} (tu domicilio: ${$(o.fee)})<br>${mine ? (STEPS[o.status] || []).map(s => `<button class="btn b4" data-adv="${s}" data-o="${o.id}" data-total="${+o.subtotal + +o.fee}">${STEP[s]}</button>`).join(' ') : `<button class="btn b4" data-take="${o.id}">Aceptar pedido</button>`}</div>`;
+    const card = (o, mine) => `<div class="box"><b>#${o.id} · ${e(o.status)}</b><br>Recoger en ${e(o.biz)}<br>Entregar en ${e(o.barrio)}${mine ? ` · ${e(o.ref)} · ${e(o.client)}` : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${+o.paid ? `<b>Ya está pagado: no le cobres al cliente.</b> El negocio te paga ${$(o.fee)} al recoger` : `Cobras ${$(+o.subtotal + +o.fee)} (tu domicilio: ${$(o.fee)})`}<br>${mine ? (STEPS[o.status] || []).map(s => `<button class="btn b4" data-adv="${s}" data-o="${o.id}" data-total="${+o.paid ? 0 : +o.subtotal + +o.fee}">${STEP[s]}</button>`).join(' ') : `<button class="btn b4" data-take="${o.id}">Aceptar pedido</button>`}</div>`;
     show('Entregas', `<button class="btn b4" data-acc>Mi efectivo</button><p><label><input type="checkbox" data-on${d.active ? ' checked' : ''}> Activo (recibir pedidos de mi municipio)</label></p><button class="btn b4" data-r>Actualizar</button>` + err
       + '<h3>Disponibles</h3>' + (d.free.map(o => card(o)).join('') || '<p>No hay pedidos.</p>') + '<h3>Mis pedidos</h3>' + d.mine.map(o => card(o, true)).join(''));
     box.querySelector('[data-on]').onchange = ev => run(async () => { await DB.call('dl.active', { on: ev.target.checked }); await courier(); });
@@ -461,7 +516,7 @@
     box.querySelectorAll('[data-adv]').forEach(b => b.onclick = safe(async () => {
       const to = b.dataset.adv, data = { id: +b.dataset.o, status: to };
       if (to === 'recogido') data.code = prompt('Código de recogida (lo tiene el negocio)');
-      if (to === 'entregado') { data.code = prompt('Código de entrega (lo tiene el cliente)'); if (data.code !== null) data.amount = confirm('¿Cobraste ' + $(b.dataset.total) + ' en efectivo?') ? +b.dataset.total : null; }
+      if (to === 'entregado') { data.code = prompt('Código de entrega (lo tiene el cliente)'); if (data.code !== null) data.amount = confirm(+b.dataset.total ? '¿Cobraste ' + $(b.dataset.total) + ' en efectivo?' : 'Ya estaba pagado. ¿Entregaste el pedido?') ? +b.dataset.total : null; }
       if (to === 'no entregado') data.reason = prompt('Motivo');
       if (Object.values(data).includes(null)) return;
       await DB.call('dl.advance', data); await courier();
@@ -708,7 +763,7 @@
       } else {
         if (Array.isArray(r.orders)) {
           badge(r.orders);
-          if (box?.open && box.dataset.v === 'orders' && box.dataset.sig !== JSON.stringify(r.orders) && !escribiendo()) {
+          if (box?.open && box.dataset.v === 'orders' && box.dataset.sig !== JSON.stringify(r.orders) && !escribiendo() && !document.querySelector('#lb')) {
             const y = box.scrollTop; await orders(); box.scrollTop = y;
           }
         }
@@ -909,17 +964,17 @@
     if (v === 'entregas') {
       h = caja(`<label style="min-height:44px;display:flex;justify-content:space-between;align-items:center"><b>Estoy activo</b><input type="checkbox" data-on${d.active ? ' checked' : ''} style="width:24px;height:24px"></label>`)
         + (curso ? boton(`Ver entregas en curso (${d.mine.filter(o => STEPS[o.status]).length})`, 'data-curso') : '') + sub(d.blocked ? 'El administrador bloqueó tus pedidos.' : 'Pedidos listos para recoger')
-        + (d.free.map(o => caja(`<b>${e(o.biz)}</b><br>Entrega en: ${e(o.barrio)}<br>Cobras: ${$(+o.subtotal + +o.fee)} · Ganas: <b style="color:#0a7d3c">${$(o.fee)}</b><div style="margin-top:8px">${boton('Aceptar entrega', `data-take="${o.id}"`)}</div>`)).join('') || caja('No hay pedidos listos.'));
+        + (d.free.map(o => caja(`<b>${e(o.biz)}</b><br>Entrega en: ${e(o.barrio)}<br>${+o.paid ? 'Ya pagado: el negocio te paga el domicilio' : `Cobras: ${$(+o.subtotal + +o.fee)}`} · Ganas: <b style="color:#0a7d3c">${$(o.fee)}</b><div style="margin-top:8px">${boton('Aceptar entrega', `data-take="${o.id}"`)}</div>`)).join('') || caja('No hay pedidos listos.'));
     } else if (v === 'curso') {
       titulo = 'Entregas en curso';
       h = d.mine.filter(o => STEPS[o.status]).map(o => {
         const paso = { asignado: 0, recogido: 1, 'en camino': 2 }[o.status], adv = (t, to, lleno = true) => boton(t, `data-adv="${to}" data-id="${o.id}"`, lleno);
         const no = `<button data-adv="no entregado" data-id="${o.id}" class="btn dlno">No pude entregar</button>`;
-        return caja(`<b style="font-size:17px">${e(o.client)}</b><br>Pedido #${o.id} · ${e(o.biz)}<br>${o.items.map(i => i.qty + ' × ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}<br>Cobras: <b>${$(+o.subtotal + +o.fee)}</b>`
+        return caja(`<b style="font-size:17px">${e(o.client)}</b><br>Pedido #${o.id} · ${e(o.biz)}<br>${o.items.map(i => i.qty + ' × ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}<br>${+o.paid ? `<b>Ya está pagado: no le cobres al cliente.</b> El negocio te paga ${$(o.fee)} al recoger.` : `Cobras: <b>${$(+o.subtotal + +o.fee)}</b>`}`
           + '<div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">' + (o.lat ? boton('Abrir mapa', `data-mapa="${o.id}"`, false) : '')
           + (paso === 0 ? campo('rep_code_' + o.id, `Código de recogida (pídelo a ${e(o.biz)})`, '4 dígitos') + adv('Recogí el pedido', 'recogido')
             : paso === 1 ? adv('Voy en camino', 'en camino') + no
-            : campo('rep_code_' + o.id, `Código de entrega (pídelo a ${e(o.client)})`, '4 dígitos') + campo('rep_amount_' + o.id, 'Dinero cobrado', $(+o.subtotal + +o.fee)) + adv('Entregado y cobrado', 'entregado') + no) + '</div>');
+            : campo('rep_code_' + o.id, `Código de entrega (pídelo a ${e(o.client)})`, '4 dígitos') + (+o.paid ? adv('Entregado', 'entregado') : campo('rep_amount_' + o.id, 'Dinero cobrado', $(+o.subtotal + +o.fee)) + adv('Entregado y cobrado', 'entregado')) + no) + '</div>');
       }).join('') || caja('No tienes entregas en curso.');
     } else {
       titulo = 'Mi dinero';
@@ -942,7 +997,7 @@
     el.querySelectorAll('[data-adv]').forEach(b => b.onclick = () => run(async () => {
       const to = b.dataset.adv, data = { id: +b.dataset.id, status: to };
       if (to === 'recogido' || to === 'entregado') data.code = el.querySelector('#rep_code_' + data.id).value.trim();
-      if (to === 'entregado') data.amount = +el.querySelector('#rep_amount_' + data.id).value.replace(/\D/g, '');
+      if (to === 'entregado') data.amount = +(el.querySelector('#rep_amount_' + data.id)?.value.replace(/\D/g, '') || 0);
       if (to === 'no entregado') { data.reason = prompt('Motivo'); if (data.reason === null) return; }
       await DB.call('dl.advance', data);
       if ((to === 'entregado' || to === 'no entregado') && d.mine.filter(o => STEPS[o.status]).length < 2) repVista = 'entregas';

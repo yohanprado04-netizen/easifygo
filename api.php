@@ -67,6 +67,7 @@ function serve_file(): never {
   readfile($f); exit;
 }
 if ($a === 'file') serve_file();
+if ($a === 'payproof') { require_once __DIR__ . '/handlers_6.php'; serve_pay_proof(); }   // comprobantes de transferencia de pedidos
 
 /* ---- canal en vivo SSE del chat (Fase C): GET api.php?a=chat.stream&since=...&usince=... ----
  * Cierra la sesión al instante (sin bloqueo), entrega el estado inicial y espera señales chat_sig() en memoria/archivo
