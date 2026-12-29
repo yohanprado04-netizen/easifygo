@@ -119,8 +119,8 @@ const DL_PAY_MIN = 20;   // minutos para enviar el comprobante
 function dl_pay_tables(): void {
   static $done = false; if ($done) return; $done = true;
   try { db()->query('SELECT 1 FROM order_transfer LIMIT 1'); db()->query('SELECT 1 FROM biz_payinfo LIMIT 1'); return; } catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; }
-  $sql = preg_replace('/^--.*$/m', '', (string)file_get_contents(ROOT . '/migrations/040_transferencias.sql'));
-  foreach (array_filter(array_map('trim', explode(';', $sql))) as $st) db()->exec($st);
+  db()->exec("CREATE TABLE IF NOT EXISTS biz_payinfo (biz_id INT UNSIGNED NOT NULL PRIMARY KEY, holder VARCHAR(80) NOT NULL, llave VARCHAR(80) NOT NULL DEFAULT '', nequi VARCHAR(20) NOT NULL DEFAULT '', bancolombia VARCHAR(40) NOT NULL DEFAULT '')");
+  db()->exec("CREATE TABLE IF NOT EXISTS order_transfer (order_id INT UNSIGNED NOT NULL PRIMARY KEY, state VARCHAR(10) NOT NULL DEFAULT 'espera', proof VARCHAR(255) NULL, deadline BIGINT NULL)");
 }
 function dl_payinfo(int $biz): ?array { dl_pay_tables(); return row('SELECT holder, llave, nequi, bancolombia FROM biz_payinfo WHERE biz_id = ?', [$biz]) ?: null; }
 function dl_transfer(int $order): ?array { dl_pay_tables(); return row('SELECT * FROM order_transfer WHERE order_id = ?', [$order]) ?: null; }
@@ -687,7 +687,7 @@ function h_dl_confirm(array $in) {
 function dl_block_table(): void {
   static $done = false; if ($done) return; $done = true;
   try { db()->query('SELECT 1 FROM courier_block LIMIT 1'); return; } catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; }
-  foreach (array_filter(array_map('trim', explode(';', (string)file_get_contents(ROOT . '/migrations/039_repartidor_bloqueo.sql')))) as $st) db()->exec($st);
+  db()->exec('CREATE TABLE IF NOT EXISTS courier_block (courier_id INT UNSIGNED NOT NULL PRIMARY KEY)');
 }
 function dl_blocked(int $id): bool { dl_block_table(); return (bool)val('SELECT 1 FROM courier_block WHERE courier_id = ?', [$id]); }
 function h_dl_courierBlock(array $in) {
@@ -700,7 +700,7 @@ function h_dl_courierBlock(array $in) {
 /* ---------- Repartidor propio de un negocio: solo ve y recibe los pedidos de ese negocio. ---------- */
 function dl_own_table(): void {
   static $ok = false; if ($ok) return;
-  db()->exec((string)file_get_contents(ROOT . '/migrations/041_repartidor_propio.sql')); $ok = true;
+  db()->exec('CREATE TABLE IF NOT EXISTS courier_own (courier_id INT UNSIGNED NOT NULL PRIMARY KEY, biz_id INT UNSIGNED NOT NULL, created_at DATETIME NOT NULL, KEY (biz_id))'); $ok = true;
 }
 function dl_owner(int $courier): int { dl_own_table(); return (int)val('SELECT biz_id FROM courier_own WHERE courier_id = ?', [$courier]); }
 function dl_can_take(array $u, array $o): bool {

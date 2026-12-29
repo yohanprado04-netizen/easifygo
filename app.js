@@ -1728,7 +1728,8 @@ function fwSellerBtn(sel,mine){if(!sel||!sel.id||mine||sel.role==='admin'||S.rol
   const fnOf=nm=>{
     if(nm.indexOf('F0.')===0)return window.F0&&typeof window.F0[nm.slice(3)]==='function'?[window.F0,window.F0[nm.slice(3)]]:null;
     // Primero window: fase1.js envuelve setSec y go (así se sale de «Negocios»).
-    const f=((nm==='go'||nm==='setSec')?window[nm]:SCOPE[nm])||(typeof window[nm]==='function'?window[nm]:null);
+    // Si fase0/fase1 ampliaron una función (window[nm]), el clic debe usar esa versión y no la original guardada en SCOPE.
+    const w=window[nm],f=(typeof w==='function'&&!/\{\s*\[native code\]\s*\}$/.test(String(w))?w:SCOPE[nm])||(typeof w==='function'?w:null);
     return f?[window,f]:null;
   };
   function splitStmts(code){
