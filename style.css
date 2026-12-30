@@ -1041,11 +1041,13 @@ label.ord{display:flex;align-items:center;gap:6px;flex:none;margin:0;border:1px 
    El banner ocupa el 100 % del ancho; el buscador va en una tarjeta que
    se monta sobre su borde inferior.
    ===================================================================== */
-.pbn{position:relative;width:100%;height:260px;overflow:hidden;background:#0c1a12;color:#fff;isolation:isolate}
+.pbn{position:relative;width:100%;aspect-ratio:1600/560;height:auto;max-height:540px;overflow:hidden;background:#0c1a12;color:#fff;isolation:isolate}
+.pbn.has-ad{min-height:240px}
 .hbi{position:absolute;inset:0;opacity:0;visibility:hidden;cursor:pointer;transition:opacity .7s ease,visibility 0s linear .7s}
 .hbi.on{opacity:1;visibility:visible;transition:opacity .7s ease}
 .hbg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.hbi:after{content:"";position:absolute;inset:0;background:rgba(6,18,11,.5)}   /* velo plano: deja leer el texto sobre cualquier foto */
+.hbi.hbgf .hbg{object-fit:contain;object-position:center}
+.hbi:not(.hbgf):after{content:"";position:absolute;inset:0;background:rgba(6,18,11,.5)}   /* velo plano solo para anuncios con texto HTML superpuesto */
 .cw.hbc{position:relative;z-index:1;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:8px;padding-bottom:46px}
 .hbt{background:#fff;color:#101a14;font-size:12px;font-weight:700;line-height:1;padding:5px 8px;border-radius:6px}
 .hbh{margin:0;max-width:17ch;font-size:27px;line-height:1.08;font-weight:800;letter-spacing:-.03em;text-wrap:balance}
@@ -1056,13 +1058,15 @@ label.ord{display:flex;align-items:center;gap:6px;flex:none;margin:0;border:1px 
 .hbb:active{transform:scale(.97)}
 .hbb:focus-visible,.hba:focus-visible,.hbd button:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .hba{display:none}
-.hbd{position:absolute;z-index:2;right:10px;bottom:38px;display:flex;align-items:center}
-.hbd button{width:24px;height:24px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer;transition:width .25s}
-.hbd button:before{content:"";width:8px;height:8px;border-radius:99px;background:rgba(255,255,255,.55);transition:width .25s,background .25s}
-.hbd button.on{width:34px}
-.hbd button.on:before{width:22px;background:#fff}
+.hbd{position:absolute;z-index:2;right:8px;bottom:10px;display:flex;align-items:center;background:rgba(10,20,15,.34);padding:1px 6px;border-radius:99px;backdrop-filter:blur(4px)}
+.pbn.has-ad .hbd{bottom:38px}
+.hbd button{width:22px;height:22px;display:grid;place-items:center;background:none;border:0;padding:0;cursor:pointer;transition:width .25s}
+.hbd button:before{content:"";width:7px;height:7px;border-radius:99px;background:rgba(255,255,255,.6);transition:width .25s,background .25s}
+.hbd button.on{width:32px}
+.hbd button.on:before{width:20px;background:#fff}
 
-.sbw{position:relative;z-index:2;margin-top:-30px}
+.sbw{position:relative;z-index:2;margin-top:-8px}
+.pbn.has-ad+.sbw{margin-top:-30px}
 .sbox{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:14px}
 .sbox .sbar{border-radius:10px}
 label.sloc.smun[hidden]{display:none}
@@ -1071,29 +1075,33 @@ label.sloc.smun[hidden]{display:none}
 @media(prefers-reduced-motion:reduce){.hbi,.hbi.on,.hbb,.hbd button,.hbd button:before{transition:none}}
 
 @media(min-width:600px){
-.pbn{height:340px}
+.pbn.has-ad{min-height:320px}
 .cw.hbc{gap:10px;padding-bottom:58px}
 .hbh{font-size:38px}
 .hbm{font-size:16.5px}
-.hbd{right:18px;bottom:52px}
-.sbw{margin-top:-40px}
+.hbd{right:16px;bottom:28px;padding:2px 8px}
+.pbn.has-ad .hbd{bottom:52px}
+.sbw{margin-top:-22px}
+.pbn.has-ad+.sbw{margin-top:-40px}
 .sbox{padding:16px 18px;gap:12px}
 label.sloc{flex:0 1 200px}
 label.sloc.smun{padding-left:10px}
 }
 @media(min-width:900px){
-.pbn{height:clamp(380px,48vh,480px)}
+.pbn{max-height:540px}
+.pbn.has-ad{min-height:380px}
 .cw.hbc{gap:12px;padding-left:96px;padding-right:96px;padding-bottom:70px}
 .hbt{font-size:13px}
 .hbh{font-size:50px;max-width:16ch}
 .hbm{font-size:18.5px;max-width:48ch}
 .hbb{padding:12px 20px;font-size:15.5px}
-.hba{display:grid;place-items:center;position:absolute;z-index:2;top:calc(50% - 46px);width:46px;height:46px;border-radius:99px;border:0;background:rgba(255,255,255,.18);color:#fff;cursor:pointer;transition:background .15s}
-.hba:hover{background:rgba(255,255,255,.34)}
-.hbp{left:24px}
-.hbn{right:24px}
-.hbd{right:auto;left:50%;transform:translateX(-50%);bottom:62px}
-.sbw{margin-top:-46px}
+.hba{display:grid;place-items:center;position:absolute;z-index:2;top:calc(50% - 42px);width:46px;height:46px;border-radius:99px;border:0;background:rgba(10,20,15,.36);color:#fff;cursor:pointer;transition:background .15s;backdrop-filter:blur(4px)}
+.hba:hover{background:rgba(10,20,15,.58)}
+.hbp{left:20px}
+.hbn{right:20px}
+.hbd{right:auto;left:50%;transform:translateX(-50%);bottom:54px}
+.pbn.has-ad .hbd{bottom:62px}
+.sbw,.pbn.has-ad+.sbw{margin-top:-46px}
 .sbox{flex-direction:row;align-items:center;gap:30px;padding:18px 22px}
 .sbox .bh{flex:none;font-size:27px}
 .sbox .sbar{flex:1;max-width:none}
