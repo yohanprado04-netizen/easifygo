@@ -200,23 +200,29 @@ o.innerHTML=`<div class="mdc fsheet"><h3>Filtros</h3><div class="fg"><h3>Ordenar
 const HB_HOUSE=[
   {g:1,th:'t1',h1:'Compra, vende y',h2:'publica ',hl:'gratis hoy.',line:1,m:'Sube tus productos, vehículos o inmuebles en minutos y conecta con compradores reales sin comisiones.',b:'Publicar gratis',a:"go('pub')",ph:FOTOS[0],f:0},
   {g:1,th:'t2',h1:'Pide sin',h2:'salir de casa',chips:['A domicilio','Recoge en el negocio','Efectivo o transferencia'],b:'Ver negocios',a:"hbBiz()",ph:FOTOS[1],f:1},
+  {g:1,th:'t6',adPromo:1,h1:'Anuncia tu',h2:'negocio ',hl:'aquí hoy.',line:1,m:'Destaca tu marca en la portada principal con tus fotos, dirección y contacto directo a WhatsApp.',b:'Quiero anunciar',a:"hbAd()",f:1},
   {g:1,th:'t3',inlineLogo:1,h1:'Tu negocio,',hl:'en internet.',hlBr:1,m:'Catálogo virtual, pedidos, cotizaciones y facturas organizados en una sola plataforma comercial.',cap:'Catálogo digital · Pedidos · Facturación',b:'Ver empresas',a:"hbCat('emp',[])",ph:FOTOS[2],f:2},
   {g:1,th:'t4',kicker:'EASIFY GO · PROMOCIONES Y OFERTAS',h1:'LAS MEJORES',h2:'OFERTAS ESTÁN',h3:'AQUÍ HOY',m:'Descuentos reales por tiempo limitado en tecnología, hogar, moda y comercios verificados.',b:'Ver promociones',a:"hbCat('promo',[])",ph:FOTOS[3],f:3},
   {g:1,th:'t5',h1:'¿Quién lo hace?',hl:'Aquí lo encuentras.',hlBr:1,chips:['Servicios técnicos','Empleos','Profesionales'],b:'Ver servicios',a:"hbCat('srv',[])",ph:FOTOS[4],f:4}
 ];
 let hbP=0,hbT0=0,hbX=0;
-function hbSlides(){const ads=ADS.filter(a=>a.on&&!dEx(a)).slice(0,8).map(a=>({ad:1,t:a.t,m:a.m,b:'Ver más',a:`adv('${a.id}')`,ph:(a.ph&&a.ph[0])||a.img||'',f:a.f==null?0:a.f})),used=new Set(ads.filter(x=>!x.ph).map(x=>+x.f)),hs=HB_HOUSE.slice(0,Math.max(0,5-ads.length)).map(h=>Object.assign({},h));
-hs.forEach(h=>{if(!h.ph){if(used.has(h.f))h.f=-1;else used.add(h.f)}});hs.forEach(h=>{if(!h.ph&&h.f<0){const fr=FOTOS.map((_,i)=>i).filter(i=>!used.has(i));h.f=fr.length?fr[0]:0;used.add(h.f)}});return ads.concat(hs)}
+function hbSlides(){const ads=ADS.filter(a=>a.on&&!dEx(a)).slice(0,8).map(a=>({ad:1,t:a.t,m:a.m,b:'Ver más',a:`adv('${a.id}')`,ph:(a.ph&&a.ph[0])||a.img||'',f:a.f==null?0:a.f})),used=new Set(ads.filter(x=>!x.ph).map(x=>+x.f)),hs=HB_HOUSE.slice(0,Math.max(0,HB_HOUSE.length-ads.length)).map(h=>Object.assign({},h));
+hs.forEach(h=>{if(!h.ph&&!h.adPromo){if(used.has(h.f))h.f=-1;else used.add(h.f)}});hs.forEach(h=>{if(!h.ph&&!h.adPromo&&h.f<0){const fr=FOTOS.map((_,i)=>i).filter(i=>!used.has(i));h.f=fr.length?fr[0]:0;used.add(h.f)}});return ads.concat(hs)}
 function hbGraphicHTML(s,i){
   const lg=`<img src="${APP_BASE}logo.png?v=3" width="24" height="24" alt="" decoding="async">`;
-  const bd=s.kicker?`<div class="hgk">${lg}<span>${esc(s.kicker)}</span></div>`:s.inlineLogo?`<div class="hgl inl">${lg}<span>Easify <b>Go</b></span></div>`:`<div class="hgl">${lg}<span>Easify <b>Go</b></span></div>`;
+  const bd=s.kicker?`<div class="hgk">${lg}<span>${esc(s.kicker)}</span></div>`:s.inlineLogo?`<div class="hgl inl">${lg}<span>Easify <b>Go</b></span></div>`:`<div class="hgl">${lg}<span>Easify <b>Go</b></span>${s.adPromo?'<i class="hgtag">PUBLICIDAD</i>':''}</div>`;
   const hd=`<p class="hgh">${esc(s.h1)}${s.h2?`<br>${esc(s.h2)}`:''}${s.hl?`${s.hlBr?'<br>':''}<em>${esc(s.hl)}</em>`:''}${s.h3?`<br>${esc(s.h3)}`:''}</p>`;
   const dv=s.line?'<span class="hgline"></span>':'';
   const ch=s.chips?`<div class="hgchips">${s.chips.map(c=>`<span>${esc(c)}</span>`).join('')}</div>`:'';
   const sb=s.m?`<p class="hgm">${esc(s.m)}</p>`:'';
   const bt=`<button type="button" class="hgbtn">${esc(s.b)} <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>`;
-  const im=`<img class="hgimg" width="1600" height="1200" ${i?'loading="lazy" ':'fetchpriority="high" '}decoding="async" src="${s.ph}" alt="">`;
-  const md=s.th==='t3'?`<div class="hgcard"><div class="hgcard-ph">${im}</div><b>${esc(s.cap)}</b></div>`:s.th==='t5'?`<div class="hgring"><div class="hgring-in">${im}</div></div>`:`<div class="hgcut">${im}</div>`;
+  let md='';
+  if(s.adPromo){
+    md=`<div class="hgspot"><div class="hgspot-top"><span class="hgspot-dots"><i></i><i></i><i></i></span><span class="hgspot-pill">★ DESTACADO</span></div><div class="hgspot-body"><div class="hgspot-ic">${ic('megaphone',22)}</div><div class="hgspot-inf"><b>Tu marca o negocio aquí</b><span>Portada · Fotos · Dirección · WhatsApp</span></div></div><div class="hgspot-ft"><span>${ic('eye',13)} Miles de visitas</span><em>easifygo@gmail.com</em></div></div>`;
+  }else{
+    const im=`<img class="hgimg" width="1600" height="1200" ${i?'loading="lazy" ':'fetchpriority="high" '}decoding="async" src="${s.ph}" alt="">`;
+    md=s.th==='t3'?`<div class="hgcard"><div class="hgcard-ph">${im}</div><b>${esc(s.cap)}</b></div>`:s.th==='t5'?`<div class="hgring"><div class="hgring-in">${im}</div></div>`:`<div class="hgcut">${im}</div>`;
+  }
   return `<span class="hgdeco" aria-hidden="true"></span><div class="cw hgwrap"><div class="hgtxt">${bd}${hd}${dv}${ch}${sb}${bt}</div><div class="hgmed">${md}</div></div>`;
 }
 function hbHTML(){const sl=hbSlides(),n=sl.length;if(!n)return '';const cur=S.hs=Math.min(S.hs||0,n-1),hasAd=sl.some(s=>!s.g);hbP=0;
@@ -226,7 +232,7 @@ function hbTick(){if(hbP||document.hidden||Date.now()<hbT0||S.tab!=='home'||$('#
 function hbSw(e){const d=e.changedTouches[0].clientX-hbX;if(Math.abs(d)>40)hbGo(S.hs+(d<0?1:-1),1)}
 function hbCat(sec,cs){const t=secsOn().some(s=>s[0]===sec)?sec:'all';secReset(t);S.sec=t;S.cs=cs.filter(c=>secCats().some(x=>x[0]===c));S.lim=48;render();const r=$('.rh');if(r)r.scrollIntoView({behavior:'smooth',block:'start'})}
 function hbBiz(){const b=document.querySelector('[data-shoptab]');if(b){b.click();setTimeout(()=>{const r=$('.lay');if(r)r.scrollIntoView({behavior:'smooth',block:'start'})},60);return}hbCat('emp',[])}
-function hbAd(){location.href='mailto:'+CONTACT_MAIL+'?subject='+encodeURIComponent('Quiero anunciar mi negocio en Easify Go')}
+function hbAd(){const sub=encodeURIComponent('Quiero anunciar mi negocio en Easify Go'),body=encodeURIComponent('Hola equipo de Easify Go,\n\nMe interesa anunciar mi marca o negocio en el banner publicitario principal.\n\nNombre del negocio: \nCiudad / Municipio: \nTeléfono o WhatsApp: ');location.href='mailto:'+CONTACT_MAIL+'?subject='+sub+'&body='+body}
 if(!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches))setInterval(hbTick,5500);
 function home(){if(!secsOn().some(s=>s[0]===S.sec))S.sec='all';const H={all:['¿Qué necesitas hoy?','Busca productos, servicios, ofertas o lo que digan en su descripción...'],prod:['¿Qué producto buscas?','Busca por producto o por lo mencionado en la descripción...'],srv:['Encuentra un servicio','Busca servicio, empleo o lo mencionado en la descripción...'],emp:['Publicaciones de empresas','Nombre del negocio, producto o descripción...'],evt:['Encuentra eventos','Concierto, feria, lugar o descripción...'],promo:['Encuentra ofertas','Busca ofertas por producto o descripción...']}[S.sec],body=resHTML(),n=nF();setTimeout(()=>srvGo(),0);
 return `<div class="mtop"><div class="logo">${LOGO}<span>Easify <b>Go</b></span></div><button class="pill2" aria-label="Cambiar entre tema claro y oscuro" data-onclick="theme()">${ic(S.dark?'sun':'moon',16)}</button></div><div class="mtabs" role="navigation" aria-label="Secciones">${secTabs()}</div>
