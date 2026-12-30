@@ -254,7 +254,10 @@ function after_message(array $c, array $u, int $mid, string $preview): void {
   $to = conv_other($c, $u); $muted = false;
   if (function_exists('chat_bump')) chat_bump((int)$u['id'], $to);
   try { $muted = (int)val('SELECT muted FROM conversation_prefs WHERE conversation_id = ? AND user_id = ?', [$c['id'], $to]) === 1; } catch (Throwable) {}
-  if (!$muted) notify($to, $u['role'] === 'admin' ? $u['name'] . ' · Administrador' : $u['name'], $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);   // chat silenciado: sin aviso
+  if (!$muted) {
+    $senderLbl = $u['role'] === 'admin' ? (is_admin_id($to) ? $u['name'] . ' · Administrador' : 'Administrador') : $u['name'];
+    notify($to, $senderLbl, $preview, ['tab' => 'chat', 'th' => (int)$c['id']]);   // chat silenciado: sin aviso
+  }
 }
 function h_chat_send(array $in) {
   $u = need_user(); $c = conv_of((int)($in['id'] ?? 0), $u); can_post($c, $u);

@@ -502,7 +502,8 @@ function h_auth_exportData(array $in) {
 
   $favorites = rows('SELECT f.listing_id AS anuncio_id, l.title AS titulo, f.created_at AS guardado_en_utc FROM favorites f LEFT JOIN listings l ON l.id = f.listing_id WHERE f.user_id = ? ORDER BY f.created_at DESC', [$uid]);
 
-  $convsRaw = rows('SELECT c.*, l.title AS listing_title, ua.name AS name_a, ub.name AS name_b FROM conversations c LEFT JOIN listings l ON l.id = c.listing_id LEFT JOIN users ua ON ua.id = c.user_a LEFT JOIN users ub ON ub.id = c.user_b WHERE c.user_a = ? OR c.user_b = ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC', [$uid, $uid]);
+  $isAdm = $u['role'] === 'admin';
+  $convsRaw = rows('SELECT c.*, l.title AS listing_title, ua.name AS name_a, ua.role AS role_a, ub.name AS name_b, ub.role AS role_b FROM conversations c LEFT JOIN listings l ON l.id = c.listing_id LEFT JOIN users ua ON ua.id = c.user_a LEFT JOIN users ub ON ub.id = c.user_b WHERE c.user_a = ? OR c.user_b = ? ORDER BY COALESCE(c.last_message_at, c.created_at) DESC', [$uid, $uid]);
   $cids = array_map(fn($c) => (int)$c['id'], $convsRaw);
   $msgsByConv = [];
   if ($cids) {
@@ -522,14 +523,16 @@ function h_auth_exportData(array $in) {
       ];
     }
   }
-  $conversations = array_map(function ($c) use ($uid, $msgsByConv) {
+  $conversations = array_map(function ($c) use ($uid, $isAdm, $msgsByConv) {
     $isA = (int)$c['user_a'] === $uid;
+    $otherRole = $isA ? ($c['role_b'] ?? '') : ($c['role_a'] ?? '');
+    $otherName = (!$isAdm && $otherRole === 'admin') ? 'Administrador' : ($isA ? ($c['name_b'] ?? 'Usuario') : ($c['name_a'] ?? 'Usuario'));
     return [
       'id'             => (int)$c['id'],
       'anuncio_id'     => $c['listing_id'] ? (int)$c['listing_id'] : null,
       'anuncio_titulo' => $c['listing_title'] ?? null,
       'contacto_id'    => $isA ? (int)$c['user_b'] : (int)$c['user_a'],
-      'contacto'       => $isA ? ($c['name_b'] ?? 'Usuario') : ($c['name_a'] ?? 'Usuario'),
+      'contacto'       => $otherName,
       'creada_en_utc'  => $c['created_at'],
       'mensajes'       => $msgsByConv[(int)$c['id']] ?? [],
     ];
@@ -537,7 +540,7 @@ function h_auth_exportData(array $in) {
 
   $ratingsGiven = rows('SELECT to_user AS usuario_calificado_id, stars AS estrellas, comment AS comentario, created_at AS fecha_utc FROM ratings WHERE from_user = ? ORDER BY id DESC', [$uid]);
   $ratingsReceived = rows('SELECT stars AS estrellas, comment AS comentario, created_at AS fecha_utc FROM ratings WHERE to_user = ? ORDER BY id DESC', [$uid]);
-  $blockedUsers = rows('SELECT b.blocked_id AS usuario_id, u.name AS nombre, b.created_at AS fecha_utc FROM user_blocks b LEFT JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ? ORDER BY b.created_at DESC', [$uid]);
+  $blockedUsers = rows('SELECT b.blocked_id AS usuario_id, ' . ($isAdm ? 'u.name' : "IF(u.role = 'admin', 'Administrador', u.name)") . ' AS nombre, b.created_at AS fecha_utc FROM user_blocks b LEFT JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ? ORDER BY b.created_at DESC', [$uid]);
   $reportsSent = rows('SELECT id, type AS tipo, target_listing_id AS anuncio_id, target_user_id AS usuario_id, reason AS motivo, detail AS detalle, status AS estado, created_at AS fecha_utc FROM reports WHERE reporter_id = ? ORDER BY id DESC', [$uid]);
   $verifications = rows('SELECT id, status AS estado, reason AS motivo, created_at AS solicitada_en_utc, reviewed_at AS revisada_en_utc FROM verification_requests WHERE user_id = ? ORDER BY id DESC', [$uid]);
   $notifications = rows('SELECT title AS titulo, body AS mensaje, created_at AS fecha_utc FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 200', [$uid]);
@@ -705,12 +708,18 @@ function h_profiles_setAvatar(array $in) {
 /** Columna users.cover aplicada en migrations/025_columnas_negocio_pago.sql. */
 function ensure_cover_col(): void {}
 function h_profiles_setCover(array $in) {
-  $u = need_user(); ensure_cover_col();
+  $u = need_user();
+  if ($u['role'] === 'admin') jerr('Por seguridad, las cuentas de administrador usan la portada oficial');
+  ensure_cover_col();
   $path = save_image((string)($in['file'] ?? ''), 'cover', (string)$u['id']);
   q('UPDATE users SET cover = ? WHERE id = ?', [$path, $u['id']]); rm_file('cover', $u['cover'] ?? null);
   return img_url('cover', $path);
 }
-function h_profiles_removeCover(array $in) { $u = need_user(); ensure_cover_col(); q('UPDATE users SET cover = NULL WHERE id = ?', [$u['id']]); rm_file('cover', $u['cover'] ?? null); return true; }
+function h_profiles_removeCover(array $in) {
+  $u = need_user();
+  if ($u['role'] === 'admin') jerr('Por seguridad, las cuentas de administrador usan la portada oficial');
+  ensure_cover_col(); q('UPDATE users SET cover = NULL WHERE id = ?', [$u['id']]); rm_file('cover', $u['cover'] ?? null); return true;
+}
 function h_profiles_removeAvatar(array $in) { $u = need_user(); q('UPDATE users SET avatar = NULL WHERE id = ?', [$u['id']]); rm_file('avatar', $u['avatar']); return true; }
 function h_profiles_completeOnboarding(array $in) {
   $u = need_user();

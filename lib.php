@@ -928,12 +928,25 @@ const USER_PUBLIC_COLS = 'id, name, uname, bio, avatar, cover, mun, mun_code, ba
 const LISTING_PUBLIC_COLS = 'l.id, l.user_id, l.category_id, l.pub_sec, l.title, l.price, l.promo_price, l.promo_until, l.event_at, l.event_type, l.barrio, l.mun, l.mun_code, l.description, l.photos, l.items, l.status, l.paused, l.sold, l.view_count, l.chat_count, l.fav_count, l.created_at';
 const LISTING_DETAIL_COLS = LISTING_PUBLIC_COLS . ', l.docs';
 
+const ADMIN_BANNER_REL = 'fotos/admin-banner.jpg?v=2';
+const ADMIN_AVATAR_REL = 'fotos/admin-avatar.png?v=2';
+function admin_banner_url(): string { return (PHP_SAPI === 'cli' ? '' : app_base()) . ADMIN_BANNER_REL; }
+function admin_avatar_url(): string { return (PHP_SAPI === 'cli' ? '' : app_base()) . ADMIN_AVATAR_REL; }
+
 function m_user(array $u, bool $private = false): array {
+  $isAdm = ($u['role'] ?? '') === 'admin';
+  $vu = PHP_SAPI === 'cli' ? null : me();
+  $canSeeAdm = $private || ($vu && ($vu['role'] ?? '') === 'admin');
+  $hideAdm = $isAdm && !$canSeeAdm;
   return [
-    'id' => (int)$u['id'], 'name' => $u['name'], 'uname' => $u['uname'] ?? '', 'bio' => $u['bio'] ?? '',
-    'av' => $u['avatar'] ? img_url('avatar', $u['avatar']) : '', 'avPath' => $u['avatar'] ?? '',
-    'cv' => !empty($u['cover']) ? img_url('cover', $u['cover']) : '',     // portada (banner) del perfil
-    'mun' => $u['mun'], 'mc' => $u['mun_code'] ?? '', 'barrio' => $u['barrio'] ?? '', 'role' => $u['role'], 'blocked' => (bool)$u['blocked'],
+    'id' => (int)$u['id'],
+    'name' => $hideAdm ? 'Administrador' : $u['name'],
+    'uname' => $hideAdm ? '' : ($u['uname'] ?? ''),
+    'bio' => $hideAdm ? '' : ($u['bio'] ?? ''),
+    'av' => $hideAdm ? admin_avatar_url() : ($u['avatar'] ? img_url('avatar', $u['avatar']) : ''),
+    'avPath' => $hideAdm ? '' : ($u['avatar'] ?? ''),
+    'cv' => $isAdm ? admin_banner_url() : (!empty($u['cover']) ? img_url('cover', $u['cover']) : ''),     // portada (banner) del perfil
+    'mun' => $hideAdm ? '' : $u['mun'], 'mc' => $hideAdm ? '' : ($u['mun_code'] ?? ''), 'barrio' => $hideAdm ? '' : ($u['barrio'] ?? ''), 'role' => $u['role'], 'blocked' => (bool)$u['blocked'],
     'tp' => $u['acc_type'] ?? 'persona',                                   // tipo de cuenta: persona, empresa o limitado (público)
     'acs' => $private ? (acc_ok($u) ? 'ok' : $u['acc_status']) : '',       // estado de la revisión de la cuenta: solo lo ven su dueño y el administrador
     'acsWhy' => $private ? ($u['acc_why'] ?? '') : '',
@@ -943,8 +956,8 @@ function m_user(array $u, bool $private = false): array {
     'tf' => $private && !empty($u['totp_on']),                            // verificación en dos pasos activa
     'tfc' => ($private && !empty($u['totp_on'])) ? count(json_arr($u['totp_codes'] ?? null)) : 0, // códigos de respaldo restantes
     'sup' => $private && !empty($u['is_super']),                          // super administrador
-    'showTel' => (bool)$u['show_tel'],
-    'tel' => ($private || $u['show_tel']) ? ($u['tel'] ?? '') : '',      // el teléfono solo es público si la persona lo permite
+    'showTel' => $hideAdm ? false : (bool)$u['show_tel'],
+    'tel' => $hideAdm ? '' : (($private || $u['show_tel']) ? ($u['tel'] ?? '') : ''),      // el teléfono solo es público si la persona lo permite
     'mail' => $private ? $u['email'] : '',
     'ob' => $private ? (bool)$u['onboarding'] : false,
     'g' => $private && empty($u['pass_hash']),   // cuenta de Google que aún no tiene contraseña propia

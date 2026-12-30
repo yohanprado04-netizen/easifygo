@@ -96,7 +96,7 @@ if ($lid > 0) {
     try {
       $st = $pdo->prepare(
         "SELECT l.id, l.user_id, l.category_id, l.title, l.price, l.promo_price, l.promo_until, l.event_at, l.barrio, l.mun, l.mun_code, l.description, l.photos, l.sold, l.created_at, l.updated_at, "
-        . "u.name AS seller_name, u.vf AS seller_vf, "
+        . "IF(u.role = 'admin', 'Administrador', u.name) AS seller_name, u.vf AS seller_vf, "
         . "(SELECT COUNT(*) FROM ratings r WHERE r.to_user = l.user_id) AS rating_cnt, "
         . "(SELECT AVG(r.stars) FROM ratings r WHERE r.to_user = l.user_id) AS rating_avg "
         . "FROM listings l JOIN users u ON u.id = l.user_id "
