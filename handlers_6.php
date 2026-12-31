@@ -110,6 +110,140 @@ function dl_var_stock(int $order, int $signo): bool {
 }
 /** «Yo lo recojo»: el pedido va como directo (sin repartidor ni domicilio) y con este texto en lugar del barrio. */
 const DL_RECOGE = 'Recoge en el negocio';
+function dl_loc_tables(): void {
+  static $done = false; if ($done) return; $done = true;
+  try { db()->query('SELECT 1 FROM biz_locations LIMIT 1'); db()->query('SELECT 1 FROM order_live_locs LIMIT 1'); return; } catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; }
+  db()->exec('CREATE TABLE IF NOT EXISTS biz_locations (biz_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, lat DECIMAL(9,6) NULL, lng DECIMAL(9,6) NULL, live_lat DECIMAL(9,6) NULL, live_lng DECIMAL(9,6) NULL, live_at BIGINT UNSIGNED NOT NULL DEFAULT 0)');
+  db()->exec("CREATE TABLE IF NOT EXISTS order_live_locs (order_id INT UNSIGNED NOT NULL PRIMARY KEY, actor VARCHAR(12) NOT NULL DEFAULT 'courier', lat DECIMAL(9,6) NOT NULL, lng DECIMAL(9,6) NOT NULL, updated_at BIGINT UNSIGNED NOT NULL DEFAULT 0)");
+}
+function dl_valid_coord($lat, $lng): bool {
+  if (!is_numeric($lat) || !is_numeric($lng)) return false;
+  $la = (float)$lat; $ln = (float)$lng;
+  return abs($la) <= 90 && abs($ln) <= 180 && ($la != 0.0 || $ln != 0.0);
+}
+function dl_biz_loc_save(int $biz, float $lat, float $lng, bool $live = true, bool $savePin = false): void {
+  dl_loc_tables();
+  $la = round($lat, 6); $ln = round($lng, 6); $ts = time();
+  if ($live && $savePin) {
+    q('INSERT INTO biz_locations (biz_id, lat, lng, live_lat, live_lng, live_at) VALUES (?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE lat = VALUES(lat), lng = VALUES(lng), live_lat = VALUES(live_lat), live_lng = VALUES(live_lng), live_at = VALUES(live_at)',
+      [$biz, $la, $ln, $la, $ln, $ts]);
+  } elseif ($live) {
+    q('INSERT INTO biz_locations (biz_id, lat, lng, live_lat, live_lng, live_at) VALUES (?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE lat = COALESCE(lat, VALUES(lat)), lng = COALESCE(lng, VALUES(lng)), live_lat = VALUES(live_lat), live_lng = VALUES(live_lng), live_at = VALUES(live_at)',
+      [$biz, $la, $ln, $la, $ln, $ts]);
+  } elseif ($savePin) {
+    q('INSERT INTO biz_locations (biz_id, lat, lng) VALUES (?,?,?)
+       ON DUPLICATE KEY UPDATE lat = VALUES(lat), lng = VALUES(lng)',
+      [$biz, $la, $ln]);
+  }
+}
+function dl_biz_loc(int $biz): array {
+  dl_loc_tables();
+  $u = row("SELECT u.name, u.mun, u.mun_code, u.barrio u_barrio, u.tel u_tel,
+                   bp.address, bp.barrio bp_barrio, bp.whatsapp, bp.delivery_only,
+                   COALESCE(NULLIF(d.municipio, ''), NULLIF(u.mun, ''), d.nom_mpio) town_name,
+                   COALESCE(d.departamento, '') dep_name, d.latitud d_lat, d.longitud d_lng,
+                   bl.lat, bl.lng, bl.live_lat, bl.live_lng, bl.live_at
+            FROM users u
+            LEFT JOIN business_profiles bp ON bp.user_id = u.id
+            LEFT JOIN divipola d ON d.cod_mpio = u.mun_code
+            LEFT JOIN biz_locations bl ON bl.biz_id = u.id
+            WHERE u.id = ?", [$biz]);
+  if (!$u) return ['biz'=>$biz, 'name'=>'Negocio', 'at'=>'', 'town'=>'', 'phone'=>'', 'lat'=>null, 'lng'=>null, 'hasCoords'=>false, 'live'=>false, 'liveAt'=>0, 'townLat'=>5.692, 'townLng'=>-76.658, 'mapUrl'=>'https://www.google.com/maps'];
+  $now = time();
+  $isLive = $u['live_lat'] !== null && $u['live_lng'] !== null && ((int)$u['live_at'] >= $now - 2700);
+  $lat = $isLive ? (float)$u['live_lat'] : ($u['lat'] !== null ? (float)$u['lat'] : null);
+  $lng = $isLive ? (float)$u['live_lng'] : ($u['lng'] !== null ? (float)$u['lng'] : null);
+  $barrio = trim((string)(($u['bp_barrio'] ?? '') ?: ($u['u_barrio'] ?? '')));
+  $addr = trim((string)($u['address'] ?? ''));
+  $at = implode(', ', array_filter([$addr, $barrio]));
+  $town = implode(', ', array_filter([trim((string)($u['town_name'] ?? '')), trim((string)($u['dep_name'] ?? ''))]));
+  $tLat = is_numeric($u['d_lat'] ?? null) ? (float)$u['d_lat'] : 5.692;
+  $tLng = is_numeric($u['d_lng'] ?? null) ? (float)$u['d_lng'] : -76.658;
+  $mapUrl = ($lat !== null && $lng !== null)
+    ? ('https://www.google.com/maps/dir/?api=1&destination=' . round($lat, 6) . ',' . round($lng, 6))
+    : ('https://www.google.com/maps/search/?api=1&query=' . rawurlencode(implode(', ', array_filter([$u['name'] ?? '', $at, $town, 'Colombia']))));
+  return [
+    'biz' => $biz,
+    'name' => (string)($u['name'] ?? 'Negocio'),
+    'at' => $at,
+    'barrio' => $barrio,
+    'address' => $addr,
+    'town' => $town,
+    'phone' => trim((string)(($u['whatsapp'] ?? '') ?: ($u['u_tel'] ?? ''))),
+    'lat' => $lat,
+    'lng' => $lng,
+    'hasCoords' => $lat !== null && $lng !== null,
+    'savedLat' => $u['lat'] !== null ? (float)$u['lat'] : null,
+    'savedLng' => $u['lng'] !== null ? (float)$u['lng'] : null,
+    'live' => $isLive,
+    'liveAt' => $isLive ? (int)$u['live_at'] : 0,
+    'townLat' => $tLat,
+    'townLng' => $tLng,
+    'mapUrl' => $mapUrl,
+  ];
+}
+function dl_peer_loc(int $orderId): ?array {
+  dl_loc_tables();
+  $r = row('SELECT actor, lat, lng, updated_at FROM order_live_locs WHERE order_id = ?', [$orderId]);
+  if (!$r || (int)$r['updated_at'] < time() - 2700) return null;
+  return ['actor' => (string)$r['actor'], 'lat' => (float)$r['lat'], 'lng' => (float)$r['lng'], 'liveAt' => (int)$r['updated_at']];
+}
+/** El negocio actualiza su ubicación fija o transmite su GPS en tiempo real para repartidores y clientes que recogen. */
+function h_dl_bizLoc(array $in) {
+  $u = need_active();
+  if (!dl_biz_ok($u)) jerr('Solo para negocios verificados', 403);
+  if (!dl_valid_coord($in['lat'] ?? null, $in['lng'] ?? null)) jerr('Ubicación GPS no válida');
+  $bid = (int)$u['id'];
+  $live = !array_key_exists('live', $in) || !empty($in['live']);
+  $save = !empty($in['save']);
+  dl_biz_loc_save($bid, (float)$in['lat'], (float)$in['lng'], $live, $save);
+  if ($live && function_exists('chat_bump')) {
+    $targets = [];
+    foreach (rows("SELECT o.buyer_id, o.barrio, oc.courier_id FROM orders o LEFT JOIN order_courier oc ON oc.order_id = o.id WHERE o.biz_id = ? AND o.status IN ('listo','asignado')", [$bid]) as $ao) {
+      if ($ao['barrio'] === DL_RECOGE) $targets[] = (int)$ao['buyer_id'];
+      if (!empty($ao['courier_id'])) $targets[] = (int)$ao['courier_id'];
+    }
+    if ($targets) chat_bump(...array_values(array_unique($targets)));
+  }
+  return dl_biz_loc($bid);
+}
+/** Consulta y sincroniza en tiempo real la ubicación del pedido (entre negocio, repartidor y cliente). */
+function h_dl_orderLoc(array $in) {
+  $u = need_user(); $me = (int)$u['id']; $id = (int)($in['id'] ?? 0);
+  dl_loc_tables();
+  $o = row('SELECT o.*, oc.courier_id FROM orders o LEFT JOIN order_courier oc ON oc.order_id = o.id WHERE o.id = ?', [$id]);
+  if (!$o) jerr('Pedido no encontrado', 404);
+  $isBiz = (int)$o['biz_id'] === $me;
+  $isCourier = !empty($o['courier_id']) && (int)$o['courier_id'] === $me && in_array($o['status'], ['asignado', 'recogido', 'en camino'], true);
+  $isPickupBuyer = (int)$o['buyer_id'] === $me && $o['barrio'] === DL_RECOGE && in_array($o['status'], ['listo', 'entregado'], true);
+  $isDeliveryBuyer = (int)$o['buyer_id'] === $me && $o['barrio'] !== DL_RECOGE && in_array($o['status'], ['asignado', 'recogido', 'en camino'], true);
+  if (!$isBiz && !$isCourier && !$isPickupBuyer && !$isDeliveryBuyer) jerr('No autorizado', 403);
+
+  if (dl_valid_coord($in['myLat'] ?? null, $in['myLng'] ?? null)) {
+    $mla = round((float)$in['myLat'], 6); $mln = round((float)$in['myLng'], 6);
+    if ($isBiz) {
+      dl_biz_loc_save($me, $mla, $mln, true, false);
+    } elseif ($isCourier || $isPickupBuyer) {
+      $act = $isCourier ? 'courier' : 'buyer';
+      q('INSERT INTO order_live_locs (order_id, actor, lat, lng, updated_at) VALUES (?,?,?,?,?)
+         ON DUPLICATE KEY UPDATE actor = VALUES(actor), lat = VALUES(lat), lng = VALUES(lng), updated_at = VALUES(updated_at)',
+        [$id, $act, $mla, $mln, time()]);
+    }
+  }
+
+  return dl_day_info($id) + [
+    'id' => $id,
+    'status' => (string)$o['status'],
+    'pickup' => $o['barrio'] === DL_RECOGE,
+    'bizLoc' => ($isBiz || $isCourier || $isPickupBuyer) ? dl_biz_loc((int)$o['biz_id']) : null,
+    'peerLoc' => dl_peer_loc($id),
+    'clientLoc' => ($isBiz || $isCourier || $isDeliveryBuyer) && $o['lat'] !== null && $o['lng'] !== null
+      ? ['lat' => (float)$o['lat'], 'lng' => (float)$o['lng'], 'barrio' => (string)$o['barrio'], 'ref' => (string)$o['ref']]
+      : null,
+  ];
+}
 function dl_local(int $biz): array {
   $p = row('SELECT address, barrio, delivery_only FROM business_profiles WHERE user_id = ?', [$biz]);
   return ['ok'=>!$p || !$p['delivery_only'], 'at'=>$p ? implode(', ', array_filter([$p['address'], $p['barrio']])) : ''];
@@ -488,7 +622,9 @@ function h_dl_config(array $in) {
     $in['mun'] = (string)val('SELECT cod_mpio FROM divipola WHERE cod_dpto = ? ORDER BY cod_mpio LIMIT 1', [substr($m, 0, 2)]);
   return ['allowed'=>dl_biz_ok($u), 'base'=>dl_base($u['role'] === 'admin' ? s($in, 'mun', 5) : (string)($u['mun_code'] ?? '')),
     'deps'=>$u['role'] === 'admin' ? rows('SELECT DISTINCT cod_dpto id, departamento name FROM divipola ORDER BY departamento') : [],
-    'muns'=>$u['role'] === 'admin' ? rows('SELECT cod_mpio id, nom_mpio name FROM divipola WHERE cod_dpto = ? ORDER BY nom_mpio', [substr(s($in, 'mun', 5) ?: '27001', 0, 2)]) : [], 'cfg'=>dl_cfg((int)$u['id']), 'items'=>dl_products((int)$u['id'])];
+    'muns'=>$u['role'] === 'admin' ? rows('SELECT cod_mpio id, nom_mpio name FROM divipola WHERE cod_dpto = ? ORDER BY nom_mpio', [substr(s($in, 'mun', 5) ?: '27001', 0, 2)]) : [],
+    'loc'=>$u['role'] === 'admin' ? null : dl_biz_loc((int)$u['id']),
+    'cfg'=>dl_cfg((int)$u['id']), 'items'=>dl_products((int)$u['id'])];
 }
 function h_dl_save(array $in) {
   $u = need_active();
@@ -498,6 +634,7 @@ function h_dl_save(array $in) {
   foreach ([$from, $to] as $t) if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $t)) jerr('Horario no válido');
   if (isset($in['courier'])) q('REPLACE INTO dl_modes VALUES (?,?)', [$u['id'], (int)!empty($in['courier'])]);
   if (!empty($in['active']) && !$zones && !dl_base((string)($u['mun_code'] ?? '')) && dl_courier_on((int)$u['id'])) jerr('Agrega al menos un barrio con su tarifa');
+  if (dl_valid_coord($in['lat'] ?? null, $in['lng'] ?? null)) dl_biz_loc_save((int)$u['id'], (float)$in['lat'], (float)$in['lng'], false, true);
   q('REPLACE INTO delivery_settings VALUES (?,?,?,?,?,?,?,?)', [$u['id'], (int)!empty($in['active']), (int)!empty($in['openNow']), $from, $to,
     max(0, min(1000000, (int)($in['min'] ?? 0))), json_encode($zones, JSON_UNESCAPED_UNICODE), json_encode(array_map('intval', (array)($in['off'] ?? [])))]);
   return h_dl_config([]);
@@ -582,14 +719,30 @@ function h_dl_list(array $in) {
     $ver = (int)$o['buyer_id'] === $me && $o['status'] === 'aceptado' && $t['state'] !== 'pagado';   // los datos de cobro solo se muestran cuando toca pagar
     return ['state'=>$t['state'], 'proof'=>dl_proof_url((int)$o['id'], $t['proof']), 'until'=>$t['state'] === 'espera' && $o['status'] === 'aceptado' ? (int)$t['deadline'] : 0, 'info'=>$ver ? dl_payinfo((int)$o['biz_id']) : null];
   };
-  return array_map(fn($o) => dl_day_info((int)$o['id']) + ['id'=>(int)$o['id'], 'mine'=>(int)$o['buyer_id'] === $me, 'status'=>$o['status'], 'who'=>(int)$o['buyer_id'] === $me ? $o['bname'] : $o['cname'],
+  $bizLocCache = [];
+  $getBizLoc = function (int $bid) use (&$bizLocCache): array {
+    return $bizLocCache[$bid] ??= dl_biz_loc($bid);
+  };
+  return array_map(function ($o) use ($me, $pago, $itemsByOrder, $getBizLoc) {
+    $oid = (int)$o['id'];
+    $mine = (int)$o['buyer_id'] === $me;
+    $isBiz = (int)$o['biz_id'] === $me;
+    $isPickupReady = $mine && $o['barrio'] === DL_RECOGE && $o['status'] === 'listo';
+    $bizActivePickup = $isBiz && in_array($o['status'], ['listo', 'asignado'], true);
+    $showPeer = ($isBiz && in_array($o['status'], ['listo', 'asignado'], true)) || ($mine && in_array($o['status'], ['asignado', 'recogido', 'en camino'], true));
+    return dl_day_info($oid) + [
+      'id'=>$oid, 'mine'=>$mine, 'bizId'=>(int)$o['biz_id'], 'status'=>$o['status'], 'who'=>$mine ? $o['bname'] : $o['cname'],
       'barrio'=>$o['barrio'], 'ref'=>$o['ref'], 'lat'=>$o['lat'], 'lng'=>$o['lng'], 'sub'=>(int)$o['subtotal'], 'fee'=>(int)$o['fee'], 'payWith'=>(int)$o['pay_with'], 'reason'=>$o['reason'],
       'direct'=>(bool)$o['is_direct'], 'pay'=>$pago($o),
+      'bizLoc'=>($isPickupReady || $bizActivePickup) ? $getBizLoc((int)$o['biz_id']) : null,
+      'peerLoc'=>$showPeer ? dl_peer_loc($oid) : null,
       'quote'=>$o['status'] === 'creado' ? (string)($o['quote_state'] ?? '') : '',
-      'code'=>$o['is_direct'] ? '' : ((int)$o['buyer_id'] === $me   // sin repartidor no hay códigos. El cliente ve el de entrega; el negocio el de recogida
-        ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes((int)$o['id'])['delivery'] : '')
-        : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes((int)$o['id'])['pickup'] : '')),
-      'items'=>$itemsByOrder[(int)$o['id']] ?? []], $os);
+      'code'=>$o['is_direct'] ? '' : ($mine
+        ? (in_array($o['status'], ['asignado', 'recogido', 'en camino'], true) ? dl_codes($oid)['delivery'] : '')
+        : (in_array($o['status'], ['aceptado', 'preparando', 'listo', 'asignado'], true) ? dl_codes($oid)['pickup'] : '')),
+      'items'=>$itemsByOrder[$oid] ?? []
+    ];
+  }, $os);
 }
 /** Historial del negocio: pedidos confirmados, repartidor y total ganado (solo entregados, sin domicilio). */
 function h_dl_history(array $in) {
@@ -614,6 +767,9 @@ function h_dl_status(array $in) {
   if ($direct && $biz) $next['listo'] = ['entregado','cancelado'];
   if (!in_array($to, $next[$o['status']] ?? [], true)) jerr('El pedido ya cambió. Actualiza la lista.', 409);
   if (in_array($to, ['rechazado','cancelado'], true) && $biz && $why === '') jerr('Escribe el motivo');
+  if ($biz && dl_valid_coord($in['lat'] ?? null, $in['lng'] ?? null)) {
+    dl_biz_loc_save((int)$u['id'], (float)$in['lat'], (float)$in['lng'], true, false);
+  }
   $pocos = [];
   db()->beginTransaction();
   if (!q('UPDATE orders SET status = ?, reason = ? WHERE id = ? AND status = ?', [$to, $why ?: null, $id, $o['status']])->rowCount()) { db()->rollBack(); jerr('El pedido ya cambió', 409); }
@@ -638,20 +794,19 @@ function h_dl_status(array $in) {
   }
   if ($tr && $biz && $to === 'cancelado' && $tr['state'] !== 'espera') $why .= '. Si ya pagaste, el negocio debe devolverte el dinero';
   if ($pocos) notify((int)$o['biz_id'], 'Te quedan pocas unidades', implode(' · ', $pocos), ['tab'=>'profile', 'dl'=>1]);
-  if ($to === 'listo' && !$direct) dl_block_table();
-  if ($to === 'listo' && !$direct) dl_own_table();
-  if ($to === 'listo' && !$direct) foreach (rows("SELECT c.user_id FROM couriers c JOIN users r ON r.id = c.user_id LEFT JOIN courier_own w ON w.courier_id = c.user_id WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0 AND (w.biz_id = ? OR (w.biz_id IS NULL AND r.mun_code = ?)) AND r.id NOT IN (?, ?) AND c.user_id NOT IN (SELECT courier_id FROM courier_block)", [$o['biz_id'], $u['mun_code'], $o['buyer_id'], $o['biz_id']]) as $c)
-    notify((int)$c['user_id'], "Pedido #" . dl_num($id) . " listo para recoger", $u['name'] . ' · ' . $o['barrio'], ['tab'=>'profile', 'dl'=>$id, 'rep'=>1]);
-  // Sin domiciliario (recoge en el punto o el negocio no usa repartidores): aviso claro al cliente.
+  if ($to === 'listo' && !$direct) dl_notify_couriers_ready($id, 0, false);
+  // Sin domiciliario (recoge en el punto o el negocio no usa repartidores): aviso claro al cliente + ubicación en tiempo real.
   if ($direct && $biz && $to === 'listo') {
     $recoge = $o['barrio'] === DL_RECOGE;
-    $at = dl_local((int)$u['id'])['at'];
+    $loc = dl_biz_loc((int)$u['id']);
+    $at = $loc['at'];
     $titulo = $recoge ? 'listo para recoger' : 'listo para recibir';
     $txt = $recoge ? 'Ya puedes pasar a recogerlo en ' . $u['name'] . ($at !== '' ? " ($at)" : '') . '.'
       : 'Tu pedido en ' . $u['name'] . ' ya está listo para recibir.' . ($at !== '' ? " Punto: $at." : '');
-    dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #" . dl_num($id) . " LISTO. $txt");
-    notify((int)$o['buyer_id'], "Pedido #" . dl_num($id) . " $titulo", $txt, ['tab'=>'profile', 'dl'=>$id]);
-    return true;
+    $chatMsg = "Pedido #" . dl_num($id) . " LISTO. $txt" . ($recoge ? ' Ubicación en tiempo real para abrir en el mapa: ' . $loc['mapUrl'] : '');
+    dl_chat((int)$u['id'], (int)$o['buyer_id'], $chatMsg);
+    notify((int)$o['buyer_id'], "Pedido #" . dl_num($id) . " $titulo", $recoge ? ($txt . ' Toca para abrir la ubicación en tiempo real.') : $txt, ['tab'=>'profile', 'dl'=>$id, 'openBizMap'=>$recoge ? $id : 0]);
+    return ['ok'=>true, 'bizLoc'=>$loc];
   }
   if ($biz) dl_chat((int)$u['id'], (int)$o['buyer_id'], "Pedido #" . dl_num($id) . " " . (['aceptado'=>'CONFIRMADO', 'rechazado'=>'RECHAZADO', 'preparando'=>'en preparación', 'listo'=>'listo para recoger', 'cancelado'=>'CANCELADO', 'entregado'=>'entregado'][$to]) . ($why ? ": $why" : '.'));
   notify((int)($biz ? $o['buyer_id'] : $o['biz_id']), "Pedido #" . dl_num($id) . ": $to", $why, ['tab'=>'profile', 'dl'=>$id]);
@@ -754,15 +909,22 @@ function dl_ready_courier(array $u): array {
 function h_dl_courier(array $in) {
   $u = need_user(); $me = (int)$u['id']; $c = dl_courier($me);
   dl_pay_tables();
-  $sel = 'SELECT (SELECT COUNT(*) FROM order_transfer t WHERE t.order_id = o.id) paid, o.id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
+  $sel = 'SELECT (SELECT COUNT(*) FROM order_transfer t WHERE t.order_id = o.id) paid, o.id, o.biz_id, o.status, o.barrio, o.ref, o.lat, o.lng, o.subtotal, o.fee, o.pay_with, o.created_at, b.name biz, c.name client FROM orders o JOIN users b ON b.id = o.biz_id JOIN users c ON c.id = o.buyer_id';
   $bloq = $c && dl_blocked($me);
   $own = dl_owner($me);
   $free = $c && !$bloq && $c['status'] === 'ok' && $c['active'] && !$u['blocked']
     ? rows("$sel WHERE o.status = 'listo' AND o.id NOT IN (SELECT order_id FROM order_direct) AND " . ($own ? 'o.biz_id' : 'b.mun_code') . " = ? AND o.buyer_id <> ? AND o.biz_id <> ? ORDER BY o.id", [$own ?: $u['mun_code'], $me, $me]) : [];
-  // Antes de aceptar no se muestran los datos del cliente.
-  $free = array_map(fn($o) => array_diff_key($o, ['ref'=>1, 'lat'=>1, 'lng'=>1, 'client'=>1]), $free);
+  // Antes de aceptar no se muestran los datos del cliente ni la ubicación exacta del negocio.
+  $free = array_map(fn($o) => array_diff_key($o, ['ref'=>1, 'lat'=>1, 'lng'=>1, 'client'=>1, 'biz_id'=>1]), $free);
   $mine = rows("$sel JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? ORDER BY o.id DESC LIMIT 30", [$me]);
-  foreach ($mine as &$m) $m['items'] = rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$m['id']]);
+  $cBizCache = [];
+  foreach ($mine as &$m) {
+    $m['items'] = rows('SELECT title, qty FROM order_items WHERE order_id = ?', [$m['id']]);
+    $bid = (int)$m['biz_id'];
+    $m['bizLoc'] = in_array($m['status'], ['asignado', 'recogido', 'en camino'], true)
+      ? ($cBizCache[$bid] ??= dl_biz_loc($bid))
+      : null;
+  }
   unset($m);
   $gan = "SELECT COALESCE(SUM(o.fee), 0) FROM orders o JOIN order_courier oc ON oc.order_id = o.id WHERE oc.courier_id = ? AND o.status = 'entregado'";
   $hoy = (new DateTime('now', new DateTimeZone('America/Bogota')))->format('Y-m-d');
@@ -796,10 +958,42 @@ function h_dl_active(array $in) {
   q("UPDATE couriers SET active = ? WHERE user_id = ? AND status = 'ok'", [(int)!empty($in['on']), $u['id']]);
   return true;
 }
+function dl_notify_couriers_ready(int $id, int $excludeCourier = 0, bool $reopened = false): int {
+  dl_block_table(); dl_own_table();
+  $o = row('SELECT o.id, o.biz_id, o.buyer_id, o.barrio, o.status, b.name biz_name, b.mun_code FROM orders o JOIN users b ON b.id = o.biz_id WHERE o.id = ?', [$id]);
+  if (!$o || $o['status'] !== 'listo') return 0;
+  if (val('SELECT 1 FROM order_direct WHERE order_id = ?', [$id])) return 0;
+  $loc = dl_biz_loc((int)$o['biz_id']);
+  $wherePickup = $loc['at'] !== '' ? ($o['biz_name'] . ' (' . $loc['at'] . ')') : (string)$o['biz_name'];
+  $title = $reopened
+    ? ('Pedido #' . dl_num($id) . ' disponible para recoger')
+    : ('Pedido #' . dl_num($id) . ' listo para recoger');
+  $body = 'Recoger en ' . $wherePickup . ' · Entregar en ' . $o['barrio'];
+  $cBump = [];
+  foreach (rows(
+    "SELECT c.user_id
+     FROM couriers c
+     JOIN users r ON r.id = c.user_id
+     LEFT JOIN courier_own w ON w.courier_id = c.user_id
+     WHERE c.status = 'ok' AND c.active = 1 AND r.blocked = 0
+       AND (w.biz_id = ? OR (w.biz_id IS NULL AND r.mun_code = ?))
+       AND r.id NOT IN (?, ?)
+       AND c.user_id NOT IN (SELECT courier_id FROM courier_block)",
+    [$o['biz_id'], $o['mun_code'], $o['buyer_id'], $o['biz_id']]
+  ) as $c) {
+    $cid = (int)$c['user_id'];
+    if ($excludeCourier > 0 && $cid === $excludeCourier) continue;
+    $cBump[] = $cid;
+    notify($cid, $title, $body, ['tab' => 'profile', 'dl' => $id, 'rep' => 1]);
+  }
+  if ($cBump && function_exists('chat_bump')) chat_bump(...$cBump);
+  return count($cBump);
+}
 function dl_holds_table(): void {}
 function h_dl_hold(array $in) {
   $u = need_active(); dl_ready_courier($u); $me = (int)$u['id']; $id = (int)($in['id'] ?? 0); $t = time();
-  $o = row('SELECT o.status, o.buyer_id, o.biz_id, b.mun_code mun FROM orders o JOIN users b ON b.id = o.biz_id WHERE o.id = ?', [$id]);
+  dl_pay_tables();
+  $o = row('SELECT o.status, o.buyer_id, o.biz_id, o.barrio, o.subtotal, o.fee, b.name biz_name, b.mun_code mun, (SELECT COUNT(*) FROM order_transfer tr WHERE tr.order_id = o.id) paid FROM orders o JOIN users b ON b.id = o.biz_id WHERE o.id = ?', [$id]);
   if (!$o || !dl_can_take($u, $o) || (int)$o['buyer_id'] === $me || (int)$o['biz_id'] === $me) jerr('Pedido no disponible', 404);
   if ($o['status'] !== 'listo') return ['gone'=>true];
   dl_holds_table();
@@ -807,12 +1001,30 @@ function h_dl_hold(array $in) {
   q('INSERT IGNORE INTO order_holds VALUES (?,?,?)', [$id, $me, $t + 90]);
   $k = row('SELECT * FROM order_holds WHERE order_id = ?', [$id]);
   $mine = $k && (int)$k['courier_id'] === $me;
-  return dl_day_info($id) + ['wait'=>!$mine, 'secs'=>$mine ? (int)$k['until_ts'] - $t : 0];
+  return dl_day_info($id) + [
+    'wait' => !$mine,
+    'secs' => $mine ? max(1, (int)$k['until_ts'] - $t) : 0,
+    'biz' => (string)$o['biz_name'],
+    'barrio' => (string)$o['barrio'],
+    'subtotal' => (int)$o['subtotal'],
+    'fee' => (int)$o['fee'],
+    'paid' => (int)$o['paid'],
+    'bizLoc' => dl_biz_loc((int)$o['biz_id']),
+  ];
 }
 function h_dl_release(array $in) {
   $u = need_user(); dl_holds_table();
-  q('DELETE FROM order_holds WHERE order_id = ? AND courier_id = ?', [(int)($in['id'] ?? 0), (int)$u['id']]);
-  return true;
+  $id = (int)($in['id'] ?? 0); $me = (int)$u['id'];
+  $removed = q('DELETE FROM order_holds WHERE order_id = ? AND courier_id = ?', [$id, $me])->rowCount();
+  $notified = 0;
+  if (!empty($in['reject']) && $removed > 0 && $id > 0) {
+    $rlKey = 'rep_rej|' . $me . '|' . $id;
+    if (!function_exists('rate_fast_list') || rate_fast_list($rlKey, 90) < 2) {
+      if (function_exists('rate_fast_list')) rate_fast_list($rlKey, 90, time());
+      $notified = dl_notify_couriers_ready($id, $me, true);
+    }
+  }
+  return ['ok' => true, 'notified' => $notified];
 }
 /** Deja el pedido escrito en el chat entre cliente y negocio (el aviso ya lo manda notify). */
 function dl_chat(int $from, int $to, string $text): void {
@@ -843,7 +1055,8 @@ function h_dl_claim(array $in) {
   q('INSERT INTO order_history VALUES (?,?,?,?)', [$id, 'asignado', $me, now()]);
   db()->commit();
   foreach ([$o['biz_id'], $o['buyer_id']] as $to) notify((int)$to, "Pedido #" . dl_num($id) . ": ya tiene repartidor", rtrim($c['full_name'] . ' · ' . $c['phone'], ' ·'), ['tab'=>'profile', 'dl'=>$id]);
-  return true;
+  if (function_exists('chat_bump')) chat_bump((int)$o['biz_id'], (int)$o['buyer_id']);
+  return dl_day_info($id) + ['ok'=>true, 'id'=>$id, 'bizLoc'=>dl_biz_loc((int)$o['biz_id'])];
 }
 function h_dl_courierList(array $in) {
   need_admin(); dl_block_table(); dl_own_table();

@@ -287,6 +287,257 @@
   const NEXT = { creado: ['aceptado', 'rechazado'], aceptado: ['preparando', 'listo', 'cancelado'], preparando: ['listo', 'cancelado'] };
   const LABEL = { aceptado: 'Confirmar', rechazado: 'Rechazar', preparando: 'Preparando', listo: 'Listo para recoger', cancelado: 'Cancelar', entregado: 'Marcar entregado' };
 
+  /* ---- Ubicación en tiempo real (negocio ⇄ repartidor y cliente «Yo lo recojo») ---- */
+  function obtenerGpsActual(timeoutMs = 4200) {
+    return new Promise(ok => {
+      if (!navigator.geolocation) return ok(null);
+      let done = false;
+      const end = val => { if (!done) { done = true; ok(val); } };
+      const t = setTimeout(() => end(null), timeoutMs + 250);
+      navigator.geolocation.getCurrentPosition(
+        p => { clearTimeout(t); end({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) }); },
+        () => { clearTimeout(t); end(null); },
+        { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 10000 }
+      );
+    });
+  }
+  function distMetros(la1, ln1, la2, ln2) {
+    if ([la1, ln1, la2, ln2].some(x => x == null || !Number.isFinite(+x))) return null;
+    const R = 6371000, rad = Math.PI / 180, dLa = (la2 - la1) * rad, dLn = (ln2 - ln1) * rad;
+    const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * rad) * Math.cos(la2 * rad) * Math.sin(dLn / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+  const fmtDist = m => m == null ? '' : (m < 1000 ? `${Math.max(5, Math.round(m))} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
+
+  let bizWatchId = null, bizLastPush = 0, bizLastCoords = null;
+  function stopBizLiveGps() {
+    if (bizWatchId != null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(bizWatchId); } catch (_) {}
+    }
+    bizWatchId = null; bizLastCoords = null;
+  }
+  function syncBizLiveGps(list) {
+    if (!S.me || role !== 'biz' || !navigator.geolocation) return stopBizLiveGps();
+    const activePickup = Array.isArray(list) && list.some(o => !o.mine && (o.status === 'listo' || o.status === 'asignado'));
+    if (!activePickup) return stopBizLiveGps();
+    if (bizWatchId != null) return;
+    bizWatchId = navigator.geolocation.watchPosition(p => {
+      if (!S.me || role !== 'biz') return stopBizLiveGps();
+      const lat = +p.coords.latitude.toFixed(6), lng = +p.coords.longitude.toFixed(6), now = Date.now();
+      const moved = bizLastCoords ? (distMetros(bizLastCoords.lat, bizLastCoords.lng, lat, lng) || 0) : 999;
+      if (now - bizLastPush < 6500 && moved < 12) return;
+      bizLastPush = now; bizLastCoords = { lat, lng };
+      DB.call('dl.bizLoc', { lat, lng, live: true }).catch(() => {});
+    }, () => {}, { enableHighAccuracy: true, maximumAge: 6000, timeout: 12000 });
+  }
+
+  let vistosListo = new Set(), vistosListoFor = null, fastOrderTimer = null;
+  function checkAutoPopupListo(list) {
+    if (!S.me || !Array.isArray(list)) return;
+    const uid = String(S.me.id);
+    const readyMine = list.filter(o => o.mine && o.barrio === RECOGE && o.status === 'listo');
+    if (vistosListoFor !== uid) {
+      vistosListoFor = uid;
+      vistosListo = new Set(readyMine.map(o => +o.id));
+      return;
+    }
+    for (const o of readyMine) {
+      const oid = +o.id;
+      if (!vistosListo.has(oid)) {
+        vistosListo.add(oid);
+        abrirMapaNegocio(oid, o.bizLoc || null, 'cliente');
+      }
+    }
+  }
+  function syncFastOrderPulse(list) {
+    const hasLive = S.me && Array.isArray(list) && list.some(o => ['creado', 'aceptado', 'preparando', 'listo', 'asignado', 'recogido', 'en camino'].includes(o.status));
+    if (!hasLive) {
+      if (fastOrderTimer) { clearInterval(fastOrderTimer); fastOrderTimer = null; }
+      return;
+    }
+    if (!fastOrderTimer) {
+      fastOrderTimer = setInterval(() => {
+        if (!S.me) { clearInterval(fastOrderTimer); fastOrderTimer = null; stopBizLiveGps(); return; }
+        if (!document.hidden && typeof window.egPulse === 'function') window.egPulse(true);
+      }, 4500);
+    }
+  }
+
+  let mapDlg = null, mapCleanup = null;
+  function abrirMapaNegocio(orderId, initialBizLoc = null, modo = 'repartidor') {
+    const oid = +orderId || 0;
+    if (mapCleanup) { mapCleanup(); mapCleanup = null; }
+    if (!mapDlg) {
+      mapDlg = document.createElement('dialog');
+      mapDlg.className = 'dlmap-dlg';
+      document.body.appendChild(mapDlg);
+      mapDlg.addEventListener('close', () => { if (mapCleanup) { mapCleanup(); mapCleanup = null; } });
+    } else if (mapDlg.open) {
+      mapDlg.close();   // re-apila encima de cualquier otro <dialog> abierto
+    }
+
+    let curBiz = initialBizLoc || null, curPeer = null, myPos = null;
+    let map = null, bizMarker = null, peerMarker = null, fitted = false, alive = true, pollTimer = null, geoWatch = null;
+
+    const ttl = modo === 'repartidor' ? 'Ubicación del negocio para recoger'
+      : modo === 'cliente' ? '¡Tu pedido está listo para recoger!'
+      : 'Ubicación del pedido en tiempo real';
+    const gmapsFallback = b => b && b.mapUrl ? b.mapUrl
+      : (b && b.lat != null && b.lng != null ? `https://www.google.com/maps/dir/?api=1&destination=${+b.lat},${+b.lng}` : 'https://www.google.com/maps');
+
+    mapDlg.innerHTML = `<div class="dlmap-card">
+      <div class="dlmap-top">
+        <span class="dllive-pill" data-live-pill><i class="dllive-dot"></i><span data-live-lbl>Ubicación en tiempo real</span></span>
+        <button type="button" class="dlmap-x" data-close-map aria-label="Cerrar">✕</button>
+      </div>
+      <h3 class="dlmap-ttl">${e(ttl)}</h3>
+      <div class="dlmap-info">
+        <b data-bname>${e((curBiz && curBiz.name) || 'Cargando ubicación del negocio…')}</b>
+        <span data-bat>${e([curBiz && curBiz.at, curBiz && curBiz.town].filter(Boolean).join(' · '))}</span>
+        <small data-bdist>Conectando GPS en tiempo real…</small>
+      </div>
+      <div class="dlmap dllivemap" data-livemap></div>
+      <div class="dlmap-actions">
+        <a class="btn dlok" data-gmaps target="_blank" rel="noopener" href="${e(gmapsFallback(curBiz))}">🗺️ Abrir ubicación en Google Maps</a>
+        <button type="button" class="btn b4" data-center-map>Centrar mapa</button>
+        <button type="button" class="btn b4" data-close-map>Cerrar</button>
+      </div>
+    </div>`;
+    mapDlg.showModal();
+
+    const q = sel => mapDlg.querySelector(sel);
+    mapDlg.querySelectorAll('[data-close-map]').forEach(b => b.onclick = () => mapDlg.close());
+    mapDlg.onclick = ev => { if (ev.target === mapDlg) mapDlg.close(); };
+
+    const makeIcon = (cls, lbl) => L2.divIcon({
+      className: 'dlpin-wrap',
+      html: `<div class="dlpin ${cls}"><i></i><span>${e(lbl)}</span></div>`,
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+
+    const fitMarkers = (force = false) => {
+      if (!map) return;
+      const pts = [];
+      if (bizMarker) pts.push(bizMarker.getLatLng());
+      if (peerMarker) pts.push(peerMarker.getLatLng());
+      if (pts.length >= 2 && (!fitted || force)) {
+        fitted = true;
+        map.fitBounds(L2.latLngBounds(pts), { padding: [36, 36], maxZoom: 17 });
+      } else if (pts.length === 1 && (!fitted || force)) {
+        fitted = true;
+        map.setView(pts[0], curBiz && curBiz.hasCoords ? 16 : 14);
+      }
+    };
+    q('[data-center-map]').onclick = () => fitMarkers(true);
+
+    const paintState = () => {
+      if (!alive || !mapDlg.open) return;
+      if (curBiz) {
+        q('[data-bname]').textContent = curBiz.name || 'Negocio';
+        const dir = [curBiz.at || curBiz.barrio, curBiz.town].filter(Boolean).join(' · ');
+        q('[data-bat]').textContent = dir || 'Punto de recogida en el mapa';
+        const gm = q('[data-gmaps]');
+        gm.href = gmapsFallback(curBiz);
+        const pill = q('[data-live-pill]'), lbl = q('[data-live-lbl]');
+        if (curBiz.live) {
+          pill.classList.remove('pin');
+          lbl.textContent = 'GPS en tiempo real';
+        } else if (curBiz.hasCoords) {
+          pill.classList.remove('pin');
+          lbl.textContent = 'Ubicación del negocio';
+        } else {
+          pill.classList.add('pin');
+          lbl.textContent = 'Dirección del negocio';
+        }
+      }
+
+      const refOther = modo === 'negocio' ? curPeer : myPos;
+      let subTxt = '';
+      if (curBiz && curBiz.hasCoords && refOther && refOther.lat != null) {
+        const d = distMetros(curBiz.lat, curBiz.lng, refOther.lat, refOther.lng);
+        const who = modo === 'negocio'
+          ? (curPeer && curPeer.actor === 'courier' ? 'Repartidor a ' : 'Cliente a ')
+          : 'Estás a ';
+        subTxt = `${who}${fmtDist(d)} · Actualizando en tiempo real`;
+      } else if (curBiz && curBiz.hasCoords) {
+        subTxt = curBiz.live ? 'Señal GPS del negocio activa en vivo' : 'Ubicación exacta del punto de recogida';
+      } else if (curBiz) {
+        subTxt = 'Toca «Abrir ubicación en Google Maps» para navegar a la dirección';
+      } else {
+        subTxt = 'Sincronizando ubicación en tiempo real…';
+      }
+      q('[data-bdist]').textContent = subTxt;
+
+      if (map && L2) {
+        if (curBiz && (curBiz.hasCoords || curBiz.townLat != null)) {
+          const bla = curBiz.hasCoords ? +curBiz.lat : +(curBiz.townLat || 5.692);
+          const bln = curBiz.hasCoords ? +curBiz.lng : +(curBiz.townLng || -76.658);
+          const bLbl = curBiz.hasCoords ? (curBiz.name || 'Negocio') : ((curBiz.name || 'Negocio') + ' (zona)');
+          if (!bizMarker) bizMarker = L2.marker([bla, bln], { icon: makeIcon('biz', bLbl) }).addTo(map);
+          else { bizMarker.setLatLng([bla, bln]); bizMarker.setIcon(makeIcon('biz', bLbl)); }
+        }
+        const pSrc = modo === 'negocio' ? curPeer : myPos;
+        if (pSrc && pSrc.lat != null && pSrc.lng != null) {
+          const pLbl = modo === 'negocio'
+            ? (pSrc.actor === 'courier' ? 'Repartidor en vivo' : 'Cliente en camino')
+            : (modo === 'repartidor' ? 'Tú (Repartidor)' : 'Tu ubicación');
+          if (!peerMarker) peerMarker = L2.marker([+pSrc.lat, +pSrc.lng], { icon: makeIcon('peer', pLbl) }).addTo(map);
+          else { peerMarker.setLatLng([+pSrc.lat, +pSrc.lng]); peerMarker.setIcon(makeIcon('peer', pLbl)); }
+        }
+        fitMarkers(false);
+      }
+    };
+
+    const syncRemote = async () => {
+      if (!alive || !oid) return;
+      try {
+        const payload = { id: oid };
+        if (myPos && myPos.lat != null) { payload.myLat = myPos.lat; payload.myLng = myPos.lng; }
+        const res = await DB.call('dl.orderLoc', payload);
+        if (!alive) return;
+        if (res && res.bizLoc) curBiz = res.bizLoc;
+        if (res && res.peerLoc) curPeer = res.peerLoc;
+        paintState();
+      } catch (_) {}
+    };
+
+    const mapEl = q('[data-livemap]');
+    leaflet().then(() => {
+      if (!alive || !mapDlg.open) return;
+      const la0 = curBiz && curBiz.hasCoords ? +curBiz.lat : +((curBiz && curBiz.townLat) || 5.692);
+      const ln0 = curBiz && curBiz.hasCoords ? +curBiz.lng : +((curBiz && curBiz.townLng) || -76.658);
+      map = L2.map(mapEl).setView([la0, ln0], curBiz && curBiz.hasCoords ? 16 : 14);
+      L2.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'origin', attribution: '© OpenStreetMap' }).addTo(map);
+      paintState();
+      setTimeout(() => { if (map && alive) { map.invalidateSize(); fitMarkers(true); } }, 90);
+    }).catch(() => {
+      if (mapEl) mapEl.textContent = 'Usa el botón de abajo para abrir la ubicación directo en Google Maps.';
+    });
+
+    if (navigator.geolocation) {
+      geoWatch = navigator.geolocation.watchPosition(p => {
+        if (!alive) return;
+        const prev = myPos;
+        myPos = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) };
+        paintState();
+        if (!prev) { fitMarkers(true); syncRemote(); }
+      }, () => {}, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+    }
+
+    paintState();
+    syncRemote();
+    pollTimer = setInterval(syncRemote, 3500);
+
+    mapCleanup = () => {
+      alive = false;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (geoWatch != null && navigator.geolocation) { try { navigator.geolocation.clearWatch(geoWatch); } catch (_) {} geoWatch = null; }
+      if (map) { try { map.remove(); } catch (_) {} map = null; }
+    };
+  }
+  window.egAbrirMapaNegocio = abrirMapaNegocio;
+
   // E4: lectura de los módulos activos de la cuenta empresarial (desde F0.flags.me).
   function myMods() {
     const m = window.F0 && F0.flags && F0.flags.me;
@@ -349,10 +600,24 @@
       const estado = o.quote === 'pendiente' ? 'por cotizar' : o.quote === 'enviado' ? 'por confirmar' : o.status;
       const extra = o.quote === 'pendiente' ? (o.mine ? '<p>Esperando que el negocio envíe el precio del domicilio.</p>' : `<label>Precio del domicilio<input class="in" type="number" inputmode="numeric" min="0" data-fee-in="${o.id}"></label><button class="btn dlok" data-quote="${o.id}">Enviar precio</button>`)
         : o.quote === 'enviado' ? (o.mine ? `<button class="btn dlok" data-ok="${o.id}">Confirmar pedido por ${$(o.sub + o.fee)}</button>` : '<p>Esperando que el cliente confirme.</p>') : '';
-      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>${nro(o)}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · ${o.pay ? 'pago por transferencia' : 'pago en efectivo' + (o.barrio === RECOGE ? ' al recoger' : '')}${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${extra}${pagoHtml(o)}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
+      const pickupBox = (o.mine && o.barrio === RECOGE && o.status === 'listo')
+        ? `<div class="dlbiz-locbox"><div class="dlbiz-lochd"><i class="dllive-dot"></i><b>¡Listo para recoger en ${e(o.who)}!</b></div>${o.bizLoc && (o.bizLoc.at || o.bizLoc.town) ? `<small>${e([o.bizLoc.at, o.bizLoc.town].filter(Boolean).join(' · '))}</small>` : ''}<div class="dlacts"><button type="button" class="btn dlok" data-bizmap-cli="${o.id}">📍 Ubicación en tiempo real</button>${o.bizLoc && o.bizLoc.mapUrl ? `<a class="btn b4" target="_blank" rel="noopener" href="${e(o.bizLoc.mapUrl)}">Abrir en Google Maps</a>` : ''}</div></div>`
+        : (!o.mine && ['listo', 'asignado'].includes(o.status))
+          ? `<div class="dlbiz-locbox soft"><div class="dlbiz-lochd"><i class="dllive-dot"></i><b>Ubicación en tiempo real activa</b></div><small>${o.barrio === RECOGE ? 'Tu cliente ya recibió tu ubicación en tiempo real para pasar a recoger.' : (o.status === 'asignado' ? 'El repartidor ya tiene la ubicación de tu negocio para recoger.' : 'Apenas un repartidor acepte el pedido, se le abrirá la ubicación de tu negocio.')}</small><div class="dlacts"><button type="button" class="btn b4" data-bizmap-biz="${o.id}">📍 Ver mapa en vivo</button></div></div>`
+          : '';
+      return `<div class="box dlorder"><span class="dlst">${e(estado)}</span><b>${nro(o)}</b> · ${o.mine ? 'Tu pedido a ' : 'Pedido de '}${e(o.who)}<br>${o.items.map(i => i.qty + '× ' + e(i.title)).join(', ')}<br>${e(o.barrio)}${o.ref ? ' · ' + e(o.ref) : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${o.direct ? `Total <b>${$(o.sub)}</b>` : o.quote === 'pendiente' ? `Pedido ${$(o.sub)} + domicilio por confirmar` : `Pedido ${$(o.sub)} + domicilio ${$(o.fee)} = <b>${$(o.sub + o.fee)}</b>`} · ${o.pay ? 'pago por transferencia' : 'pago en efectivo' + (o.barrio === RECOGE ? ' al recoger' : '')}${o.reason ? '<br>Motivo: ' + e(o.reason) : ''}${o.code ? `<br><b>${o.mine ? 'Código de entrega (dáselo al repartidor al recibir)' : 'Cuando llegue el repartidor, dale este código de recogida'}: ${e(o.code)}</b>` : ''}<br>${pickupBox}${extra}${pagoHtml(o)}<div class="dlacts">${acts.map(a => `<button class="btn ${/rechazado|cancelado/.test(a) ? 'dlno' : 'dlok'}" data-id="${o.id}" data-s="${a}">${LABEL[a]}</button>`).join(' ')}</div></div>`;
     }).join('') || '<p>Aún no hay pedidos.</p>') : ''));
     box.dataset.v = 'orders'; box.dataset.sig = JSON.stringify(crudo); badge(crudo);
+    syncBizLiveGps(crudo); checkAutoPopupListo(crudo); syncFastOrderPulse(crudo);
     const btnR = box.querySelector('[data-r]'); if (btnR) btnR.onclick = safe(orders);
+    box.querySelectorAll('[data-bizmap-cli]').forEach(b => b.onclick = () => {
+      const o = list.find(x => +x.id === +b.dataset.bizmapCli);
+      abrirMapaNegocio(+b.dataset.bizmapCli, o ? o.bizLoc : null, 'cliente');
+    });
+    box.querySelectorAll('[data-bizmap-biz]').forEach(b => b.onclick = () => {
+      const o = list.find(x => +x.id === +b.dataset.bizmapBiz);
+      abrirMapaNegocio(+b.dataset.bizmapBiz, o ? o.bizLoc : null, 'negocio');
+    });
     box.querySelectorAll('[data-quote]').forEach(b => b.onclick = safe(async () => {
       const x = box.querySelector(`[data-fee-in="${b.dataset.quote}"]`).value.trim();
       if (!x) throw new Error('Escribe el precio del domicilio');
@@ -377,9 +642,14 @@
       setTimeout(() => document.querySelector('.f0mine-mods, [data-f0="mine"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
     });
     box.querySelectorAll('[data-s]').forEach(b => b.onclick = safe(async () => {
-      let reason = '';
+      let reason = '', extra = {};
       if (/rechazado|cancelado/.test(b.dataset.s)) { reason = prompt('Motivo'); if (reason === null) return; }
-      await DB.call('dl.status', { id: +b.dataset.id, status: b.dataset.s, reason }); await orders();
+      if (b.dataset.s === 'listo') {
+        const txt0 = b.textContent; b.disabled = true; b.textContent = 'Enviando ubicación…';
+        try { const gps = await obtenerGpsActual(3800); if (gps) extra = gps; } finally { b.disabled = false; b.textContent = txt0; }
+      }
+      await DB.call('dl.status', Object.assign({ id: +b.dataset.id, status: b.dataset.s, reason }, extra));
+      await orders();
     }));
   }
   const verComprobante = url => `<div class="dlpago-doc"><button type="button" class="dlph" data-ph="${e(JSON.stringify([url]))}" aria-label="Ampliar comprobante" style="width:120px;height:160px"><img src="${e(url)}" alt="Comprobante de pago" style="width:100%;height:100%;object-fit:contain"></button><br><a href="${e(url)}" target="_blank" rel="noopener">Abrir en tamaño completo</a></div>`;
@@ -459,7 +729,7 @@
     box.querySelector('[data-back]').onclick = safe(orders);
   }
   async function config(mun = '27001') {
-    const { allowed, cfg: c, base, deps, muns } = await DB.call('dl.config', { mun });
+    const { allowed, cfg: c, base, deps, muns, loc } = await DB.call('dl.config', { mun });
     if (muns.length && !muns.some(m => m.id === mun)) mun = muns[0].id;
     const txt = z => e(z.map(x => x.name + ': ' + x.fee).join('\n'));
     const parse = s => s.split('\n').map(l => l.match(/^(.+):\s*\$?([\d.]+)\s*$/)).filter(Boolean).map(m => ({ name: m[1].trim(), fee: +m[2].replace(/\./g, '') }));
@@ -474,12 +744,48 @@
     }
     if (!allowed) return show('Mis domicilios', '<p>Disponible para empresas y negocios aprobados y verificados.</p>');
     const chk = (id, label, on) => `<p><label><input type="checkbox" id="dl_${id}"${on ? ' checked' : ''}> ${label}</label></p>`;
+    let bizPos = loc && (loc.savedLat != null || loc.lat != null)
+      ? { lat: +(loc.savedLat ?? loc.lat), lng: +(loc.savedLng ?? loc.lng) }
+      : {};
     show('Mis domicilios', chk('active', 'Recibo pedidos', c.active) + chk('courier', 'Necesito repartidores', c.courier) + chk('open', 'Abierto (quítalo para cerrar ya)', c.openNow) + inp('from', 'Abre', c.from, 'time') + inp('to', 'Cierra', c.to, 'time') + inp('min', 'Pedido mínimo', c.min, 'number')
       + `<label>Barrios y tarifa, uno por línea (Centro: 4000)<textarea class="in" id="dl_zones" rows="5">${txt(c.zones.length ? c.zones : base)}</textarea></label>`
+      + `<div class="box dlcfg-loc"><b style="display:block;margin-bottom:4px">📍 Ubicación exacta de tu negocio</b><p class="dlhint" style="margin:0 0 8px">Esta ubicación se envía automáticamente al repartidor cuando acepta un pedido y en tiempo real al cliente que elige «Yo lo recojo».</p><button type="button" class="btn b4" data-biz-geo>${bizPos.lat != null ? 'Actualizar con mi GPS actual ✓' : 'Usar ubicación GPS de mi negocio'}</button><div data-biz-map class="dlmap" style="margin-top:8px"></div></div>`
       + err + '<button class="btn dlok" data-save>Guardar</button>');
+    let bMap = null, bPin = null;
+    const putBizPin = (lat, lng, pushNow = false) => {
+      bizPos = { lat: +(+lat).toFixed(6), lng: +(+lng).toFixed(6) };
+      if (bMap && L2) {
+        if (!bPin) {
+          bPin = L2.marker([bizPos.lat, bizPos.lng], { draggable: true }).addTo(bMap);
+          bPin.on('dragend', () => { const ll = bPin.getLatLng(); putBizPin(ll.lat, ll.lng, true); });
+        } else {
+          bPin.setLatLng([bizPos.lat, bizPos.lng]);
+        }
+      }
+      if (pushNow) DB.call('dl.bizLoc', { lat: bizPos.lat, lng: bizPos.lng, live: true, save: true }).catch(() => {});
+    };
+    const bMapEl = box.querySelector('[data-biz-map]');
+    leaflet().then(() => {
+      const cLa = bizPos.lat != null ? bizPos.lat : +((loc && loc.townLat) || 5.692);
+      const cLn = bizPos.lng != null ? bizPos.lng : +((loc && loc.townLng) || -76.658);
+      bMap = L2.map(bMapEl).setView([cLa, cLn], bizPos.lat != null ? 16 : 14);
+      L2.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'origin', attribution: '© OpenStreetMap' }).addTo(bMap);
+      bMap.on('click', ev => putBizPin(ev.latlng.lat, ev.latlng.lng, true));
+      if (bizPos.lat != null) putBizPin(bizPos.lat, bizPos.lng, false);
+      setTimeout(() => bMap.invalidateSize(), 100);
+    }).catch(() => { bMapEl.textContent = 'No se pudo cargar el mapa interactivo.'; });
+    box.querySelector('[data-biz-geo]').onclick = async ev => {
+      const btn = ev.currentTarget; btn.disabled = true; btn.textContent = 'Obteniendo GPS…';
+      const g = await obtenerGpsActual(5000);
+      btn.disabled = false;
+      if (!g) { btn.textContent = 'No se pudo obtener GPS; toca el mapa'; return; }
+      putBizPin(g.lat, g.lng, true);
+      if (bMap) bMap.setView([g.lat, g.lng], 17);
+      btn.textContent = 'Ubicación del negocio guardada ✓';
+    };
     box.querySelector('[data-save]').onclick = safe(async () => {
       const zones = parse(v('zones'));
-      await DB.call('dl.save', { active: box.querySelector('#dl_active').checked, courier: box.querySelector('#dl_courier').checked, openNow: box.querySelector('#dl_open').checked, from: v('from'), to: v('to'), min: +v('min'), zones });
+      await DB.call('dl.save', Object.assign({ active: box.querySelector('#dl_active').checked, courier: box.querySelector('#dl_courier').checked, openNow: box.querySelector('#dl_open').checked, from: v('from'), to: v('to'), min: +v('min'), zones }, bizPos));
       box.querySelector('[data-save]').textContent = 'Guardado ✓';
     });
   }
@@ -542,12 +848,16 @@
       return;
     }
     if (d.status === 'pend') return show('Repartidor', '<p>Tu registro está en revisión.</p>');
-    const card = (o, mine) => `<div class="box"><b>${nro(o)} · ${e(o.status)}</b><br>Recoger en ${e(o.biz)}<br>Entregar en ${e(o.barrio)}${mine ? ` · ${e(o.ref)} · ${e(o.client)}` : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa</a>` : ''}<br>${+o.paid ? `<b>Ya está pagado: no le cobres al cliente.</b> El negocio te paga ${$(o.fee)} al recoger` : `Cobras ${$(+o.subtotal + +o.fee)} (tu domicilio: ${$(o.fee)})`}<br>${mine ? (STEPS[o.status] || []).map(s => `<button class="btn b4" data-adv="${s}" data-o="${o.id}" data-total="${+o.paid ? 0 : +o.subtotal + +o.fee}">${STEP[s]}</button>`).join(' ') : `<button class="btn b4" data-take="${o.id}">Aceptar pedido</button>`}</div>`;
+    const card = (o, mine) => `<div class="box"><b>${nro(o)} · ${e(o.status)}</b><br>Recoger en <b>${e(o.biz)}</b>${mine && o.bizLoc && o.bizLoc.at ? ` (${e(o.bizLoc.at)})` : ''}<br>Entregar en ${e(o.barrio)}${mine ? ` · ${e(o.ref)} · ${e(o.client)}` : ''}${o.lat ? ` · <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${+o.lat},${+o.lng}">mapa cliente</a>` : ''}<br>${+o.paid ? `<b>Ya está pagado: no le cobres al cliente.</b> El negocio te paga ${$(o.fee)} al recoger` : `Cobras ${$(+o.subtotal + +o.fee)} (tu domicilio: ${$(o.fee)})`}<div class="dlacts" style="margin-top:8px">${mine && STEPS[o.status] ? `<button type="button" class="btn ${o.status === 'asignado' ? 'dlok' : 'b4'}" data-bizmap="${o.id}">📍 Ubicación del negocio</button> ` : ''}${mine ? (STEPS[o.status] || []).map(s => `<button class="btn b4" data-adv="${s}" data-o="${o.id}" data-total="${+o.paid ? 0 : +o.subtotal + +o.fee}">${STEP[s]}</button>`).join(' ') : `<button class="btn dlok" data-take="${o.id}">Aceptar pedido</button>`}</div></div>`;
     show('Entregas', `<button class="btn b4" data-acc>Mi efectivo</button><p><label><input type="checkbox" data-on${d.active ? ' checked' : ''}> Activo (recibir pedidos ${d.ownBiz ? 'de ' + e(d.ownBiz) : 'de mi municipio'})</label></p><button class="btn b4" data-r>Actualizar</button>` + err
       + '<h3>Disponibles</h3>' + (d.free.map(o => card(o)).join('') || '<p>No hay pedidos.</p>') + '<h3>Mis pedidos</h3>' + d.mine.map(o => card(o, true)).join(''));
     box.querySelector('[data-on]').onchange = ev => run(async () => { await DB.call('dl.active', { on: ev.target.checked }); await courier(); });
     box.querySelector('[data-r]').onclick = safe(courier);
     box.querySelector('[data-acc]').onclick = safe(accounts);
+    box.querySelectorAll('[data-bizmap]').forEach(b => b.onclick = () => {
+      const o = d.mine.find(x => +x.id === +b.dataset.bizmap);
+      abrirMapaNegocio(+b.dataset.bizmap, o ? o.bizLoc : null, 'repartidor');
+    });
     box.querySelectorAll('[data-adv]').forEach(b => b.onclick = safe(async () => {
       const to = b.dataset.adv, data = { id: +b.dataset.o, status: to };
       if (to === 'recogido') data.code = prompt('Código de recogida (lo tiene el negocio)');
@@ -559,18 +869,141 @@
     box.querySelectorAll('[data-take]').forEach(b => b.onclick = safe(async () => { await take(+b.dataset.take); }));
   }
 
-  // Reserva de 90 s: mientras un repartidor decide, los demás esperan.
+  // Reserva de 90 s: muestra dónde recoger el pedido en el mapa, ganancia y botones Aceptar / Rechazar pedido.
   async function take(id) {
     const r = await DB.call('dl.hold', { id });
     if (r.gone) { show('Pedido tomado', '<p>Otro repartidor ya confirmó este pedido.</p>' + err + '<button class="btn b4" data-back>Ver otros</button>'); box.querySelector('[data-back]').onclick = safe(volver); return; }
-    show(`Pedido ${nro(r.num ? r : { id })}`, (r.wait ? '<p role="status"><b>En espera.</b> Otro repartidor lo está confirmando. Si no lo confirma, pasa a ti.</p>' : '<p>Tienes 90 segundos para confirmarlo.</p>') + err
-      + (r.wait ? '' : '<button class="btn dlok" data-ok>Confirmar que lo llevo</button> ') + '<button class="btn b4" data-back>Volver</button>');
+    const bLoc = r.bizLoc || null;
+    const bName = (bLoc && bLoc.name) || r.biz || 'Negocio';
+    const bDir = [bLoc && (bLoc.at || bLoc.barrio), bLoc && bLoc.town].filter(Boolean).join(' · ') || 'Ver punto exacto en el mapa';
+    const gUrl = (bLoc && bLoc.mapUrl) || (bLoc && bLoc.lat != null && bLoc.lng != null ? `https://www.google.com/maps/dir/?api=1&destination=${+bLoc.lat},${+bLoc.lng}` : 'https://www.google.com/maps');
+
+    show(`Pedido ${nro(r.num ? r : { id })}`,
+      (r.wait
+        ? '<div class="dlhold-banner wait" role="status">⏳ <b>En espera.</b> Otro repartidor lo está revisando. Si lo rechaza o vence el tiempo, pasa a ti automáticamente.</div>'
+        : `<div class="dlhold-banner" role="status">⏱️ Tienes <b data-hold-sec>${Math.max(1, +r.secs || 90)}</b> s para revisar dónde recogerlo y confirmar.</div>`)
+      + `<div class="dlhold-box">
+          <div class="dlhold-sec">
+            <small class="dlhold-k">📍 DÓNDE DEBES RECOGER EL PEDIDO</small>
+            <b class="dlhold-name">${e(bName)}</b>
+            <span class="dlhold-dir">${e(bDir)}</span>
+            <small class="dlhold-dist" data-hold-dist>${bLoc && bLoc.hasCoords ? 'Calculando distancia desde tu ubicación…' : 'Revisa la dirección o ábrela en Google Maps'}</small>
+          </div>
+          <div class="dlmap dllivemap dlhold-map" data-hold-map></div>
+          <a class="btn b4 dlhold-gmaps" target="_blank" rel="noopener" href="${e(gUrl)}">🗺️ Ver ubicación de recogida en Google Maps</a>
+        </div>`
+      + `<div class="dlhold-meta">
+          <div><span>📦 Entregar en</span><b>${e(r.barrio || '—')}</b></div>
+          <div><span>💵 Cobro al cliente</span><b>${+r.paid ? 'Ya pagado ($0)' : $(+(r.subtotal || 0) + +(r.fee || 0))}</b></div>
+          <div><span>🛵 Tu ganancia</span><b class="dlhold-gain">${$(r.fee || 0)}</b></div>
+        </div>`
+      + err
+      + `<div class="dlhold-acts">
+          <button type="button" class="btn dlno" data-rej>Rechazar pedido</button>
+          ${r.wait ? '' : '<button type="button" class="btn dlok" data-ok>Aceptar pedido</button>'}
+        </div>`);
+
     const mark = box.querySelector('[data-err]');
-    const t = setTimeout(() => { if (box.open && mark.isConnected) run(() => r.wait ? take(id) : volver()); }, r.wait ? 4000 : r.secs * 1000);
-    const free = async () => { clearTimeout(t); if (!r.wait) await DB.call('dl.release', { id }); };
-    box.querySelector('[data-back]').onclick = safe(async () => { await free(); await volver(); });
-    box.querySelector('[data-x]').onclick = () => { box.close(); free().catch(() => {}); };
-    box.querySelector('[data-ok]')?.addEventListener('click', safe(async () => { await DB.call('dl.claim', { id }); clearTimeout(t); await volver(); }));
+    let cleaned = false, hMap = null, hWatch = null, secIv = null, t = null;
+    const stopHoldUi = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (t) { clearTimeout(t); t = null; }
+      if (secIv) { clearInterval(secIv); secIv = null; }
+      if (hWatch != null && navigator.geolocation) { try { navigator.geolocation.clearWatch(hWatch); } catch (_) {} hWatch = null; }
+      if (hMap) { try { hMap.remove(); } catch (_) {} hMap = null; }
+    };
+
+    const mapEl = box.querySelector('[data-hold-map]'), distEl = box.querySelector('[data-hold-dist]');
+    let bizMk = null, meMk = null, fitted = false;
+    const mkIcon = (cls, lbl) => L2.divIcon({
+      className: 'dlpin-wrap',
+      html: `<div class="dlpin ${cls}"><i></i><span>${e(lbl)}</span></div>`,
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+    const fitHold = myCoords => {
+      if (!hMap || !L2) return;
+      if (myCoords && bLoc && bLoc.hasCoords) {
+        const d = distMetros(bLoc.lat, bLoc.lng, myCoords.lat, myCoords.lng);
+        if (distEl) distEl.textContent = `Estás a ${fmtDist(d)} del negocio`;
+      }
+      if (myCoords) {
+        if (!meMk) meMk = L2.marker([myCoords.lat, myCoords.lng], { icon: mkIcon('peer', 'Tú') }).addTo(hMap);
+        else meMk.setLatLng([myCoords.lat, myCoords.lng]);
+      }
+      if (!fitted) {
+        const pts = [bizMk && bizMk.getLatLng(), meMk && meMk.getLatLng()].filter(Boolean);
+        if (pts.length >= 2) { fitted = true; hMap.fitBounds(L2.latLngBounds(pts), { padding: [30, 30], maxZoom: 17 }); }
+      }
+    };
+    leaflet().then(() => {
+      if (cleaned || !box.open || !mapEl.isConnected) return;
+      const la0 = bLoc && bLoc.hasCoords ? +bLoc.lat : +((bLoc && bLoc.townLat) || 5.692);
+      const ln0 = bLoc && bLoc.hasCoords ? +bLoc.lng : +((bLoc && bLoc.townLng) || -76.658);
+      hMap = L2.map(mapEl).setView([la0, ln0], bLoc && bLoc.hasCoords ? 16 : 14);
+      L2.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, referrerPolicy: 'origin', attribution: '© OpenStreetMap' }).addTo(hMap);
+      const lbl = bLoc && bLoc.hasCoords ? bName : (bName + ' (zona)');
+      bizMk = L2.marker([la0, ln0], { icon: mkIcon('biz', lbl) }).addTo(hMap);
+      setTimeout(() => { if (hMap && !cleaned) hMap.invalidateSize(); }, 90);
+    }).catch(() => { if (mapEl) mapEl.textContent = 'Usa el botón de Google Maps para revisar la ubicación.'; });
+
+    if (navigator.geolocation) {
+      hWatch = navigator.geolocation.watchPosition(p => {
+        if (cleaned) return;
+        fitHold({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) });
+      }, () => {
+        if (distEl && bLoc && bLoc.hasCoords) distEl.textContent = 'Punto exacto del negocio en el mapa';
+      }, { enableHighAccuracy: true, maximumAge: 6000, timeout: 10000 });
+    }
+
+    if (r.wait) {
+      t = setTimeout(() => {
+        if (box.open && mark.isConnected) { stopHoldUi(); run(() => take(id)); }
+      }, 3000);
+    } else {
+      let left = Math.max(1, +r.secs || 90);
+      secIv = setInterval(() => {
+        if (!box.open || !mark.isConnected) return stopHoldUi();
+        left--;
+        const sEl = box.querySelector('[data-hold-sec]');
+        if (sEl) sEl.textContent = String(Math.max(0, left));
+        if (left <= 0) {
+          stopHoldUi();
+          run(async () => { await DB.call('dl.release', { id, reject: true }).catch(() => {}); await volver(); });
+        }
+      }, 1000);
+    }
+
+    const rejectOrder = async notifyToast => {
+      stopHoldUi();
+      if (!r.wait) await DB.call('dl.release', { id, reject: true });
+      await volver();
+      if (notifyToast && !r.wait) toast('Pedido rechazado · Se notificó de nuevo a los repartidores');
+    };
+
+    box.querySelector('[data-rej]').onclick = safe(async () => {
+      box.querySelector('[data-rej]').disabled = true;
+      const okB = box.querySelector('[data-ok]'); if (okB) okB.disabled = true;
+      await rejectOrder(true);
+    });
+    box.querySelector('[data-atras]').onclick = () => run(() => rejectOrder(false));
+    box.querySelector('[data-x]').onclick = () => {
+      stopHoldUi();
+      box.close();
+      if (!r.wait) DB.call('dl.release', { id, reject: true }).catch(() => {});
+    };
+    box.querySelector('[data-ok]')?.addEventListener('click', safe(async () => {
+      const btnOk = box.querySelector('[data-ok]'), btnRej = box.querySelector('[data-rej]');
+      btnOk.disabled = true; if (btnRej) btnRej.disabled = true;
+      let res;
+      try { res = await DB.call('dl.claim', { id }); }
+      catch (x) { btnOk.disabled = false; if (btnRej) btnRej.disabled = false; throw x; }
+      stopHoldUi();
+      if (repVista) repVista = 'curso';
+      await volver();
+      abrirMapaNegocio(id, (res && res.bizLoc) || bLoc || null, 'repartidor');
+    }));
   }
 
   const STEPS = { asignado: ['recogido'], recogido: ['en camino', 'no entregado'], 'en camino': ['entregado', 'no entregado'] };
@@ -798,6 +1231,9 @@
       } else {
         if (Array.isArray(r.orders)) {
           badge(r.orders);
+          syncBizLiveGps(r.orders);
+          checkAutoPopupListo(r.orders);
+          syncFastOrderPulse(r.orders);
           if (box?.open && box.dataset.v === 'orders' && box.dataset.sig !== JSON.stringify(r.orders) && !escribiendo() && !document.querySelector('#lb')) {
             const y = box.scrollTop; await orders(); box.scrollTop = y;
           }
@@ -1005,8 +1441,12 @@
       h = d.mine.filter(o => STEPS[o.status]).map(o => {
         const paso = { asignado: 0, recogido: 1, 'en camino': 2 }[o.status], adv = (t, to, lleno = true) => boton(t, `data-adv="${to}" data-id="${o.id}"`, lleno);
         const no = `<button data-adv="no entregado" data-id="${o.id}" class="btn dlno">No pude entregar</button>`;
-        return caja(`<b style="font-size:17px">${e(o.client)}</b><br>Pedido ${nro(o)} · ${e(o.biz)}<br>${o.items.map(i => i.qty + ' × ' + e(i.title)).join(', ')}<br>${e(o.barrio)} · ${e(o.ref)}<br>${+o.paid ? `<b>Ya está pagado: no le cobres al cliente.</b> El negocio te paga ${$(o.fee)} al recoger.` : `Cobras: <b>${$(+o.subtotal + +o.fee)}</b>`}`
-          + '<div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">' + (o.lat ? boton('Abrir mapa', `data-mapa="${o.id}"`, false) : '')
+        const dirNeg = o.bizLoc && o.bizLoc.at ? ` (${e(o.bizLoc.at)})` : '';
+        const btnsMapa = paso === 0
+          ? boton('📍 Ubicación del negocio (Abrir mapa)', `data-bizmap="${o.id}"`, false) + (o.lat ? boton('Ver mapa de entrega del cliente', `data-mapa="${o.id}"`, false) : '')
+          : (o.lat ? boton('📍 Mapa del cliente (Entregar)', `data-mapa="${o.id}"`, false) : '') + boton('Ver ubicación del negocio', `data-bizmap="${o.id}"`, false);
+        return caja(`<b style="font-size:17px">${e(o.client)}</b><br>Pedido ${nro(o)} · <b>${e(o.biz)}</b>${dirNeg}<br>${o.items.map(i => i.qty + ' × ' + e(i.title)).join(', ')}<br>Entregar en: ${e(o.barrio)} · ${e(o.ref)}<br>${+o.paid ? `<b>Ya está pagado: no le cobres al cliente.</b> El negocio te paga ${$(o.fee)} al recoger.` : `Cobras: <b>${$(+o.subtotal + +o.fee)}</b>`}`
+          + '<div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">' + btnsMapa
           + (paso === 0 ? campo('rep_code_' + o.id, `Código de recogida (pídelo a ${e(o.biz)})`, '4 dígitos') + adv('Recogí el pedido', 'recogido')
             : paso === 1 ? adv('Voy en camino', 'en camino') + no
             : campo('rep_code_' + o.id, `Código de entrega (pídelo a ${e(o.client)})`, '4 dígitos') + (+o.paid ? adv('Entregado', 'entregado') : campo('rep_amount_' + o.id, 'Dinero cobrado', $(+o.subtotal + +o.fee)) + adv('Entregado y cobrado', 'entregado')) + no) + '</div>');
@@ -1027,6 +1467,10 @@
     el.querySelector('[data-on]')?.addEventListener('change', ev => run(async () => { await DB.call('dl.active', { on: ev.target.checked }); await pintarRep(); }));
     el.querySelector('[data-curso]')?.addEventListener('click', () => { repVista = 'curso'; run(pintarRep); });
     el.querySelectorAll('[data-take]').forEach(b => b.onclick = () => run(() => take(+b.dataset.take)));
+    el.querySelectorAll('[data-bizmap]').forEach(b => b.onclick = () => {
+      const o = d.mine.find(x => +x.id === +b.dataset.bizmap);
+      abrirMapaNegocio(+b.dataset.bizmap, o ? o.bizLoc : null, 'repartidor');
+    });
     el.querySelectorAll('[data-mapa]').forEach(b => b.onclick = () => { const o = d.mine.find(x => +x.id === +b.dataset.mapa); window.open(`https://maps.google.com/?q=${+o.lat},${+o.lng}`, '_blank', 'noopener'); });
     el.querySelector('[data-rendir]')?.addEventListener('click', () => toast('Entrega el efectivo al negocio. Él confirma que lo recibió.'));
     el.querySelectorAll('[data-adv]').forEach(b => b.onclick = () => run(async () => {
@@ -1359,7 +1803,10 @@
     route0.apply(this, arguments);
     if (d && S.me && (!d.to || String(d.to) === String(S.me.id))) {
       if (d.bill) run(billsView);
-      else if (d.dl) d.rep ? abrirRep('entregas') : run(orders);
+      else if (d.openBizMap) {
+        vistosListo.add(+d.openBizMap);
+        run(async () => { await orders(); abrirMapaNegocio(+d.openBizMap, null, 'cliente'); });
+      } else if (d.dl) d.rep ? abrirRep('entregas') : run(orders);
     }
   };
 })();
